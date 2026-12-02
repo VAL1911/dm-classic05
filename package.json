@@ -1,0 +1,14 @@
+{
+  "name": "dm-classic05",
+  "private": true,
+  "description": "デュエマ クラシック05 — パック開封・デッキ構築・対戦",
+  "scripts": {
+    "build": "node tools/build-cards.js && node tools/build-html.js",
+    "build:html": "node tools/build-html.js",
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "node tests/e2e.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0"
+  }
+}

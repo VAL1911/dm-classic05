@@ -1,0 +1,104 @@
+// 画面の通し確認（ブラウザを使う）。npm run test:e2e
+//  - 事前に: npm install && npx playwright install chromium（または CHROME_PATH に Chrome の場所を指定）
+//  - 対戦は ?net=local（同じブラウザのタブ同士）で確認する。Firebase には接続しない
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+const ROOT = path.join(__dirname, '..');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.css': 'text/css' };
+
+let failures = 0;
+const check = (cond, label) => { console.log(`${cond ? '✓' : '✗'} ${label}`); if (!cond) failures++; };
+
+function serve() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const p = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+      if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) {
+        const idx = path.join(p, 'index.html');
+        if (fs.existsSync(idx)) { res.writeHead(200, { 'content-type': TYPES['.html'] }); return res.end(fs.readFileSync(idx)); }
+        res.writeHead(404); return res.end();
+      }
+      res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream' });
+      res.end(fs.readFileSync(p));
+    });
+    server.listen(0, () => resolve(server));
+  });
+}
+
+(async () => {
+  const server = await serve();
+  const base = `http://localhost:${server.address().port}/`;
+  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 1100 }, acceptDownloads: true });
+  const errors = [];
+  const page = async () => { const p = await ctx.newPage(); p.on('pageerror', (e) => errors.push(e.message)); return p; };
+  try {
+    // ---- 開封・所持・デッキ・レシピ ----
+    const A = await page();
+    await A.goto(base + '?net=local');
+    await A.evaluate(() => localStorage.clear()); await A.reload();
+    await A.click('#tabs button:has-text("開封")');
+    await A.click('button:has-text("開封する")'); await A.waitForTimeout(300);
+    check(await A.locator('.card').count() > 0, '1パック開封でカードが出る');
+    await A.click('#tabs button:has-text("所持リスト")');
+    check(await A.locator('.cards .card').count() >= 47, '所持リストに開封分とパック以外が並ぶ');
+    await A.click('#tabs button:has-text("デッキ")');
+    await A.click('button:has-text("新しいデッキを作る")');
+    const tiles = A.locator('.deck-edit .cards .card');
+    for (let i = 0; i < 10; i++) for (let k = 0; k < 4; k++) await tiles.nth(i).click();
+    await A.fill('input[data-keep=deckname]', 'テスト'); await A.click('.deck-side .save-btn'); await A.waitForTimeout(200);
+    if (await A.isVisible('#modal.on')) await A.click('#modal button:has-text("このまま保存")');
+    await A.waitForTimeout(200);
+    check(await A.locator('.deck-item').count() === 1, 'デッキを保存できる');
+    await A.click('.seg button:has-text("デッキレシピ")');
+    check(await A.locator('.deck-item').count() === 1, 'デッキ保存時にレシピにも登録される');
+
+    // ---- 対戦 ----
+    await A.evaluate(() => localStorage.setItem('dm-name', 'たろう'));
+    await A.click('#tabs button:has-text("対戦")'); await A.waitForSelector('.seg');
+    await A.click('.seg button:has-text("自由")'); await A.click('button:has-text("部屋を作る")');
+    await A.waitForSelector('.room-code'); const code = await A.textContent('.room-code');
+    const B = await page();
+    await B.goto(base + '?net=local&room=' + code); await B.waitForSelector('.room-code');
+    await A.click('button:has-text("着席する")'); await B.waitForTimeout(150); await B.click('button:has-text("着席する")'); await A.waitForTimeout(300);
+    const P = (await A.isEnabled('button:has-text("ターン終了")')) ? A : B, O = P === A ? B : A;
+    check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '着席後、2人の盤面が一致');
+    const menu = async (pg, sel, item) => { await pg.click(sel); await pg.waitForSelector('#bmenu'); await pg.click(`#bmenu button:has-text("${item}")`); await pg.waitForTimeout(150); };
+    // 召喚（コストを支払わずに）→ 次のターンに攻撃してシールドを選ぶ
+    await menu(P, '.side.me .pile >> nth=0', '山札をすべて見る');
+    await P.click('.pile-list .deck-row >> nth=0 >> button:has-text("バトルへ")'); await P.waitForTimeout(150);
+    await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(150);
+    check(await P.locator('.side.me .battle-zone .bcard').count() === 1, '山札からバトルゾーンへ出せる');
+    await P.click('button:has-text("ターン終了")'); await P.waitForTimeout(250);
+    await O.click('button:has-text("ターン終了")'); await P.waitForTimeout(250);
+    await menu(P, '.side.me .battle-zone .bcard >> nth=0', '攻撃する');
+    const need = +((await P.textContent('.pick-bar button.btn.primary')).match(/\/(\d+)/) || [0, 0])[1];
+    for (let i = 0; i < need; i++) await P.click(`.side.opp .shield-zone .bcard >> nth=${i}`);
+    await P.click('.pick-bar button.btn.primary'); await P.waitForTimeout(300);
+    if (await O.isVisible('.pending-panel button:has-text("ブロックしない")')) { await O.click('.pending-panel button:has-text("ブロックしない")'); await P.waitForTimeout(300); }
+    while (await O.isVisible('.pending-panel button:has-text("使わない")')) { await O.click('.pending-panel button:has-text("使わない") >> nth=0'); await P.waitForTimeout(200); }
+    check((await O.textContent('.side.me .shield-zone .zone-label')).includes(String(5 - need)), `攻撃で選んだシールド${need}枚がブレイクされる`);
+    // 1手戻す・投了・再戦
+    await P.click('button:has-text("ドロー")'); await P.waitForTimeout(200);
+    const hand = await P.textContent('.side.me .hand-zone .zone-label');
+    await P.click('button:has-text("1手戻す")'); await P.waitForTimeout(200);
+    check(await P.textContent('.side.me .hand-zone .zone-label') !== hand, '1手戻すでドローを取り消せる');
+    await O.click('button:has-text("投了")'); await O.click('#modal button:has-text("投了する")'); await P.waitForTimeout(250);
+    check(await P.isVisible('.result-panel'), '投了で結果が出る');
+    await P.click('.result-panel button:has-text("再戦する")'); await P.waitForTimeout(150);
+    await O.click('.result-panel button:has-text("再戦する")'); await P.waitForTimeout(250);
+    check((await P.textContent('.room-head')).includes('第2戦'), '再戦で第2戦になる');
+    check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '最後まで2人の盤面が一致');
+    // 部屋を閉じる
+    await P.click('.room-head button:has-text("退出")'); await P.click('#modal button:has-text("部屋を閉じて退出")'); await P.waitForTimeout(200);
+    check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
+  } catch (e) {
+    console.error(e); failures++;
+  }
+  check(errors.length === 0, 'ページでエラーが出ていない' + (errors.length ? '：' + errors.join(' / ') : ''));
+  await browser.close(); server.close();
+  console.log(failures ? `\n${failures}件の確認が失敗しました` : '\nすべての確認が通りました');
+  process.exit(failures ? 1 : 0);
+})();

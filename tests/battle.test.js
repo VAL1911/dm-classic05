@@ -1,0 +1,185 @@
+// 対戦の盤面（src/battle-state.js）の確認。依存なし：npm test
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('path');
+require(path.join(__dirname, '../src/battle-state.js'));
+const B = globalThis.DMBattle;
+const cards = require('../data/cards.json').cards;
+const byId = Object.fromEntries(cards.map((c) => [c.id, c]));
+const byName = (n) => { const c = cards.find((x) => x.name === n && !x.reprintOf); if (!c) throw new Error('カードがありません: ' + n); return c; };
+const nameOf = (id) => (byId[id] ? byId[id].name : null);
+const infoOf = (id) => byId[id] || null;
+
+/** 2人が着席した部屋を作る。names のカードを4枚ずつ（10種40枚） */
+function room(names, seed = 7) {
+  const deck = names.map((n) => byName(n).id).flatMap((id) => [id, id, id, id]);
+  const actions = [];
+  let n = 0;
+  const add = (by, t, x = {}) => { actions.push({ id: 'a' + String(n++).padStart(4, '0'), by, t, at: n, ...x }); return R(); };
+  const R = () => B.replay({ seed }, nameOf, actions, infoOf);
+  add('u1', 'sit', { name: 'A', deckName: 'd', cards: deck });
+  const s = add('u2', 'sit', { name: 'B', deckName: 'd', cards: deck });
+  const P = s.active, O = s.order.find((u) => u !== P);
+  /** 山札・手札から名前でカードを探す */
+  const get = (st, u, nm) => [...st.players[u].deck, ...st.players[u].hand].find((c) => byId[c.id].name === nm);
+  return { add, R, P, O, get, actions };
+}
+const DECK = ['青銅の鎧', 'アクア・ガード', 'ホーリー・スパーク', '汽車男', 'ボルシャック・ドラゴン', 'デーモン・ハンド', 'フェアリー・ライフ', '聖剣炎獣バーレスク', 'アクア・ソルジャー', '解体人形ジェニー'];
+
+test('デッキの形の確認', () => {
+  const ids = DECK.map((n) => byName(n).id).flatMap((id) => [id, id, id, id]);
+  assert.strictEqual(B.checkDeck(ids, nameOf), null);
+  assert.match(B.checkDeck(ids.slice(1), nameOf), /40枚/);
+  assert.match(B.checkDeck([...ids.slice(1), ids[0]].map((x, i) => (i === 39 ? ids[4] : x)), nameOf), /4枚を超え/);
+});
+
+test('着席：シールド5・手札5・山札30、2人の盤面は同じ記録から同じになる', () => {
+  const r = room(DECK);
+  const s = r.R();
+  for (const u of s.order) {
+    assert.strictEqual(s.players[u].shield.length, 5);
+    assert.strictEqual(s.players[u].hand.length, 5);
+    assert.strictEqual(s.players[u].deck.length, 30);
+  }
+  assert.strictEqual(B.digest(s), B.digest(r.R()));
+});
+
+test('ターン終了で相手がアンタップ・ドロー', () => {
+  const r = room(DECK);
+  let s = r.add(r.P, 'end');
+  assert.strictEqual(s.active, r.O);
+  assert.strictEqual(s.players[r.O].hand.length, 6);
+  assert.strictEqual(s.turn, 2);
+});
+
+test('コストの支払い：マナをタップして召喚、召喚酔い', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const ks = [];
+  for (const nm of ['フェアリー・ライフ', 'フェアリー・ライフ', '青銅の鎧']) { const c = r.get(s, r.P, nm); ks.push(c.k); s = r.add(r.P, 'move', { k: c.k, to: 'mana' }); }
+  const bronze = s.players[r.P].deck.concat(s.players[r.P].hand).find((c) => byId[c.id].name === '青銅の鎧');
+  s = r.add(r.P, 'move', { k: bronze.k, to: 'battle', as: 'summon', pay: ks });
+  assert.ok(s.players[r.P].mana.every((m) => m.tapped));
+  assert.ok(B.rules.sick(s, s.players[r.P].battle[0]));
+  s = r.add(r.P, 'end'); s = r.add(r.O, 'end');
+  assert.ok(!B.rules.sick(s, s.players[r.P].battle[0]));
+});
+
+test('多色カードはタップしてマナへ', () => {
+  const multi = cards.find((c) => c.civ.length > 1 && !c.reprintOf);
+  const names = [multi.name, ...DECK.slice(1)];
+  const r = room(names);
+  let s = r.R();
+  const c = r.get(s, r.P, multi.name);
+  s = r.add(r.P, 'move', { k: c.k, to: 'mana' });
+  assert.ok(s.players[r.P].mana[0].tapped);
+});
+
+test('攻撃：ブロック→バトル、ブロックなし→選んだシールドをブレイク→S・トリガー', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const bol = r.get(s, r.P, 'ボルシャック・ドラゴン');
+  s = r.add(r.P, 'move', { k: bol.k, to: 'battle' });
+  s = r.add(r.P, 'end');
+  const ag = r.get(s, r.O, 'アクア・ガード');
+  s = r.add(r.O, 'move', { k: ag.k, to: 'battle' });
+  for (const nm of ['汽車男', 'ホーリー・スパーク']) { const c = r.get(s, r.O, nm); s = r.add(r.O, 'move', { k: c.k, to: 'shield' }); }
+  s = r.add(r.O, 'end');
+  const target = s.players[r.O].shield.slice(-2).map((c) => c.k);
+  s = r.add(r.P, 'attack', { k: bol.k, target: 'player', breaks: target });
+  assert.strictEqual(s.pending.stage, 'block');
+  s = r.add(r.O, 'block', { k: null });
+  assert.strictEqual(s.pending.stage, 'trigger');
+  assert.strictEqual(s.pending.broken.length, 2);
+  for (const k of s.pending.broken.slice()) s = r.add(r.O, 'trigger', { k, use: true });
+  assert.strictEqual(s.pending, null);
+  assert.ok(s.players[r.O].battle.some((c) => byId[c.id].name === '汽車男'));
+  assert.ok(s.players[r.O].grave.some((c) => byId[c.id].name === 'ホーリー・スパーク'));
+});
+
+test('ブロックされたらバトルの結果で破壊', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const bz = r.get(s, r.P, '青銅の鎧');
+  s = r.add(r.P, 'move', { k: bz.k, to: 'battle' }); s = r.add(r.P, 'end');
+  const ag = r.get(s, r.O, 'アクア・ガード');
+  s = r.add(r.O, 'move', { k: ag.k, to: 'battle' }); s = r.add(r.O, 'end');
+  s = r.add(r.P, 'attack', { k: bz.k, target: 'player', breaks: [s.players[r.O].shield[0].k] });
+  s = r.add(r.O, 'block', { k: ag.k });
+  assert.strictEqual(s.pending.stage, 'resolve');
+  assert.ok(B.rules.power(s, DMfind(s, bz.k), true) < B.rules.power(s, DMfind(s, ag.k)));
+  s = r.add(r.P, 'resolve', { destroy: [bz.k] });
+  assert.strictEqual(s.pending, null);
+  assert.strictEqual(s.players[r.O].shield.length, 5, 'ブロックされたのでブレイクしない');
+  assert.ok(s.players[r.P].grave.some((c) => c.k === bz.k));
+});
+const DMfind = (s, k) => B.find(s, k).card;
+
+test('シールドがなくブロックもなければダイレクトアタックで勝ち', () => {
+  const r = room(DECK);
+  let s = r.R();
+  for (const c of s.players[r.O].shield.slice()) s = r.add(r.O, 'move', { k: c.k, to: 'grave' });
+  const bol = r.get(s, r.P, 'ボルシャック・ドラゴン');
+  s = r.add(r.P, 'move', { k: bol.k, to: 'battle' }); s = r.add(r.P, 'end'); s = r.add(r.O, 'end');
+  s = r.add(r.P, 'attack', { k: bol.k, target: 'player', breaks: [] });
+  assert.strictEqual(s.winner, r.P);
+});
+
+test('1手戻す：自分の直前の操作だけ。相手が操作した後は戻せない', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const h0 = s.players[r.P].hand.length;
+  s = r.add(r.P, 'draw', { n: 2 });
+  assert.strictEqual(s.players[r.P].hand.length, h0 + 2);
+  s = r.add(r.P, 'undo');
+  assert.strictEqual(s.players[r.P].hand.length, h0);
+  s = r.add(r.P, 'end'); s = r.add(r.O, 'draw', { n: 1 });
+  s = r.add(r.P, 'undo');
+  assert.ok(s.log[s.log.length - 1].warn);
+});
+
+test('ランダムに捨てさせる：同じ記録なら同じカード', () => {
+  const r = room(DECK);
+  let s = r.add(r.P, 'randomDiscard', { target: r.O, n: 2 });
+  const g1 = s.players[r.O].grave.map((c) => c.k).join();
+  assert.strictEqual(s.players[r.O].grave.length, 2);
+  assert.strictEqual(r.R().players[r.O].grave.map((c) => c.k).join(), g1);
+});
+
+test('山札の上を並べ替えて下へ・表向きにして公開ゾーンへ', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const top3 = s.players[r.P].deck.slice(0, 3).map((c) => c.k);
+  s = r.add(r.P, 'arrange', { ks: [top3[2], top3[0], top3[1]], pos: 'bottom' });
+  assert.deepStrictEqual(s.players[r.P].deck.slice(-3).map((c) => c.k), [top3[2], top3[0], top3[1]]);
+  s = r.add(r.P, 'revealTop', { n: 2 });
+  assert.strictEqual(s.players[r.P].reveal.length, 2);
+  s = r.add(r.P, 'moveAll', { from: 'reveal', to: 'grave' });
+  assert.strictEqual(s.players[r.P].reveal.length, 0);
+});
+
+test('EXターン：対象のカードがバトルゾーンに出たターンだけ', () => {
+  const r = room(DECK);
+  let s = r.add(r.P, 'extraTurn');
+  assert.strictEqual(s.active, r.P);
+  assert.strictEqual(s.turn, 1, 'カードがないので何も起きない');
+  const bur = r.get(s, r.P, '聖剣炎獣バーレスク');
+  s = r.add(r.P, 'move', { k: bur.k, to: 'battle' });
+  s = r.add(r.P, 'move', { k: bur.k, to: 'hand' });
+  assert.ok(s.exReady);
+  s = r.add(r.P, 'extraTurn');
+  assert.strictEqual(s.active, r.P);
+  assert.strictEqual(s.turn, 2);
+});
+
+test('再戦：2人がそろうと新しい対戦（戦績は残る）', () => {
+  const r = room(DECK);
+  let s = r.add(r.O, 'surrender');
+  assert.strictEqual(s.winner, r.P);
+  s = r.add(r.P, 'rematch');
+  assert.strictEqual(s.game, 1);
+  s = r.add(r.O, 'rematch');
+  assert.strictEqual(s.game, 2);
+  assert.strictEqual(s.order.length, 0);
+  assert.strictEqual(s.results.length, 1);
+});

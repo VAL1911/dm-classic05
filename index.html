@@ -1909,6 +1909,8 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       const kind = new URLSearchParams(location.search).get('net') === 'local' ? 'local' : 'firebase';
       const mod = await import('./src/net.js');
       bt.net = await mod.createNet(kind);
+      // 自分が作った古い部屋（3日より前）を消す。失敗しても対戦には影響しない
+      bt.net.cleanup(3).catch((e) => console.warn(e));
       const code = new URLSearchParams(location.search).get('room');
       if (code && myName()) await joinRoom(code);
     } catch (e) {
@@ -1924,6 +1926,13 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     history.replaceState(null, '', '?' + qs);
     r.onPlayers((p) => { bt.players = p; if (ui.tab === 'battle') render(); });
     r.onAction((a) => { bt.actions.push(a); queueRebuild(); });
+    if (r.onClosed) r.onClosed(() => {
+      if (bt.room !== r) return;
+      bt.room = null; bt.state = null; bt.actions = []; bt.pick = null; bt.modal = null;
+      const qs = new URLSearchParams(location.search); qs.delete('room');
+      history.replaceState(null, '', location.pathname + (qs.toString() ? '?' + qs : ''));
+      toast('部屋が閉じられました'); render();
+    });
   }
   async function createRoom(name) {
     try { localStorage.setItem('dm-name', name); enterRoom(await bt.net.createRoom(name, { mode: bt.mode })); } catch (e) { bt.error = e.message || String(e); }
@@ -1934,8 +1943,13 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     render();
   }
   async function leaveRoom() {
-    if (!(await askConfirm('部屋から退出します。', '退出する'))) return;
-    try { await bt.room.leave(); } catch (e) { console.warn(e); }
+    const others = Object.entries(bt.players).filter(([u, p]) => u !== bt.net.uid && p.online).length;
+    const choice = await askChoice(
+      '部屋から退出します。\n「部屋を閉じる」を選ぶと、対戦の記録ごと部屋を削除します（相手も入れなくなります）。' + (others ? '\n※まだ部屋にいる人がいます。' : ''),
+      [['', 'やめる'], ['close', '部屋を閉じて退出'], ['leave', '退出する（部屋は残す）', true]]);
+    if (!choice) return;
+    try { if (choice === 'close') await bt.room.close(); else await bt.room.leave(); }
+    catch (e) { console.warn(e); if (choice === 'close') toast('部屋を削除できませんでした（Firebaseのルールを更新してください）'); }
     bt.room = null; bt.state = null; bt.actions = []; bt.pick = null; bt.modal = null;
     const qs = new URLSearchParams(location.search); qs.delete('room');
     history.replaceState(null, '', location.pathname + (qs.toString() ? '?' + qs : ''));

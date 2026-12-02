@@ -3,6 +3,7 @@
     "rooms": {
       "$room": {
         ".read": "auth != null",
+        ".write": "auth != null && !newData.exists() && (data.child('meta/host').val() === auth.uid || data.child('players').child(auth.uid).exists())",
         "meta": {
           ".write": "auth != null && !data.exists()",
           ".validate": "newData.hasChildren(['host', 'seed', 'mode', 'createdAt']) && newData.child('host').val() === auth.uid && (newData.child('mode').val() === 'owned' || newData.child('mode').val() === 'free')"

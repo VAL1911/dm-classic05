@@ -4,12 +4,28 @@
  * どちらも同じ形 { uid, createRoom, joinRoom, room } を返すので、上の層は違いを知らない。
  *
  * room の形:
- *   code, meta{host,seed,mode}, send(action), onAction(cb), onPlayers(cb), leave()
+ *   code, meta{host,seed,mode}, send(action), onAction(cb), onPlayers(cb), leave(), close()（部屋ごと削除）
+ * net.cleanup(days)：自分が作った部屋のうち、days 日より前のものを削除する（記録がたまり続けないように）
  *   action は { t: 種類, by: uid, at: 時刻, ...中身 }。onAction は記録順に古いものから全件届く。
  */
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 読み間違えやすい O0I1 を除く
 export const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 export const normalizeCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+// 自分が作った部屋の一覧（このブラウザに保存。古い部屋を消すのに使う）
+const MY_ROOMS = 'dm-my-rooms';
+const myRooms = () => { try { return JSON.parse(localStorage.getItem(MY_ROOMS) || '[]'); } catch { return []; } };
+const saveMyRooms = (l) => { try { localStorage.setItem(MY_ROOMS, JSON.stringify(l.slice(-50))); } catch { /* 保存不可 */ } };
+const rememberRoom = (code) => saveMyRooms([...myRooms().filter((r) => r.code !== code), { code, at: Date.now() }]);
+const forgetRoom = (code) => saveMyRooms(myRooms().filter((r) => r.code !== code));
+async function cleanupWith(remove, days) {
+  const limit = Date.now() - days * 86400000;
+  for (const r of myRooms()) {
+    if (r.at >= limit) continue;
+    try { await remove(r.code); } catch (e) { console.warn('部屋を消せませんでした', r.code, e); }
+    forgetRoom(r.code);
+  }
+}
 
 export async function createNet(kind = 'firebase') {
   return kind === 'local' ? localNet() : firebaseNet();
@@ -40,15 +56,19 @@ async function firebaseNet() {
       send: (a) => D.set(D.push(roomRef(code, 'actions')), { ...a, by: uid, at: D.serverTimestamp() }),
       onAction(cb) { unsubs.push(D.onChildAdded(D.query(roomRef(code, 'actions'), D.orderByKey()), (s) => cb({ id: s.key, ...s.val() }))); },
       onPlayers(cb) { unsubs.push(D.onValue(roomRef(code, 'players'), (s) => cb(s.val() || {}))); },
+      onClosed(cb) { let seen = false; unsubs.push(D.onValue(roomRef(code, 'meta'), (s) => { if (s.exists()) seen = true; else if (seen) cb(); })); },
       async leave() { unsubs.forEach((u) => u()); await D.set(D.ref(db, `rooms/${code}/players/${uid}/online`), false); },
+      async close() { unsubs.forEach((u) => u()); await D.remove(roomRef(code)); forgetRoom(code); },
     };
   }
   return {
     kind: 'firebase', uid,
+    cleanup: (days = 3) => cleanupWith((code) => D.remove(roomRef(code)), days),
     async createRoom(name, opts = {}) {
       for (let i = 0; i < 5; i++) {
         const code = newCode();
         if ((await D.get(roomRef(code, 'meta'))).exists()) continue;
+        rememberRoom(code);
         await D.set(roomRef(code, 'meta'), { host: uid, seed: (Math.random() * 2 ** 32) >>> 0, mode: opts.mode === 'owned' ? 'owned' : 'free', createdAt: D.serverTimestamp() });
         return enter(code, name);
       }
@@ -89,17 +109,21 @@ function localNet() {
       },
       onAction(cb) {
         const seen = new Set();
-        const f = (c) => { if (c !== code) return; for (const a of read(code).actions) if (!seen.has(a.id)) { seen.add(a.id); cb(a); } };
+        const f = (c) => { if (c !== code || !read(code)) return; for (const a of read(code).actions) if (!seen.has(a.id)) { seen.add(a.id); cb(a); } };
         listeners.add(f); subs.push(f); f(code);
       },
-      onPlayers(cb) { const f = (c) => { if (c === code) cb(read(code).players); }; listeners.add(f); subs.push(f); f(code); },
+      onPlayers(cb) { const f = (c) => { const r = c === code && read(code); if (r) cb(r.players); }; listeners.add(f); subs.push(f); f(code); },
+      onClosed(cb) { const f = (c) => { if (c === code && !read(code)) cb(); }; listeners.add(f); subs.push(f); },
       async leave() { subs.forEach((f) => listeners.delete(f)); const x = read(code); x.players[uid].online = false; write(code, x); },
+      async close() { subs.forEach((f) => listeners.delete(f)); localStorage.removeItem(key(code)); forgetRoom(code); },
     };
   }
   return {
     kind: 'local', uid,
+    cleanup: (days = 3) => cleanupWith(async (code) => localStorage.removeItem(key(code)), days),
     async createRoom(name, opts = {}) {
       const code = newCode();
+      rememberRoom(code);
       write(code, { meta: { host: uid, seed: (Math.random() * 2 ** 32) >>> 0, mode: opts.mode === 'owned' ? 'owned' : 'free', createdAt: Date.now() }, players: {}, actions: [] });
       return enter(code, name);
     },
