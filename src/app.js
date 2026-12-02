@@ -911,20 +911,94 @@
   function menuShield(e, c, mine) {
     openMenu(e, mine ? '自分のシールド' : '相手のシールド', [
       [mine ? '手札に加える（ブレイク）' : 'ブレイクする（相手の手札へ）', () => mv(c.k, 'hand')],
+      !mine ? ['見る（元に戻す）', () => { send({ t: 'peekShield', k: c.k }); showCard(card(c.id)); }] : null,
       ['墓地へ', () => mv(c.k, 'grave')],
       mine ? ['山札の上に置く', () => mv(c.k, 'deck', { pos: 'top' })] : null,
     ]);
   }
+  /** 枚数を聞く（1〜max）。やめたら null */
+  function askNumber(msg, value = 1, max = 10) {
+    return new Promise((resolve) => {
+      const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
+      const input = h('input.text', { type: 'number', min: 1, max, value, style: 'width:8em' });
+      const ok = () => { const v = Math.floor(+input.value); if (v >= 1 && v <= max) done(v); else input.focus(); };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
+      const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+        h('p', { style: 'margin-top:0' }, msg), h('div.row', null, input, h('span.note', null, `枚（1〜${max}）`)),
+        h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' }, h('button.btn', { onclick: () => done(null) }, 'やめる'), h('button.btn.primary', { onclick: ok }, '決定')));
+      $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+      pendingModal = () => resolve(null);
+      setTimeout(() => { input.focus(); input.select(); });
+    });
+  }
+  const ZONE_CHOICES = [['hand', '手札'], ['mana', 'マナゾーン'], ['grave', '墓地'], ['shield', 'シールド'], ['battle', 'バトルゾーン']];
+
   function menuDeck(e) {
-    const me = bt.state.players[bt.net.uid];
-    openMenu(e, `山札（${me.deck.length}枚）`, [
-      ['1枚ドロー', () => send({ t: 'draw', n: 1 }), !me.deck.length],
-      ['山札を見る（カードを選んで移動）', () => { send({ t: 'look' }); bt.modal = { kind: 'deck' }; render(); }, !me.deck.length],
+    const me = bt.state.players[bt.net.uid], empty = !me.deck.length, max = Math.min(10, me.deck.length || 1);
+    openMenu(e, `自分の山札（${me.deck.length}枚）`, [
+      ['1枚ドロー', () => send({ t: 'draw', n: 1 }), empty],
+      ['枚数を指定してドロー', async () => { const n = await askNumber('何枚引きますか？', 2, max); if (n) send({ t: 'draw', n }); }, empty],
+      '-',
+      ['山札をすべて見る（選んで移動）', () => { send({ t: 'look' }); bt.modal = { kind: 'deck' }; render(); }, empty],
+      ['上から枚数を指定して見る（選ぶ・並べ替える）', async () => {
+        const n = await askNumber('山札の上から何枚見ますか？', 3, max); if (!n) return;
+        send({ t: 'look', n }); bt.modal = { kind: 'deckTop', ks: me.deck.slice(0, n).map((c) => c.k) }; render();
+      }, empty],
       ['シャッフル', () => send({ t: 'shuffle' })],
       '-',
-      ['上から1枚をシールドへ', () => send({ t: 'deckTop', to: 'shield', n: 1 }), !me.deck.length],
-      ['上から1枚をマナゾーンへ', () => send({ t: 'deckTop', to: 'mana', n: 1 }), !me.deck.length],
-      ['上から1枚を墓地へ', () => send({ t: 'deckTop', to: 'grave', n: 1 }), !me.deck.length],
+      ['上から1枚を表向きにする', () => send({ t: 'revealTop', n: 1 }), empty],
+      ['上から枚数を指定して表向きにする', async () => { const n = await askNumber('山札の上から何枚表向きにしますか？', 3, max); if (n) send({ t: 'revealTop', n }); }, empty],
+      '-',
+      ['上から1枚をシールドへ', () => send({ t: 'deckTop', to: 'shield', n: 1 }), empty],
+      ['上から1枚をマナゾーンへ', () => send({ t: 'deckTop', to: 'mana', n: 1 }), empty],
+      ['上から1枚を墓地へ', () => send({ t: 'deckTop', to: 'grave', n: 1 }), empty],
+      ['上から枚数を指定して移動', async () => {
+        const n = await askNumber('山札の上から何枚移動しますか？', 2, max); if (!n) return;
+        const to = await askChoice(`山札の上から${n}枚をどこへ置きますか？`, [['', 'やめる'], ...ZONE_CHOICES.filter(([z]) => z !== 'battle' && z !== 'hand').map(([z, t]) => [z, t]), ['mana-t', 'マナゾーン（タップして）']]);
+        if (to) send({ t: 'deckTop', to: to === 'mana-t' ? 'mana' : to, n, tapped: to === 'mana-t' });
+      }, empty],
+    ]);
+  }
+  function menuOppDeck(e, uid) {
+    const p = bt.state.players[uid], empty = !p.deck.length;
+    openMenu(e, `${p.name}の山札（${p.deck.length}枚）`, [
+      ['山札を見る（選んで墓地に置かせる）', () => { send({ t: 'look', target: uid }); bt.modal = { kind: 'oppDeck', uid }; render(); }, empty],
+      ['上から1枚を見る', () => { send({ t: 'look', target: uid, n: 1 }); bt.modal = { kind: 'oppDeck', uid, n: 1 }; render(); }, empty],
+      ['シャッフルする', () => send({ t: 'shuffle', target: uid })],
+    ]);
+  }
+  function menuOppHand(e, uid) {
+    const p = bt.state.players[uid], empty = !p.hand.length;
+    openMenu(e, `${p.name}の手札（${p.hand.length}枚）`, [
+      ['見ないで1枚選び、捨てさせる', () => send({ t: 'randomDiscard', target: uid, n: 1 }), empty],
+      ['見ないで枚数を指定して捨てさせる', async () => { const n = await askNumber('何枚捨てさせますか？（見ないで選ぶ）', 2, Math.min(10, p.hand.length || 1)); if (n) send({ t: 'randomDiscard', target: uid, n }); }, empty],
+      ['手札を見る（選んで捨てさせる）', () => { send({ t: 'peekHand', target: uid }); bt.modal = { kind: 'oppHand', uid }; render(); }, empty],
+      ['手札をすべて捨てさせる', async () => { if (await askConfirm(`${p.name}の手札${p.hand.length}枚をすべて捨てさせます。`, '捨てさせる')) send({ t: 'discardAll', target: uid }); }, empty],
+    ]);
+  }
+  function menuMyHandAll(e) {
+    const p = bt.state.players[bt.net.uid], empty = !p.hand.length;
+    openMenu(e, `自分の手札（${p.hand.length}枚）`, [
+      ['手札をすべて相手に見せる', () => send({ t: 'revealHand' }), empty],
+      ['手札をすべて捨てる', async () => { if (await askConfirm(`手札${p.hand.length}枚をすべて捨てます。`, '捨てる')) send({ t: 'discardAll', target: bt.net.uid }); }, empty],
+      ['手札をすべて山札に戻してシャッフル', async () => { if (await askConfirm(`手札${p.hand.length}枚をすべて山札に戻してシャッフルします。`, '戻す')) send({ t: 'handToDeck' }); }, empty],
+    ]);
+  }
+  function menuReveal(e, c) {
+    openMenu(e, card(c.id).name + '（公開中）', [
+      ...ZONE_CHOICES.map(([z, t]) => [t + 'へ', () => mv(c.k, z)]),
+      ['山札の上へ', () => mv(c.k, 'deck', { pos: 'top' })],
+      ['山札の下へ', () => mv(c.k, 'deck', { pos: 'bottom' })],
+    ]);
+  }
+  function menuRevealAll(e) {
+    const n = bt.state.players[bt.net.uid].reveal.length;
+    openMenu(e, `公開ゾーンの${n}枚をすべて`, [
+      ['墓地へ', () => send({ t: 'moveAll', from: 'reveal', to: 'grave' })],
+      ['手札へ', () => send({ t: 'moveAll', from: 'reveal', to: 'hand' })],
+      ['マナゾーンへ', () => send({ t: 'moveAll', from: 'reveal', to: 'mana' })],
+      ['山札の下へ', () => send({ t: 'moveAll', from: 'reveal', to: 'deck', pos: 'bottom' })],
+      ['山札の上へ', () => send({ t: 'moveAll', from: 'reveal', to: 'deck', pos: 'top' })],
     ]);
   }
 
@@ -937,37 +1011,71 @@
     render();
   }
 
-  // 山札・墓地・進化元の一覧（モーダル）
+  // 山札・墓地・進化元・相手の手札などの一覧（モーダル）。盤面が変わるたびに作り直す
   function battleModal() {
     const s = bt.state, me = bt.net.uid, m = bt.modal;
     if (!m) return null;
-    const close = (shuffle) => { if (shuffle) send({ t: 'shuffle' }); bt.modal = null; closeModal(); render(); };
-    let title, list, ops;
+    const finish = (after) => { if (after) after(); bt.modal = null; pendingModal = null; closeModal(); render(); };
+    const toTop = (c) => ['山札の上へ', () => mv(c.k, 'deck', { pos: 'top' })], toBottom = (c) => ['山札の下へ', () => mv(c.k, 'deck', { pos: 'bottom' })];
+    const zoneOps = (c) => [['手札へ', () => mv(c.k, 'hand')], ['バトルへ', () => mv(c.k, 'battle')], ['マナへ', () => mv(c.k, 'mana')], ['墓地へ', () => mv(c.k, 'grave')], ['シールドへ', () => mv(c.k, 'shield')]];
+    let title, list, ops, note = null, footer = [], numbered = false, arrangeable = false;
     if (m.kind === 'deck') {
-      title = `自分の山札（上から順に ${s.players[me].deck.length}枚）`; list = s.players[me].deck;
-      ops = (c) => [['手札へ', () => mv(c.k, 'hand')], ['バトルゾーンへ', () => mv(c.k, 'battle')], ['マナへ', () => mv(c.k, 'mana')], ['墓地へ', () => mv(c.k, 'grave')], ['シールドへ', () => mv(c.k, 'shield')]];
+      const deck = s.players[me].deck;
+      title = `自分の山札（上から順に ${deck.length}枚）`; list = deck; numbered = true;
+      ops = (c) => [...zoneOps(c), toTop(c), toBottom(c)];
+      footer = [['シャッフルして閉じる', () => finish(() => send({ t: 'shuffle' }))], ['閉じる', () => finish(), true]];
+    } else if (m.kind === 'deckTop') {
+      // 上からN枚：選んで移動したり、並べ替えて上か下に戻したりする
+      const deck = s.players[me].deck;
+      m.ks = m.ks.filter((k) => deck.some((c) => c.k === k));
+      list = m.ks.map((k) => deck.find((c) => c.k === k)); numbered = true; arrangeable = true;
+      title = `自分の山札の上から見たカード（${list.length}枚）`;
+      note = '↑↓で並べ替えてから、下のボタンで山札の上か下に戻せます。カードごとに手札などへ移すこともできます。';
+      ops = (c) => zoneOps(c);
+      footer = [
+        ['この順で山札の下に置く', () => finish(() => list.length && send({ t: 'arrange', ks: m.ks, pos: 'bottom' }))],
+        ['そのまま閉じる', () => finish()],
+        ['この順で山札の上に戻す', () => finish(() => list.length && send({ t: 'arrange', ks: m.ks, pos: 'top' })), true],
+      ];
     } else if (m.kind === 'grave') {
       const pl = s.players[m.uid], mine = m.uid === me;
       title = `${mine ? '自分' : pl.name}の墓地（${pl.grave.length}枚）`; list = pl.grave.slice().reverse();
-      ops = (c) => [['手札へ', () => mv(c.k, 'hand')], ['バトルゾーンへ', () => mv(c.k, 'battle')], ['マナへ', () => mv(c.k, 'mana')], ['シールドへ', () => mv(c.k, 'shield')], mine ? ['山札の上へ', () => mv(c.k, 'deck', { pos: 'top' })] : null].filter(Boolean);
+      ops = (c) => [['手札へ', () => mv(c.k, 'hand')], ['バトルへ', () => mv(c.k, 'battle')], ['マナへ', () => mv(c.k, 'mana')], ['シールドへ', () => mv(c.k, 'shield')], mine ? toTop(c) : null, mine ? toBottom(c) : null].filter(Boolean);
+      footer = [['閉じる', () => finish(), true]];
+    } else if (m.kind === 'oppDeck') {
+      const pl = s.players[m.uid];
+      list = m.n ? pl.deck.slice(0, m.n) : pl.deck; numbered = true;
+      title = m.n ? `${pl.name}の山札の一番上` : `${pl.name}の山札（上から順に ${pl.deck.length}枚）`;
+      note = 'この一覧はあなたの画面にだけ表示されています。';
+      ops = (c) => (m.n ? [] : [['墓地に置かせる', () => send({ t: 'discard', k: c.k })]]);
+      footer = m.n ? [['閉じる', () => finish(), true]] : [['シャッフルして閉じる', () => finish(() => send({ t: 'shuffle', target: m.uid })), true], ['閉じる', () => finish()]];
+    } else if (m.kind === 'oppHand') {
+      const pl = s.players[m.uid];
+      title = `${pl.name}の手札（${pl.hand.length}枚）`; list = pl.hand;
+      note = 'この一覧はあなたの画面にだけ表示されています。';
+      ops = (c) => [['捨てさせる', () => send({ t: 'discard', k: c.k })]];
+      footer = [['閉じる', () => finish(), true]];
     } else {
       const f = DMBattle.find(s, m.k);
       if (!f) { bt.modal = null; return null; }
       title = `「${card(f.card.id).name}」の進化元`; list = f.card.under;
       ops = (c) => [['墓地へ', () => mv(c.k, 'grave')], ['手札へ', () => mv(c.k, 'hand')], ['マナへ', () => mv(c.k, 'mana')]];
+      footer = [['閉じる', () => finish(), true]];
     }
+    const swap = (i, j) => { if (j < 0 || j >= m.ks.length) return; [m.ks[i], m.ks[j]] = [m.ks[j], m.ks[i]]; render(); };
     const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
       h('h2', { style: 'margin-top:0' }, title),
+      note ? h('p.note', { style: 'margin-top:-6px' }, note) : null,
       list.length ? h('div.pile-list', null, list.map((c, i) => {
         const x = card(c.id);
         return h('div.deck-row', { style: civStyle(x), 'data-cid': x.id },
-          m.kind === 'deck' ? h('span.note', { style: 'width:22px' }, i + 1) : null,
+          numbered ? h('span.note', { style: 'width:22px' }, i + 1) : null,
+          arrangeable ? [h('button.mini', { onclick: () => swap(i, i - 1), disabled: i === 0, title: '上へ' }, '↑'), h('button.mini', { onclick: () => swap(i, i + 1), disabled: i === list.length - 1, title: '下へ' }, '↓')] : null,
           h('span.cost', null, x.cost), h('span', { style: 'flex:1' }, x.name),
           ops(c).map(([t, f]) => h('button.mini', { onclick: () => f() }, t)));
       })) : h('p.note', null, 'カードがありません'),
       h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' },
-        m.kind === 'deck' ? h('button.btn', { onclick: () => close(true) }, 'シャッフルして閉じる') : null,
-        h('button.btn.primary', { onclick: () => close(false) }, '閉じる')));
+        footer.map(([t, f, primary]) => h(primary ? 'button.btn.primary' : 'button.btn', { onclick: f }, t))));
     $('#modal').replaceChildren(box); $('#modal').classList.add('on');
     pendingModal = () => { bt.modal = null; };
     return null;
@@ -994,21 +1102,24 @@
       h('div.zone-label', null, `マナ ${p.mana.length}（使用可 ${p.mana.filter((c) => !c.tapped).length}）`),
       h('div.zone-cards.small', null, p.mana.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuMana(e, c, mine)) }))));
     const piles = h('div.piles', null,
-      h('div.pile', { class: mine ? 'clickable' : '', onclick: mine ? (e) => menuDeck(e) : null }, h('b', null, p.deck.length), h('span', null, '山札')),
+      h('div.pile.clickable', { onclick: (e) => (pick ? null : mine ? menuDeck(e) : menuOppDeck(e, uid)) }, h('b', null, p.deck.length), h('span', null, '山札')),
       h('div.pile.clickable', { onclick: () => { bt.modal = { kind: 'grave', uid }; render(); } }, h('b', null, p.grave.length), h('span', null, '墓地'),
         p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null));
     const hand = mine
-      ? h('div.zone.hand-zone', null, h('div.zone-label', null, `手札 ${p.hand.length}`),
+      ? h('div.zone.hand-zone', null, h('div.zone-label', null, `手札 ${p.hand.length}`, h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuMyHandAll(e) }, '手札全体の操作')),
         h('div.zone-cards', null, p.hand.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuHand(e, c)) }))))
-      : h('div.zone.hand-zone.opp', null, h('div.zone-label', null, `手札 ${p.hand.length}`),
+      : h('div.zone.hand-zone.opp.clickable', { onclick: (e) => (pick ? null : menuOppHand(e, uid)), title: '押すと相手の手札への操作（捨てさせる・見る）' }, h('div.zone-label', null, `手札 ${p.hand.length}`),
         h('div.zone-cards.small', null, p.hand.map(() => bcard(null, { back: true }))));
+    const reveal = p.reveal.length ? h('div.zone.reveal-zone', null,
+      h('div.zone-label', null, `公開中 ${p.reveal.length}枚（表向き）`, mine ? h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuRevealAll(e) }, 'すべてまとめて移動') : null),
+      h('div.zone-cards', null, p.reveal.map((c) => bcard(c, { onclick: mine ? (e) => (pick ? null : menuReveal(e, c)) : null })))) : null;
     const head = h('div.side-head', { class: s.active === uid && !s.winner ? 'active' : '' },
       h('b', null, h('i.dot', { class: online ? 'on' : '' }), p.name, mine ? '（あなた）' : ''),
       h('span.note', null, `「${p.deckName}」`), p.unowned ? h('span.chip.warn', null, '未所持カードを含む') : null,
       s.active === uid && !s.winner ? h('span.chip', null, 'ターン中') : null,
       !mine && pick && pick.kind === 'attack' ? h('button.btn.primary', { onclick: () => pickTarget('player') }, `${p.name} を攻撃`) : null);
     const main = h('div.side-main', null,
-      mine ? [battle, h('div.zone-pair', null, shields, mana), hand] : [hand, h('div.zone-pair', null, shields, mana), battle]);
+      mine ? [reveal, battle, h('div.zone-pair', null, shields, mana), hand] : [hand, h('div.zone-pair', null, shields, mana), battle, reveal]);
     return h('div.side', { class: mine ? 'me' : 'opp' }, mine ? null : head, h('div.side-body', null, main, piles), mine ? head : null);
   }
 

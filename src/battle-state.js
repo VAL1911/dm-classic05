@@ -5,7 +5,7 @@
  * 手動の対戦卓：効果の処理やルールの判断はプレイヤーが行う。ここでは操作をそのまま盤面に反映し、ログを残す。
  *
  * カード：着席時に1枚ずつ固有のキー k（"座席番号:連番"）を付けた { k, id, tapped, under: [進化元], gears: [クロスギア] }。
- * ゾーン：deck（先頭が山札の上）, hand, mana, battle, shield, grave
+ * ゾーン：deck（先頭が山札の上）, hand, mana, battle, shield, grave, reveal（表向きにしたカードを処理するまで置く公開ゾーン）
  *
  * 操作（action）の形: { id, t: 種類, by: uid, at: 時刻, ...中身 }
  *   sit       { name, deckName, cards: [カードId x40], unowned }
@@ -20,8 +20,19 @@
  *   evolve    { k, onto }              手札の進化クリーチャーを、バトルゾーンのクリーチャーに重ねる
  *   cross     { k, onto } / uncross { k }   クロスギアをクリーチャーにクロス／外す
  *   deckTop   { to, n, tapped? }       山札の上から n 枚を別のゾーンへ
- *   shuffle   {}                       山札をシャッフル（乱数は部屋の種と操作IDで決まる）
+ *   shuffle   { target? }              山札をシャッフル（乱数は部屋の種と操作IDで決まる。target で相手の山札）
  *   reveal    { k }                    手札のカードを相手に見せる
+ *   look      { n?, target? }          山札を見る（n: 上からn枚だけ。target: 相手の山札）。ログのみ
+ *   revealTop { n }                    山札の上から n 枚を表向きにして公開ゾーンへ
+ *   arrange   { ks, pos }              山札の中のカード ks を、その順で山札の上（ks[0] が一番上）か下へ
+ *   moveAll   { from, to, pos? }       自分の公開ゾーン・手札のカードをすべて移動
+ *   randomDiscard { target, n }        相手の手札を見ないで n 枚選び、捨てさせる（乱数は部屋の種と操作IDで決まる）
+ *   discard   { k }                    相手の手札・山札のカードを墓地へ（見て選んで捨てさせる・墓地に置かせる）
+ *   discardAll { target }              手札をすべて捨てる／捨てさせる
+ *   handToDeck {}                      自分の手札をすべて山札に戻してシャッフル
+ *   revealHand {}                      自分の手札をすべて相手に見せる（ログのみ）
+ *   peekHand  { target }               相手の手札を見る（ログのみ。中身は見た人の画面にだけ出す）
+ *   peekShield { k }                   シールドを1枚見て元に戻す（ログのみ）
  *   surrender {}
  *   undo      {}                       自分の直前の操作を取り消す（その後に相手が操作していない場合のみ）
  *   chat      { text }
@@ -29,10 +40,12 @@
 (function (root) {
   'use strict';
   const DECK_SIZE = 40, MAX_COPIES = 4;
-  const ZONES = ['deck', 'hand', 'mana', 'battle', 'shield', 'grave'];
-  const ZONE_NAME = { deck: '山札', hand: '手札', mana: 'マナゾーン', battle: 'バトルゾーン', shield: 'シールド', grave: '墓地' };
-  const PUBLIC = { mana: true, battle: true, grave: true };
-  const GAME_ACTIONS = new Set(['start', 'end', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle', 'reveal']);
+  const ZONES = ['deck', 'hand', 'mana', 'battle', 'shield', 'grave', 'reveal'];
+  const ZONE_NAME = { deck: '山札', hand: '手札', mana: 'マナゾーン', battle: 'バトルゾーン', shield: 'シールド', grave: '墓地', reveal: '公開ゾーン' };
+  const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
+  /** 盤面を変える操作（1手戻すの対象） */
+  const GAME_ACTIONS = new Set(['start', 'end', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
+    'revealTop', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
 
   function mulberry32(a) {
     return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -101,7 +114,7 @@
       const deck = shuffled(cards, (s.seed ^ strHash(a.by)) >>> 0);
       s.players[a.by] = {
         seat, name: String(a.name).slice(0, 20), deckName: String(a.deckName || '').slice(0, 40), unowned: !!a.unowned,
-        shield: deck.slice(0, 5), hand: deck.slice(5, 10), deck: deck.slice(10), mana: [], battle: [], grave: [], charged: false,
+        shield: deck.slice(0, 5), hand: deck.slice(5, 10), deck: deck.slice(10), mana: [], battle: [], grave: [], reveal: [], charged: false,
       };
       s.order.push(a.by);
       log(`${s.players[a.by].name} が「${s.players[a.by].deckName}」で着席`);
@@ -143,11 +156,68 @@
       case 'untapAll':
         for (const z of ['mana', 'battle']) for (const c of p[z]) { c.tapped = false; for (const g of c.gears) g.tapped = false; }
         log(`${p.name} が自分のカードをすべてアンタップ`); return true;
-      case 'look':
-        log(`${p.name} が山札を見ています`); return false;
-      case 'shuffle':
-        p.deck = shuffled(p.deck, (s.seed ^ strHash(a.id)) >>> 0);
-        log(`${p.name} が山札をシャッフル`); return true;
+      case 'look': {
+        const tp = a.target && s.players[a.target] ? s.players[a.target] : p;
+        log(`${p.name} が${tp === p ? '' : tp.name + 'の'}山札${a.n ? `の上から${a.n}枚` : ''}を見ています`); return false;
+      }
+      case 'shuffle': {
+        const tp = a.target && s.players[a.target] ? s.players[a.target] : p;
+        tp.deck = shuffled(tp.deck, (s.seed ^ strHash(a.id)) >>> 0);
+        log(`${p.name} が${tp === p ? '' : tp.name + 'の'}山札をシャッフル`); return true;
+      }
+      case 'revealTop': {
+        const n = Math.max(1, Math.min(10, a.n | 0 || 1));
+        const moved = p.deck.splice(0, n);
+        if (!moved.length) return warn(`${p.name} の山札がありません`);
+        p.reveal.push(...moved.map(fresh));
+        log(`${p.name} が山札の上から${moved.length}枚を表向きにした：${moved.map((c) => '「' + name(c.id) + '」').join('')}`); return true;
+      }
+      case 'arrange': {
+        const ks = Array.isArray(a.ks) ? a.ks : [];
+        const picked = ks.map((k) => p.deck.find((c) => c.k === k)).filter(Boolean);
+        if (!picked.length) return false;
+        p.deck = p.deck.filter((c) => !picked.includes(c));
+        if (a.pos === 'bottom') p.deck.push(...picked); else p.deck.unshift(...picked);
+        log(`${p.name} が山札の${picked.length}枚を好きな順で山札の${a.pos === 'bottom' ? '下' : '上'}に置いた`); return true;
+      }
+      case 'moveAll': {
+        const from = a.from === 'hand' ? 'hand' : 'reveal', to = a.to;
+        if (!ZONES.includes(to) || to === from || !p[from].length) return false;
+        const moved = p[from].splice(0);
+        for (const c of moved) { const x = fresh(c); if (to === 'deck') { if (a.pos === 'bottom') p.deck.push(x); else p.deck.unshift(x); } else p[to].push(x); }
+        const shown = PUBLIC[from] || PUBLIC[to];
+        log(`${p.name} が${ZONE_NAME[from]}のカード${moved.length}枚をすべて${to === 'deck' ? (a.pos === 'bottom' ? '山札の下' : '山札の上') : ZONE_NAME[to]}へ` + (shown ? `：${moved.map((c) => '「' + name(c.id) + '」').join('')}` : '')); return true;
+      }
+      case 'randomDiscard': {
+        const tp = s.players[a.target];
+        if (!tp) return false;
+        const n = Math.max(1, Math.min(10, a.n | 0 || 1));
+        const r = mulberry32((s.seed ^ strHash(a.id)) >>> 0), got = [];
+        for (let i = 0; i < n && tp.hand.length; i++) got.push(tp.hand.splice(Math.floor(r() * tp.hand.length), 1)[0]);
+        if (!got.length) return warn(`${tp.name} の手札がありません`);
+        tp.grave.push(...got.map(fresh));
+        log(`${p.name} が${tp === p ? '自分' : tp.name}の手札を見ないで${got.length}枚選び、捨てさせた：${got.map((c) => '「' + name(c.id) + '」').join('')}`); return true;
+      }
+      case 'discardAll': {
+        const tp = s.players[a.target] || p;
+        if (!tp.hand.length) return false;
+        const got = tp.hand.splice(0);
+        tp.grave.push(...got.map(fresh));
+        log(`${p.name} が${tp === p ? '自分の' : tp.name + 'の'}手札をすべて捨て${tp === p ? 'た' : 'させた'}（${got.length}枚）：${got.map((c) => '「' + name(c.id) + '」').join('')}`); return true;
+      }
+      case 'handToDeck': {
+        if (!p.hand.length) return false;
+        const n = p.hand.length;
+        p.deck = shuffled([...p.deck, ...p.hand.splice(0).map(fresh)], (s.seed ^ strHash(a.id)) >>> 0);
+        log(`${p.name} が手札${n}枚をすべて山札に戻してシャッフル`); return true;
+      }
+      case 'revealHand':
+        log(`${p.name} が手札をすべて見せた：${p.hand.map((c) => '「' + name(c.id) + '」').join('') || 'なし'}`); return false;
+      case 'peekHand': {
+        const tp = s.players[a.target];
+        if (!tp) return false;
+        log(`${p.name} が${tp.name}の手札を見ています`); return false;
+      }
       case 'deckTop': {
         const to = a.to, n = Math.max(1, Math.min(10, a.n | 0 || 1));
         if (!ZONES.includes(to) || to === 'deck') return false;
@@ -161,9 +231,18 @@
     const f = find(s, a.k);
     if (!f) return warn('そのカードが見つかりません');
     const c = f.card, cn = `「${name(c.id)}」`;
-    // 手札と山札・シールドの中身は持ち主だけが操作できる
-    if (f.p !== a.by && (f.zone === 'hand' || f.zone === 'deck')) return warn('相手の手札・山札は操作できません');
+    // 相手の手札・山札は、墓地に置かせる（discard）以外は操作できない
+    if (f.p !== a.by && (f.zone === 'hand' || f.zone === 'deck') && a.t !== 'discard') return warn('相手の手札・山札は操作できません');
     switch (a.t) {
+      case 'discard': {
+        if (f.zone !== 'hand' && f.zone !== 'deck') return false;
+        f.list.splice(f.idx, 1); s.players[f.p].grave.push(fresh(c));
+        const self = f.p === a.by;
+        log(f.zone === 'hand' ? `${p.name} が${whose(f.p)}手札の${cn}を${self ? '捨てた' : '捨てさせた'}` : `${p.name} が${whose(f.p)}山札の${cn}を墓地に${self ? '置いた' : '置かせた'}`); return true;
+      }
+      case 'peekShield':
+        if (f.zone !== 'shield') return false;
+        log(`${p.name} が${whose(f.p)}シールドを1枚見て元に戻した`); return false;
       case 'charge': {
         if (f.zone !== 'hand') return false;
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);

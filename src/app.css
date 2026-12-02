@@ -209,3 +209,6 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .modal .box.wide{max-width:640px;width:calc(100vw - 32px)}
 .pile-list{display:flex;flex-direction:column;gap:3px;max-height:60vh;overflow:auto}
 .pile-list .deck-row{gap:6px}
+.reveal-zone{border-color:var(--accent);background:rgba(242,181,68,.06)}
+.hand-zone.opp.clickable{cursor:pointer}.hand-zone.opp.clickable:hover{border-color:#40507a}
+.pile-list .deck-row .mini{padding:0 5px}
