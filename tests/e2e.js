@@ -80,7 +80,9 @@ function serve() {
     const menu = async (pg, sel, item) => { await pg.click(sel); await pg.waitForSelector('#bmenu'); await pg.click(`#bmenu button:has-text("${item}")`); await pg.waitForTimeout(150); };
     // 召喚（コストを支払わずに）→ 次のターンに攻撃してシールドを選ぶ
     await menu(P, '.side.me .pile >> nth=0', '山札をすべて見る');
-    await P.click('.pile-list .deck-row >> nth=0 >> button:has-text("バトルへ")'); await P.waitForTimeout(150);
+    check(await P.locator('.pile-list .deck-row button').count() === 0, '山札の一覧には操作ボタンを並べない（カードを押して選ぶ）');
+    await P.click('.pile-list .deck-row >> nth=0'); await P.waitForSelector('#bmenu');
+    await P.click('#bmenu button:has-text("バトルへ")'); await P.waitForTimeout(150);
     await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(150);
     check(await P.locator('.side.me .battle-zone .bcard').count() === 1, '山札からバトルゾーンへ出せる');
     await P.click('button:has-text("ターン終了")'); await P.waitForTimeout(250);

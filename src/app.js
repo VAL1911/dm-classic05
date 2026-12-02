@@ -1357,7 +1357,10 @@
     render();
   }
 
+  /** デッキを作ったときの並び順（カードのキー「座席:連番」の連番は、着席時のデッキの順番） */
+  const byDeckOrder = (list) => list.slice().sort((a, b) => +a.k.split(':')[1] - +b.k.split(':')[1]);
   // 山札・墓地・進化元・相手の手札などの一覧（モーダル）。盤面が変わるたびに作り直す
+  // カードを押すと、そのカードへの操作のメニューが出る
   function battleModal() {
     const s = bt.state, me = bt.net.uid, m = bt.modal;
     if (!m) return null;
@@ -1367,8 +1370,9 @@
     const zoneOps = (c) => [['手札へ', () => mv(c.k, 'hand')], ['バトルへ', () => mv(c.k, 'battle')], ['マナへ', () => mv(c.k, 'mana')], ['墓地へ', () => mv(c.k, 'grave')], ['シールドへ', () => mv(c.k, 'shield')]];
     let title, list, ops, note = null, footer = [], numbered = false, arrangeable = false;
     if (m.kind === 'deck') {
+      // 山札の順番（次に引くカード）が分からないように、デッキを作ったときの並び順で見せる
       const deck = s.players[me].deck;
-      title = `自分の山札（上から順に ${deck.length}枚）`; list = deck; numbered = true;
+      title = `自分の山札（${deck.length}枚・デッキの並び順で表示）`; list = byDeckOrder(deck);
       ops = (c) => [...zoneOps(c), toTop(c), toBottom(c)];
       footer = [['シャッフルして閉じる', () => finish(() => send({ t: 'shuffle' }))], ['閉じる', () => finish(), true]];
     } else if (m.kind === 'deckTop') {
@@ -1391,8 +1395,8 @@
       footer = [['閉じる', () => finish(), true]];
     } else if (m.kind === 'oppDeck') {
       const pl = s.players[m.uid];
-      list = m.n ? pl.deck.slice(0, m.n) : pl.deck; numbered = true;
-      title = m.n ? `${pl.name}の山札の一番上` : `${pl.name}の山札（上から順に ${pl.deck.length}枚）`;
+      list = m.n ? pl.deck.slice(0, m.n) : byDeckOrder(pl.deck);
+      title = m.n ? `${pl.name}の山札の一番上` : `${pl.name}の山札（${pl.deck.length}枚・デッキの並び順で表示）`;
       note = 'この一覧はあなたの画面にだけ表示されています。';
       ops = (c) => (m.n ? [] : [['墓地に置かせる', () => send({ t: 'discard', k: c.k })]]);
       footer = m.n ? [['閉じる', () => finish(), true]] : [['シャッフルして閉じる', () => finish(() => send({ t: 'shuffle', target: m.uid })), true], ['閉じる', () => finish()]];
@@ -1410,16 +1414,16 @@
       footer = [['閉じる', () => finish(), true]];
     }
     const swap = (i, j) => { if (j < 0 || j >= m.ks.length) return; [m.ks[i], m.ks[j]] = [m.ks[j], m.ks[i]]; render(); };
-    const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+    const box = h('div.box.wide', { onclick: (e) => { e.stopPropagation(); closeMenu(); }, style: '--civ:var(--accent)' },
       h('h2', { style: 'margin-top:0' }, title),
       note ? h('p.note', { style: 'margin-top:-6px' }, note) : null,
+      list.length ? h('p.note', { style: 'margin:-4px 0 6px' }, 'カードを押すと操作を選べます') : null,
       list.length ? h('div.pile-list', null, list.map((c, i) => {
-        const x = card(c.id);
-        return h('div.deck-row', { style: civStyle(x), 'data-cid': x.id },
+        const x = card(c.id), o = ops(c);
+        return h('div.deck-row', { style: civStyle(x), 'data-cid': x.id, class: o.length ? 'clickable' : '', onclick: o.length ? (e) => openMenu(e, x.name, o) : null },
           numbered ? h('span.note', { style: 'width:22px' }, i + 1) : null,
-          arrangeable ? [h('button.mini', { onclick: () => swap(i, i - 1), disabled: i === 0, title: '上へ' }, '↑'), h('button.mini', { onclick: () => swap(i, i + 1), disabled: i === list.length - 1, title: '下へ' }, '↓')] : null,
-          h('span.cost', null, x.cost), h('span', { style: 'flex:1' }, x.name),
-          ops(c).map(([t, f]) => h('button.mini', { onclick: () => f() }, t)));
+          arrangeable ? [h('button.mini', { onclick: (e) => { e.stopPropagation(); swap(i, i - 1); }, disabled: i === 0, title: '上へ' }, '↑'), h('button.mini', { onclick: (e) => { e.stopPropagation(); swap(i, i + 1); }, disabled: i === list.length - 1, title: '下へ' }, '↓')] : null,
+          h('span.cost', null, x.cost), h('span', { style: 'flex:1' }, x.name), o.length ? h('span.note', null, '▸') : null);
       })) : h('p.note', null, 'カードがありません'),
       h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' },
         footer.map(([t, f, primary]) => h(primary ? 'button.btn.primary' : 'button.btn', { onclick: f }, t))));
@@ -1573,7 +1577,10 @@
     const others = s.order.filter((u) => u !== me), mineFirst = seated ? [me] : [];
     const board = started ? h('div.board', null,
       (seated ? others : s.order.slice(1)).map(sideView),
-      h('div.board-mid', null, s.winner ? h('b', null, `勝者：${s.players[s.winner].name}`) : `ターン${s.turn}：${s.players[s.active].name}`),
+      h('div.board-mid', { class: s.winner ? 'win' : s.active === me ? 'mine' : 'theirs' },
+        s.winner ? `勝者：${s.players[s.winner].name}`
+          : s.active === me ? `▶ あなたのターン（ターン${s.turn}）`
+            : `${s.players[s.active].name} のターン（ターン${s.turn}）`),
       (seated ? mineFirst : s.order.slice(0, 1)).map(sideView))
       : h('div.panel.note', null, '2人が着席すると対戦が始まります');
     const logPanel = h('div.panel.log-panel', null, chatIn, h('div.battle-log', null, renderLog(s, me)));

@@ -157,7 +157,10 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .log-panel .battle-log{max-height:calc(100vh - 120px)}
 .battle-log .attack{color:#ff9d8a}.battle-log .undo{color:var(--muted);font-style:italic}
 .board{display:flex;flex-direction:column;gap:8px}
-.board-mid{text-align:center;color:var(--muted);font-size:12px;border-top:1px dashed var(--line);border-bottom:1px dashed var(--line);padding:4px}
+.board-mid{text-align:center;color:#e7ecf5;font-size:17px;font-weight:700;border-top:1px dashed var(--line);border-bottom:1px dashed var(--line);padding:8px;letter-spacing:.04em}
+.board-mid.mine{color:#ffd23f;background:rgba(255,210,63,.08);border-color:#8a7020}
+.board-mid.theirs{color:#ffb4a3}
+.board-mid.win{color:#ffd56b}
 .side{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:10px}
 .side.me{background:#172033}
 .side-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:2px 2px 8px}
@@ -259,3 +262,6 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .pager .mini{min-width:28px;line-height:24px}
 .pager .mini.on{background:var(--accent);color:#1b1404;border-color:var(--accent);font-weight:700}
 .pager .note{margin-left:8px}
+
+.pile-list .deck-row.clickable{cursor:pointer}
+.pile-list .deck-row.clickable:hover{border-color:#5a6a95;background:#232c42}
