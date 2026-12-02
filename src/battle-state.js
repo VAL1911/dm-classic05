@@ -9,8 +9,8 @@
  *
  * 操作（action）の形: { id, t: 種類, by: uid, at: 時刻, ...中身 }
  *   sit       { name, deckName, cards: [カードId x40], unowned }
- *   start     {}                       ターン開始（自分のカードをすべてアンタップして1枚ドロー。先攻1ターン目はドローなし）
- *   end       {}                       ターン終了
+ *   start     {}                       ターン開始（旧版の部屋用。今は end で自動的に行う）
+ *   end       {}                       ターン終了。続けて相手のターン開始（相手のカードをすべてアンタップして1枚ドロー）を行う
  *   draw      { n }
  *   charge    { k }                    手札→マナ（1ターン1回まで）
  *   move      { k, to, pos?, tapped? } カードを別のゾーンへ（pos: 'top'|'bottom' は山札のとき）
@@ -120,7 +120,7 @@
       log(`${s.players[a.by].name} が「${s.players[a.by].deckName}」で着席`);
       if (s.order.length === 2) {
         s.turn = 1; s.active = s.firstPlayer = s.order[s.seed % 2];
-        log(`対戦開始：先攻は ${s.players[s.active].name}（シールド5枚・手札5枚）`);
+        log(`対戦開始：先攻は ${s.players[s.active].name}（シールド5枚・手札5枚。先攻1ターン目はドローなし）`);
       }
       return false;
     }
@@ -145,7 +145,15 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         p.charged = false;
         s.active = s.order.find((u) => u !== a.by); s.turn++;
-        log(`${p.name} がターン終了 → ターン${s.turn}（${s.players[s.active].name}）`); return true;
+        // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
+        const np = s.players[s.active];
+        for (const z of ['mana', 'battle']) for (const c of np[z]) { c.tapped = false; for (const g of c.gears) g.tapped = false; }
+        if (!np.deck.length) {
+          s.winner = a.by;
+          log(`${p.name} がターン終了 → ターン${s.turn}（${np.name}）：${np.name} の山札が切れました → ${p.name} の勝ち`); return true;
+        }
+        np.hand.push(np.deck.shift());
+        log(`${p.name} がターン終了 → ターン${s.turn}（${np.name}）：アンタップ・ドロー`); return true;
       }
       case 'draw': {
         const n = Math.max(1, Math.min(10, a.n | 0 || 1));

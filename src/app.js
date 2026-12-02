@@ -1158,8 +1158,7 @@
     const started = s.order.length === 2;
     const myTurn = s.active === me && !s.winner;
     const controls = started && seated ? h('div.controls', null,
-      h('button.btn.primary', { disabled: !myTurn, onclick: () => send({ t: 'start' }), title: '自分のカードをすべてアンタップして1枚ドロー（先攻1ターン目はドローなし）' }, 'ターン開始'),
-      h('button.btn', { disabled: !myTurn, onclick: () => send({ t: 'end' }) }, 'ターン終了'),
+      h('button.btn.primary', { disabled: !myTurn, onclick: () => send({ t: 'end' }), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
       h('button.btn', { onclick: () => send({ t: 'draw', n: 1 }), disabled: !!s.winner }, 'ドロー'),
       h('button.btn', { onclick: () => send({ t: 'untapAll' }), disabled: !!s.winner }, '全アンタップ'),
       h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
