@@ -884,7 +884,9 @@
     },
       h('div.bc-top', null, h('span.cost', null, c.cost), bc.tapped ? h('span.tap', null, 'タップ') : null),
       h('div.bc-name', null, c.name),
-      h('div.bc-bottom', null, h('span', null, c.power || (c.type === '呪文' ? '呪文' : c.type === 'クロスギア' ? 'ギア' : '')),
+      h('div.bc-bottom', null, opts.power != null && String(opts.power) !== String(parseInt(c.power || '0', 10))
+        ? h('span.pw-mod', { title: `元のパワー ${c.power}（常在の能力・クロスギアで変化）` }, String(opts.power), h('small', null, opts.power > parseInt(c.power || '0', 10) ? ' ▲' : ' ▼'))
+        : h('span', null, c.power || (c.type === '呪文' ? '呪文' : c.type === 'クロスギア' ? 'ギア' : '')),
         bc.under && bc.under.length ? h('span.bc-under', { title: '進化元' }, `進化元${bc.under.length}`) : null),
       bc.gears && bc.gears.length ? h('div.bc-gears', null, bc.gears.map((g) => h('span.gear', {
         'data-cid': g.id, class: g.tapped ? 'tapped' : '', onclick: opts.onGear ? (e) => { e.stopPropagation(); opts.onGear(e, g); } : null,
@@ -967,15 +969,17 @@
       if (cand) chosen.push(cand);
     }
     const rest = pool.filter((p) => !chosen.includes(p)).sort((a, b) => a.civ.length - b.civ.length);
-    while (chosen.length < x.cost && rest.length) chosen.push(rest.shift());
+    while (chosen.length < payCost(x) && rest.length) chosen.push(rest.shift());
     return chosen.map((p) => p.m.k);
   }
   /** 支払いの状態：選んだ枚数がコストと同じで、カードの文明がすべて含まれているか */
   function payStatus(mana, sel, x) {
     const cards = mana.filter((m) => sel.includes(m.k)).map((m) => card(m.id));
     const civOk = Object.fromEntries(x.civ.map((cv) => [cv, cards.some((c) => c.civ.includes(cv))]));
-    return { n: cards.length, civOk, ok: cards.length === x.cost && Object.values(civOk).every(Boolean) };
+    return { n: cards.length, civOk, ok: cards.length === payCost(x) && Object.values(civOk).every(Boolean) };
   }
+  /** 支払うコスト（常在の能力によるコストの増加を含む） */
+  const payCost = (x) => x.cost + (bt.state && x.type !== 'クロスギア' ? R.costModifier(bt.state, x) : 0);
   /**
    * コストを支払ってから実行する。doIt(pay) の pay はタップするマナの k の配列（支払わないときは undefined）。
    * 画面は bt.modal = { kind: 'pay', ... } で描く（盤面が変わっても作り直せるように）
@@ -997,7 +1001,7 @@
     const untapped = me.mana.filter((mm) => !mm.tapped);
     const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: civStyle(x) },
       h('h2', { style: 'margin-top:0' }, `「${x.name}」を${m.verb}`),
-      h('p', { style: 'margin-top:-6px' }, `コスト ${x.cost}・文明 `, x.civ.map((cv) => h('span.chip', { class: st.civOk[cv] ? 'ok' : 'warn', style: 'margin-right:4px' }, (st.civOk[cv] ? '✓ ' : '✗ ') + cv)),
+      h('p', { style: 'margin-top:-6px' }, payCost(x) !== x.cost ? `コスト ${payCost(x)}（元は${x.cost}。常在の能力で+${payCost(x) - x.cost}）・文明 ` : `コスト ${x.cost}・文明 `, x.civ.map((cv) => h('span.chip', { class: st.civOk[cv] ? 'ok' : 'warn', style: 'margin-right:4px' }, (st.civOk[cv] ? '✓ ' : '✗ ') + cv)),
         h('span.note', null, `　選んだマナ ${st.n}枚（使えるマナ ${untapped.length}枚）`)),
       untapped.length ? h('div.pay-list', null, untapped.map((mm) => {
         const mc = card(mm.id), on = m.sel.includes(mm.k);
@@ -1005,7 +1009,7 @@
           h('input', { type: 'checkbox', checked: on, onchange: () => { m.sel = on ? m.sel.filter((q) => q !== mm.k) : [...m.sel, mm.k]; render(); } }),
           h('span.cost', null, mc.cost), mc.name, h('span.note', null, mc.civ.join('/')));
       })) : h('p.note', null, '使えるマナがありません'),
-      !st.ok ? h('p.warn-text', { style: 'margin:8px 0 0;font-size:12px' }, st.n !== x.cost ? `マナをちょうど${x.cost}枚選んでください。` : 'カードの文明のマナが足りません。') : null,
+      !st.ok ? h('p.warn-text', { style: 'margin:8px 0 0;font-size:12px' }, st.n !== payCost(x) ? `マナをちょうど${payCost(x)}枚選んでください。` : 'カードの文明のマナが足りません。') : null,
       h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px;flex-wrap:wrap' },
         h('button.btn', { onclick: () => finish(null) }, 'やめる'),
         h('button.btn', { onclick: () => finish(undefined), title: 'S・トリガーや効果などで、コストを支払わずに出すとき' }, 'コストを支払わずに' + m.verb),
@@ -1055,7 +1059,7 @@
         // バトル：パワーを比べる（数値は効果に合わせて直せる）
         const d = bt.battleDraft && bt.battleDraft.key === pd.k + '/' + foe.card.k ? bt.battleDraft
           : (bt.battleDraft = { key: pd.k + '/' + foe.card.k, ap: R.power(s, atk.card, true), dp: R.power(s, foe.card), touched: false });
-        const aSlayer = R.slayer(card(atk.card.id)), dSlayer = R.slayer(card(foe.card.id));
+        const aSlayer = R.slayer(s, atk.card), dSlayer = R.slayer(s, foe.card);
         if (!d.touched) { d.killA = d.ap <= d.dp || dSlayer; d.killD = d.dp <= d.ap || aSlayer; }
         const inp = (key) => h('input', { type: 'number', value: d[key], step: 500, style: 'width:7em', onchange: (e) => { d[key] = +e.target.value || 0; d.touched = false; render(); } });
         const chk = (key, label) => h('label.check', null, h('input', { type: 'checkbox', checked: d[key], onchange: (e) => { d[key] = e.target.checked; d.touched = true; render(); } }), label);
@@ -1086,7 +1090,8 @@
             const x = card(f.card.id);
             return h('div.deck-row', { style: civStyle(x), 'data-cid': x.id }, h('span.cost', null, x.cost), h('span', { style: 'flex:1' }, x.name, h('span.note', null, '　' + x.type)),
               h('button.btn', { onclick: () => send({ t: 'trigger', k, use: false }) }, '使わない'),
-              h('button.btn.primary', { onclick: () => send({ t: 'trigger', k, use: true }) }, R.isCreature(x) ? '使う（召喚）' : x.type === 'クロスギア' ? '使う（ジェネレート）' : '使う（唱える）'));
+              R.sTriggerLocked(s, x) ? h('span.warn-text', { style: 'font-size:12px' }, R.sTriggerLocked(s, x))
+                : h('button.btn.primary', { onclick: () => send({ t: 'trigger', k, use: true }) }, R.isCreature(x) ? '使う（召喚）' : x.type === 'クロスギア' ? '使う（ジェネレート）' : '使う（唱える）'));
           }))];
       } else body = h('div.note', null, `${dp.name} が S・トリガーを使うか選んでいます…`);
     }
@@ -1675,13 +1680,16 @@
       if (pick.kind === 'attack') {
         // 攻撃できるのは相手のタップされているクリーチャー
         const a = DMBattle.find(s, pick.k);
-        return !mine && c.tapped && card(c.id).type !== 'クロスギア' && !(a && R.cantAttackCreature(card(a.card.id)));
+        if (mine || card(c.id).type === 'クロスギア' || !a || R.cantAttackCreature(card(a.card.id))) return false;
+        if (R.cantBeAttacked(s, c, a.card)) return false;
+        return c.tapped || R.canAttackUntapped(s, a.card, c);
       }
       if (pick.kind === 'evolve' || pick.kind === 'cross') return mine && c.k !== pick.k && card(c.id).type !== 'クロスギア';
       return false;
     };
     const battle = h('div.zone.battle-zone', null, h('div.zone-label', null, 'バトルゾーン'),
       h('div.zone-cards', null, p.battle.length ? p.battle.map((c) => bcard(c, {
+        power: card(c.id).type !== 'クロスギア' ? R.power(s, c) : null,
         cls: pickable(c) ? 'target' : (pick && pick.k === c.k ? 'picking' : '') + (s.pending && s.pending.k === c.k ? ' attacking' : '') + (s.pending && (s.pending.target === c.k || s.pending.blocker === c.k) ? ' attacked' : ''),
         onclick: (e) => (pickable(c) ? pickTarget(c.k) : pick ? null : menuBattle(e, c, mine)),
         onGear: (e, g) => menuGear(e, g),

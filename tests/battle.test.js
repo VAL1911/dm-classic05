@@ -248,3 +248,44 @@ test('ブレイクの出来事を記録・ボルメテウス・ホワイト・�
   assert.strictEqual(s.players[r.O].grave.length, 2, 'W・ブレイカーなので2枚');
   assert.ok(Object.values(s.events).flat().some((e) => e.t === 'break' && e.n === 2));
 });
+
+test('常在の能力：パワーの増減・能力を与える・攻撃されない・S・トリガー封じ・コスト増加', () => {
+  const names = ['聖弓の求道者レ・ビール', '混沌魚', '泥男', '聖天使ジーク・バリキューラ', '鉄壁の守護者ガリア・ゾールα', '怪神兵ナグール', 'ガトリング・ワイバーン', 'ギガボルバ', '爆弾小僧ミサイルボーイ', 'ブレイズザウルスα'];
+  const r = room(names);
+  let s = r.R();
+  const put = (u, nm, to = 'battle') => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to }); return c.k; };
+  const P = r.P, O = r.O;
+  const card = (k) => B.find(s, k).card;
+  // レ・ビール：他の光のクリーチャーすべて+2000（相手のものにも）
+  const jb = put(P, '聖天使ジーク・バリキューラ');
+  assert.strictEqual(B.rules.power(s, card(jb)), 5000);
+  put(O, '聖弓の求道者レ・ビール');
+  assert.strictEqual(B.rules.power(s, card(jb)), 7000, 'レ・ビールで+2000');
+  // 混沌魚：自分の他の水のクリーチャー1体につき+1000
+  const kf = put(P, '混沌魚');
+  assert.strictEqual(B.rules.power(s, card(kf)), 1000);
+  // ジーク・バリキューラ：自分の他の光のクリーチャーは「ブロッカー」を得る
+  const ga = put(P, '鉄壁の守護者ガリア・ゾールα');
+  assert.ok(B.rules.blocker(s, card(ga)));
+  // サバイバー：ブレイズザウルスα は ガリア・ゾールα の「SV−ブロッカー」を共有
+  const bz = put(P, 'ブレイズザウルスα');
+  assert.ok(B.rules.blocker(s, card(bz)), 'SV−ブロッカーを共有');
+  assert.ok(B.rules.power(s, card(ga), true) > B.rules.power(s, card(ga), false), 'SV−パワーアタッカーを共有');
+  // 泥男：マナがすべて闇なら+2000
+  const dm = put(O, '泥男');
+  assert.strictEqual(B.rules.power(s, card(dm)), 2000);
+  put(O, 'ギガボルバ', 'mana');
+  assert.strictEqual(B.rules.power(s, card(dm)), 4000, 'マナがすべて闇');
+  // ナグール：攻撃されない／ガトリング・ワイバーン：アンタップのクリーチャーを攻撃できる
+  const ng = put(O, '怪神兵ナグール');
+  const gw = put(P, 'ガトリング・ワイバーン');
+  assert.ok(B.rules.cantBeAttacked(s, card(ng), card(gw)));
+  assert.ok(B.rules.canAttackUntapped(s, card(gw), card(dm)));
+  // ギガボルバ：誰も光のカードのS・トリガーを使えない
+  put(O, 'ギガボルバ');
+  assert.ok(B.rules.sTriggerLocked(s, byName('ホーリー・スパーク')));
+  assert.strictEqual(B.rules.sTriggerLocked(s, byName('デーモン・ハンド')), null);
+  // ミサイルボーイ：光のクリーチャー・呪文のコスト+1
+  put(O, '爆弾小僧ミサイルボーイ');
+  assert.strictEqual(B.rules.costModifier(s, byName('聖天使ジーク・バリキューラ')), 1);
+});
