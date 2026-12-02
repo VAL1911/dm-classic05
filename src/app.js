@@ -786,9 +786,13 @@
       rebuildQueued = false;
       if (!bt.room) return;
       bt.state = DMBattle.replay(bt.room.meta, nameOf, bt.actions, infoOf);
-      // 入室直後に届く過去の操作には案内を出さない
-      if (Date.now() - bt.enteredAt < 1500) bt.hintSeen = bt.actions.length;
-      for (; bt.hintSeen < bt.actions.length; bt.hintSeen++) { try { hintsFromAction(bt.actions[bt.hintSeen]); } catch (e) { console.warn(e); } }
+      // 入室直後に届く過去の操作（入室より前の操作）には案内を出さない
+      const fresh = Date.now() - bt.enteredAt >= 1500;
+      for (; bt.hintSeen < bt.actions.length; bt.hintSeen++) {
+        const a = bt.actions[bt.hintSeen];
+        if (!fresh && !(typeof a.at === 'number' && a.at >= bt.enteredAt - 2000)) continue;
+        try { hintsFromAction(a); } catch (e) { console.warn(e); }
+      }
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
       if (ui.tab === 'battle') { closeMenu(); render(); }
       if (bt.effQueue && bt.effQueue.length) setTimeout(runImmediate, 0);

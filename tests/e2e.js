@@ -86,9 +86,13 @@ function serve() {
     const mana0 = await P.locator('.side.me .mana-zone .bcard').count();
     await P.click('.pile-list .deck-row:has-text("青銅の鎧") >> nth=0'); await P.waitForSelector('#bmenu');
     await P.click('#bmenu button:has-text("バトルへ")'); await P.waitForTimeout(150);
-    await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(600);
+    await P.click('#modal button.btn.primary:has-text("閉じる")');
+    const manaOK = async () => (await P.locator('.side.me .mana-zone .bcard').count()) === mana0 + 1;
+    for (let i = 0; i < 30 && !(await manaOK()); i++) await P.waitForTimeout(100);
     check(await P.locator('.side.me .battle-zone .bcard').count() === 1, '山札からバトルゾーンへ出せる');
-    check(await P.locator('.side.me .mana-zone .bcard').count() === mana0 + 1 && !(await P.isVisible('.effect-panel')), '選ぶもののない効果（青銅の鎧）は出した時点ですぐ処理される');
+    const ok = (await manaOK()) && !(await P.isVisible('.effect-panel'));
+    if (!ok) console.log('  マナ', await P.locator('.side.me .mana-zone .bcard').count(), '期待', mana0 + 1, 'パネル', await P.isVisible('.effect-panel') ? await P.textContent('.effect-panel') : 'なし', 'モーダル', await P.isVisible('#modal.on'));
+    check(ok, '選ぶもののない効果（青銅の鎧）は出した時点ですぐ処理される');
     // 一時効果を手動で付ける（このターンだけ）
     const pw0 = await P.textContent('.side.me .battle-zone .bcard .bc-bottom');
     await menu(P, '.side.me .battle-zone .bcard >> nth=0', '一時効果を付ける');
