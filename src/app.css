@@ -255,3 +255,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .badge-reg{position:absolute;top:-7px;right:8px}
 .chip.ng{border-color:#a8452f;color:#ffb0a0;background:#2c1414}
 .reg-issues{background:#2c1414;border:1px solid #a8452f;color:#ffb0a0;border-radius:6px;padding:6px 8px;font-size:12px;margin-bottom:8px}
+.pager{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:8px 0}
+.pager .mini{min-width:28px;line-height:24px}
+.pager .mini.on{background:var(--accent);color:#1b1404;border-color:var(--accent);font-weight:700}
+.pager .note{margin-left:8px}

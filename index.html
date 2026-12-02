@@ -261,6 +261,10 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .badge-reg{position:absolute;top:-7px;right:8px}
 .chip.ng{border-color:#a8452f;color:#ffb0a0;background:#2c1414}
 .reg-issues{background:#2c1414;border:1px solid #a8452f;color:#ffb0a0;border-radius:6px;padding:6px 8px;font-size:12px;margin-bottom:8px}
+.pager{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:8px 0}
+.pager .mini{min-width:28px;line-height:24px}
+.pager .mini.on{background:var(--accent);color:#1b1404;border-color:var(--accent);font-weight:700}
+.pager .note{margin-left:8px}
 </style>
 </head>
 <body>
@@ -1263,7 +1267,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     filter: { set: '', civ: '', rarity: '', type: '', cost: '', q: '', owned: 'owned', sort: 'no' },
     deck: null, // 編集中のデッキ／レシピの下書き（保存するまで反映しない）
     deckView: 'decks', // デッキタブの表示: decks | recipes
-    deckFilter: { set: '', civ: '', cost: '', type: '', q: '', owned: '', sort: 'no' },
+    deckFilter: { set: '', civ: '', cost: '', type: '', q: '', owned: '', sort: 'no', page: 0 },
   };
   if (new URLSearchParams(location.search).get('room')) ui.tab = 'battle';
   function setSaveState(t) { $('#save-state').textContent = t; }
@@ -1892,7 +1896,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     };
     // 候補のカード一覧
     const sel = (key, label, opts) => h('div', null, h('div.label', null, label),
-      h('select', { onchange: (e) => { f[key] = e.target.value; render(); } }, opts.map(([v, t]) => h('option', { value: v, selected: f[key] === v }, t))));
+      h('select', { onchange: (e) => { f[key] = e.target.value; f.page = 0; render(); } }, opts.map(([v, t]) => h('option', { value: v, selected: f[key] === v }, t))));
     const q = f.q.trim();
     // 弾を絞らないときは再録をまとめた一覧、絞ったときはその弾の版で表示する（所持リストと同じ）
     const list = (f.set ? CARDS.cards : ORIGINALS).filter((c) => {
@@ -1906,7 +1910,18 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       return true;
     }).sort(cardSorter(f.sort));
     const sortEntries = (es) => { const cmp = cardSorter(f.sort); return es.slice().sort((a, b) => cmp(a.c, b.c)); };
-    const SHOW = 240;
+    // 1ページ240件（全件を一度に描くと、カードを押すたびの描き直しが重くなるため）
+    const PAGE = 240, pages = Math.max(1, Math.ceil(list.length / PAGE));
+    f.page = Math.min(f.page || 0, pages - 1);
+    const shown = list.slice(f.page * PAGE, (f.page + 1) * PAGE);
+    const goPage = (n) => { f.page = Math.max(0, Math.min(pages - 1, n)); render(); const el = $('.deck-edit .cards'); if (el) el.scrollIntoView({ block: 'start' }); };
+    const pager = () => pages > 1 ? h('div.pager', null,
+      h('button.mini', { onclick: () => goPage(0), disabled: f.page === 0, title: '最初のページ' }, '«'),
+      h('button.mini', { onclick: () => goPage(f.page - 1), disabled: f.page === 0, title: '前のページ' }, '‹'),
+      Array.from({ length: pages }, (_, i) => h('button.mini', { class: i === f.page ? 'on' : '', onclick: () => goPage(i) }, i + 1)),
+      h('button.mini', { onclick: () => goPage(f.page + 1), disabled: f.page === pages - 1, title: '次のページ' }, '›'),
+      h('button.mini', { onclick: () => goPage(pages - 1), disabled: f.page === pages - 1, title: '最後のページ' }, '»'),
+      h('span.note', null, `${f.page * PAGE + 1}〜${Math.min(list.length, (f.page + 1) * PAGE)}件目`)) : null;
     const lackOf = Object.fromEntries(deckShortage(d).map((x) => [x.c.id, x]));
     const curve = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => deckEntries(d).filter(({ c }) => (n === 8 ? c.cost >= 8 : c.cost === n)).reduce((a, x) => a + x.n, 0));
     const curveMax = Math.max(1, ...curve);
@@ -1949,10 +1964,12 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       sel('cost', 'コスト', [['', 'すべて'], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)]), ['8+', '8以上']]),
       sel('sort', '並び順', SORT_OPTIONS),
       h('div', null, h('div.label', null, '検索（名前・種族・効果）'),
-        h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー', 'data-keep': 'decksearch', oninput: (e) => { f.q = e.target.value; clearTimeout(renderDeckEditor.t); renderDeckEditor.t = setTimeout(render, 250); } })));
+        h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー', 'data-keep': 'decksearch', oninput: (e) => { f.q = e.target.value; f.page = 0; clearTimeout(renderDeckEditor.t); renderDeckEditor.t = setTimeout(render, 250); } })));
     const pool = h('div.panel', null, filters,
-      h('div.note', { style: 'margin-bottom:8px' }, `${list.length}件` + (list.length > SHOW ? `（先頭${SHOW}件を表示。絞り込むと続きが出ます）` : '') + '　カードを押すと1枚追加。薄いカードは未所持です'),
-      h('div.cards', null, list.slice(0, SHOW).map((c) => cardTile(c, { dim: true, count: groupCount(c), deckN: d.cards[rootOf(c)] || 0, reg: true, onclick: () => add(c) }))));
+      h('div.note', { style: 'margin-bottom:8px' }, `${list.length}件　カードを押すと1枚追加。薄いカードは未所持です`),
+      pager(),
+      h('div.cards', null, shown.map((c) => cardTile(c, { dim: true, count: groupCount(c), deckN: d.cards[rootOf(c)] || 0, reg: true, onclick: () => add(c) }))),
+      pager());
     return [h('div.edit-title', null, isRecipe ? (d.id ? 'デッキレシピを編集' : '新しいデッキレシピ') : (d.id ? 'デッキを編集' : '新しいデッキ')), h('div.deck-edit', null, side, pool)];
   }
 
