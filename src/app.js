@@ -12,11 +12,14 @@
   const regTag = (c) => (isRestricted(c) ? h('span.reg-tag.restricted', { title: `制限カード：同名カードはデッキに${REGULATION.restrictedMax}枚まで` }, '制限')
     : isHelper(c) ? h('span.reg-tag.helper', { title: `お助けカード：お助けカードはデッキに合計${REGULATION.helperMax}枚まで` }, 'お助け') : null);
   /**
-   * 初期デッキ（構築済みデッキ DMC-05〜08）を入れる。まだ入れていないデータ（初回・リセット後）のときだけ。
+   * 初期デッキ（構築済みデッキ DMC-05〜07）を入れる。まだ入れていないデータ（初回・リセット後）のときだけ。
    * 削除したデッキは、リセットするまで戻らない
    */
   function seedStarterDecks() {
-    if (data.starterSeeded) return false;
+    // 初期デッキから外した構築済みデッキ（編集していないもの）は、入っていたら取り除く
+    const removed = data.decks.filter((d) => d.starter && !STARTER.some((x) => x.code === d.starter));
+    if (removed.length) data.decks = data.decks.filter((d) => !removed.includes(d));
+    if (data.starterSeeded) return removed.length > 0;
     const now = Date.now();
     for (const d of STARTER) if (!data.decks.some((x) => x.id === d.id)) data.decks.push({ id: d.id, name: d.name, cards: { ...d.cards }, starter: d.code, createdAt: now, updatedAt: now });
     data.starterSeeded = true;
