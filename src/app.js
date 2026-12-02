@@ -713,7 +713,21 @@
 
   // ---------- 対戦 ----------
   const MODE_LABEL = { owned: '所持カードのみ', free: '自由（未所持カードも可）' };
-  const bt = { net: null, connecting: false, room: null, state: null, players: {}, error: '', mode: 'owned', deckId: '', tried: false };
+  const bt = { net: null, connecting: false, room: null, state: null, actions: [], players: {}, error: '', mode: 'owned', deckId: '', tried: false, pick: null, modal: null };
+  /** 届いた操作をためて、まとめて盤面を作り直す（入室直後に大量に届いても1回で描く） */
+  let rebuildQueued = false;
+  function queueRebuild() {
+    if (rebuildQueued) return;
+    rebuildQueued = true;
+    // requestAnimationFrame は裏のタブで止まるので setTimeout にする
+    setTimeout(() => {
+      rebuildQueued = false;
+      if (!bt.room) return;
+      bt.state = DMBattle.replay(bt.room.meta, nameOf, bt.actions);
+      if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
+      if (ui.tab === 'battle') { closeMenu(); render(); }
+    }, 16);
+  }
   const myName = () => localStorage.getItem('dm-name') || '';
   const nameOf = (id) => (card(id) ? card(id).name : null);
 
@@ -733,11 +747,11 @@
     bt.connecting = false; render();
   }
   function enterRoom(r) {
-    bt.room = r; bt.state = DMBattle.initialState(r.meta, nameOf); bt.players = {};
+    bt.room = r; bt.actions = []; bt.state = DMBattle.replay(r.meta, nameOf, []); bt.players = {}; bt.pick = null; bt.modal = null;
     const qs = new URLSearchParams(location.search); qs.set('room', r.code);
     history.replaceState(null, '', '?' + qs);
     r.onPlayers((p) => { bt.players = p; if (ui.tab === 'battle') render(); });
-    r.onAction((a) => { DMBattle.apply(bt.state, a); if (ui.tab === 'battle') render(); });
+    r.onAction((a) => { bt.actions.push(a); queueRebuild(); });
   }
   async function createRoom(name) {
     try { localStorage.setItem('dm-name', name); enterRoom(await bt.net.createRoom(name, { mode: bt.mode })); } catch (e) { bt.error = e.message || String(e); }
@@ -750,7 +764,7 @@
   async function leaveRoom() {
     if (!(await askConfirm('部屋から退出します。', '退出する'))) return;
     try { await bt.room.leave(); } catch (e) { console.warn(e); }
-    bt.room = null; bt.state = null;
+    bt.room = null; bt.state = null; bt.actions = []; bt.pick = null; bt.modal = null;
     const qs = new URLSearchParams(location.search); qs.delete('room');
     history.replaceState(null, '', location.pathname + (qs.toString() ? '?' + qs : ''));
     render();
@@ -779,34 +793,223 @@
       bt.error ? h('p.err', null, bt.error) : null)];
   }
 
-  function handChip(id, opts = {}) {
-    const c = card(id);
-    return h('span.hand-card', { style: civStyle(c), class: c.civ.length > 1 ? 'multi' : '' },
-      h('span.cost', null, c.cost),
-      h('button.link', { onclick: () => showCard(c), title: 'カードの詳細' }, c.name),
-      opts.onCharge ? h('button.mini', { onclick: opts.onCharge, title: 'このカードをマナゾーンに置く' }, 'マナへ') : null);
+  // ---------- 対戦卓 ----------
+  // カード1枚の見た目。face=false なら裏向き（相手の手札・シールド・山札）
+  function bcard(bc, opts = {}) {
+    if (opts.back) return h('div.bcard.back', { onclick: opts.onclick, class: opts.cls || '' }, h('span', null, opts.label || ''));
+    const c = card(bc.id);
+    return h('div.bcard', {
+      class: [c.civ.length > 1 ? 'multi' : '', bc.tapped ? 'tapped' : '', opts.cls || ''].join(' '),
+      style: civStyle(c), 'data-cid': c.id, onclick: opts.onclick,
+    },
+      h('div.bc-top', null, h('span.cost', null, c.cost), bc.tapped ? h('span.tap', null, 'タップ') : null),
+      h('div.bc-name', null, c.name),
+      h('div.bc-bottom', null, h('span', null, c.power || (c.type === '呪文' ? '呪文' : c.type === 'クロスギア' ? 'ギア' : '')),
+        bc.under && bc.under.length ? h('span.bc-under', { title: '進化元' }, `進化元${bc.under.length}`) : null),
+      bc.gears && bc.gears.length ? h('div.bc-gears', null, bc.gears.map((g) => h('span.gear', {
+        'data-cid': g.id, class: g.tapped ? 'tapped' : '', onclick: opts.onGear ? (e) => { e.stopPropagation(); opts.onGear(e, g); } : null,
+      }, '⚙ ' + card(g.id).name))) : null);
   }
 
-  function seatView(uid) {
-    const s = bt.state, p = s.players[uid], mine = uid === bt.net.uid, act = s.active === uid && !s.winner;
+  // クリックで出す操作メニュー
+  function openMenu(e, title, items) {
+    e.stopPropagation();
+    closeMenu();
+    const m = h('div.menu', { id: 'bmenu', onclick: (ev) => ev.stopPropagation() },
+      title ? h('div.menu-title', null, title) : null,
+      items.filter(Boolean).map((it) => it === '-' ? h('hr') : h('button', { disabled: !!it[2], onclick: () => { closeMenu(); it[1](); } }, it[0])));
+    document.body.append(m);
+    const r = m.getBoundingClientRect();
+    m.style.left = Math.max(8, Math.min(e.clientX, innerWidth - r.width - 8)) + 'px';
+    m.style.top = Math.max(8, Math.min(e.clientY, innerHeight - r.height - 8)) + 'px';
+  }
+  function closeMenu() { const m = document.getElementById('bmenu'); if (m) m.remove(); }
+  document.addEventListener('click', closeMenu);
+
+  // マウスオーバーでカードの効果を表示（data-cid を持つ要素）
+  const tip = $('#tip');
+  document.addEventListener('mouseover', (e) => {
+    const el = e.target.closest && e.target.closest('[data-cid]');
+    if (!el) { tip.classList.remove('on'); return; }
+    const c = card(el.dataset.cid);
+    if (!c) return;
+    tip.style.cssText = civStyle(c);
+    tip.replaceChildren(
+      h('div.tip-head', null, h('span.cost', null, c.cost), h('b', null, c.name)),
+      h('div.note', null, `${c.civ.join('/')}・${c.type}${c.races.length ? '・' + c.races.join(' / ') : ''}${c.power ? '・パワー' + c.power : ''}`),
+      h('div.tip-text', null, c.text.length ? c.text.map((t) => h('p', null, t)) : h('p.note', null, '（能力なし）')));
+    tip.classList.add('on');
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (!tip.classList.contains('on')) return;
+    const r = tip.getBoundingClientRect();
+    let x = e.clientX + 16, y = e.clientY + 16;
+    if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 16;
+    if (y + r.height > innerHeight - 8) y = Math.max(8, innerHeight - r.height - 8);
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  });
+
+  const send = (a) => { closeMenu(); return bt.room.send(a); };
+  const mv = (k, to, extra = {}) => send({ t: 'move', k, to, ...extra });
+
+  /** 対象を選ぶモード（攻撃・進化・クロス） */
+  function startPick(kind, k) { bt.pick = { kind, k }; render(); }
+  function cancelPick() { bt.pick = null; render(); }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bt.pick) cancelPick(); });
+
+  function menuHand(e, c) {
+    const s = bt.state, me = s.players[bt.net.uid], myTurn = s.active === bt.net.uid, x = card(c.id);
+    const evo = x.type.includes('進化'), spell = x.type === '呪文', gear = x.type === 'クロスギア';
+    openMenu(e, x.name, [
+      spell ? ['呪文を唱える（墓地へ）', () => mv(c.k, 'grave', { as: 'cast' })] : null,
+      gear ? ['ジェネレートする（バトルゾーンへ）', () => mv(c.k, 'battle', { as: 'generate' })] : null,
+      evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.length] : null,
+      !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）', () => mv(c.k, 'battle', { as: evo ? undefined : 'summon' })] : null,
+      ['マナチャージ', () => send({ t: 'charge', k: c.k }), !myTurn || me.charged],
+      '-',
+      ['相手に見せる', () => send({ t: 'reveal', k: c.k })],
+      ['マナゾーンに置く（タップして）', () => mv(c.k, 'mana', { tapped: true })],
+      ['マナゾーンに置く', () => mv(c.k, 'mana')],
+      ['シールドに加える', () => mv(c.k, 'shield')],
+      ['墓地に捨てる', () => mv(c.k, 'grave')],
+      ['山札の上に戻す', () => mv(c.k, 'deck', { pos: 'top' })],
+      ['山札の下に戻す', () => mv(c.k, 'deck', { pos: 'bottom' })],
+    ]);
+  }
+  function menuBattle(e, c, mine) {
+    const s = bt.state, myTurn = s.active === bt.net.uid, x = card(c.id), gear = x.type === 'クロスギア';
+    openMenu(e, (mine ? '' : '相手の') + x.name, [
+      mine && !gear ? ['攻撃する', () => startPick('attack', c.k), !myTurn || c.tapped] : null,
+      mine && gear ? ['クロスする（クリーチャーを選ぶ）', () => startPick('cross', c.k), !s.players[bt.net.uid].battle.some((b) => b.k !== c.k && card(b.id).type !== 'クロスギア')] : null,
+      [c.tapped ? 'アンタップ' : 'タップ', () => send({ t: 'tap', k: c.k, v: !c.tapped })],
+      c.under.length ? ['進化元を見る', () => { bt.modal = { kind: 'under', k: c.k }; render(); }] : null,
+      '-',
+      ['破壊する（墓地へ）', () => mv(c.k, 'grave', { as: 'destroy' })],
+      ['手札に戻す', () => mv(c.k, 'hand')],
+      ['マナゾーンに送る', () => mv(c.k, 'mana')],
+      ['シールドに加える', () => mv(c.k, 'shield')],
+      ['山札の上に置く', () => mv(c.k, 'deck', { pos: 'top' })],
+      ['山札の下に置く', () => mv(c.k, 'deck', { pos: 'bottom' })],
+    ]);
+  }
+  function menuGear(e, g) {
+    openMenu(e, card(g.id).name + '（クロス中）', [
+      ['クロスを外す', () => send({ t: 'uncross', k: g.k })],
+      [g.tapped ? 'アンタップ' : 'タップ', () => send({ t: 'tap', k: g.k, v: !g.tapped })],
+      ['墓地へ', () => mv(g.k, 'grave')], ['手札に戻す', () => mv(g.k, 'hand')],
+    ]);
+  }
+  function menuMana(e, c, mine) {
+    openMenu(e, (mine ? '' : '相手の') + card(c.id).name + '（マナ）', [
+      [c.tapped ? 'アンタップ' : 'タップ', () => send({ t: 'tap', k: c.k, v: !c.tapped })],
+      '-',
+      ['手札に戻す', () => mv(c.k, 'hand')], ['墓地へ', () => mv(c.k, 'grave')],
+      mine ? ['バトルゾーンへ', () => mv(c.k, 'battle')] : null,
+      ['シールドに加える', () => mv(c.k, 'shield')],
+    ]);
+  }
+  function menuShield(e, c, mine) {
+    openMenu(e, mine ? '自分のシールド' : '相手のシールド', [
+      [mine ? '手札に加える（ブレイク）' : 'ブレイクする（相手の手札へ）', () => mv(c.k, 'hand')],
+      ['墓地へ', () => mv(c.k, 'grave')],
+      mine ? ['山札の上に置く', () => mv(c.k, 'deck', { pos: 'top' })] : null,
+    ]);
+  }
+  function menuDeck(e) {
+    const me = bt.state.players[bt.net.uid];
+    openMenu(e, `山札（${me.deck.length}枚）`, [
+      ['1枚ドロー', () => send({ t: 'draw', n: 1 }), !me.deck.length],
+      ['山札を見る（カードを選んで移動）', () => { send({ t: 'look' }); bt.modal = { kind: 'deck' }; render(); }, !me.deck.length],
+      ['シャッフル', () => send({ t: 'shuffle' })],
+      '-',
+      ['上から1枚をシールドへ', () => send({ t: 'deckTop', to: 'shield', n: 1 }), !me.deck.length],
+      ['上から1枚をマナゾーンへ', () => send({ t: 'deckTop', to: 'mana', n: 1 }), !me.deck.length],
+      ['上から1枚を墓地へ', () => send({ t: 'deckTop', to: 'grave', n: 1 }), !me.deck.length],
+    ]);
+  }
+
+  /** 対象を選ぶモード中にカードを押したとき */
+  function pickTarget(target) {
+    const p = bt.pick; bt.pick = null;
+    if (p.kind === 'attack') send({ t: 'attack', k: p.k, target });
+    else if (p.kind === 'evolve') send({ t: 'evolve', k: p.k, onto: target });
+    else if (p.kind === 'cross') send({ t: 'cross', k: p.k, onto: target });
+    render();
+  }
+
+  // 山札・墓地・進化元の一覧（モーダル）
+  function battleModal() {
+    const s = bt.state, me = bt.net.uid, m = bt.modal;
+    if (!m) return null;
+    const close = (shuffle) => { if (shuffle) send({ t: 'shuffle' }); bt.modal = null; closeModal(); render(); };
+    let title, list, ops;
+    if (m.kind === 'deck') {
+      title = `自分の山札（上から順に ${s.players[me].deck.length}枚）`; list = s.players[me].deck;
+      ops = (c) => [['手札へ', () => mv(c.k, 'hand')], ['バトルゾーンへ', () => mv(c.k, 'battle')], ['マナへ', () => mv(c.k, 'mana')], ['墓地へ', () => mv(c.k, 'grave')], ['シールドへ', () => mv(c.k, 'shield')]];
+    } else if (m.kind === 'grave') {
+      const pl = s.players[m.uid], mine = m.uid === me;
+      title = `${mine ? '自分' : pl.name}の墓地（${pl.grave.length}枚）`; list = pl.grave.slice().reverse();
+      ops = (c) => [['手札へ', () => mv(c.k, 'hand')], ['バトルゾーンへ', () => mv(c.k, 'battle')], ['マナへ', () => mv(c.k, 'mana')], ['シールドへ', () => mv(c.k, 'shield')], mine ? ['山札の上へ', () => mv(c.k, 'deck', { pos: 'top' })] : null].filter(Boolean);
+    } else {
+      const f = DMBattle.find(s, m.k);
+      if (!f) { bt.modal = null; return null; }
+      title = `「${card(f.card.id).name}」の進化元`; list = f.card.under;
+      ops = (c) => [['墓地へ', () => mv(c.k, 'grave')], ['手札へ', () => mv(c.k, 'hand')], ['マナへ', () => mv(c.k, 'mana')]];
+    }
+    const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+      h('h2', { style: 'margin-top:0' }, title),
+      list.length ? h('div.pile-list', null, list.map((c, i) => {
+        const x = card(c.id);
+        return h('div.deck-row', { style: civStyle(x), 'data-cid': x.id },
+          m.kind === 'deck' ? h('span.note', { style: 'width:22px' }, i + 1) : null,
+          h('span.cost', null, x.cost), h('span', { style: 'flex:1' }, x.name),
+          ops(c).map(([t, f]) => h('button.mini', { onclick: () => f() }, t)));
+      })) : h('p.note', null, 'カードがありません'),
+      h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' },
+        m.kind === 'deck' ? h('button.btn', { onclick: () => close(true) }, 'シャッフルして閉じる') : null,
+        h('button.btn.primary', { onclick: () => close(false) }, '閉じる')));
+    $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+    pendingModal = () => { bt.modal = null; };
+    return null;
+  }
+
+  function sideView(uid) {
+    const s = bt.state, me = bt.net.uid, mine = uid === me, p = s.players[uid], pick = bt.pick;
     const online = bt.players[uid] && bt.players[uid].online;
-    return h('div.panel.seat', { class: act ? 'active' : '' },
-      h('div.row', { style: 'justify-content:space-between' },
-        h('b', null, h('i.dot', { class: online ? 'on' : '' }), p.name, mine ? '（あなた）' : ''),
-        act ? h('span.chip', null, 'ターン中') : null),
-      h('div.note', null, `デッキ「${p.deckName}」`, p.unowned ? h('span.chip.warn', { style: 'margin-left:6px' }, '未所持カードを含む') : null),
-      h('div.zones', null,
-        h('span', null, '山札 ', h('b', null, p.deck.length)), h('span', null, 'シールド ', h('b', null, p.shields.length)),
-        h('span', null, '手札 ', h('b', null, p.hand.length)), h('span', null, 'マナ ', h('b', null, p.mana.length))),
-      mine ? [
-        h('div.label', { style: 'margin-top:8px' }, '手札'),
-        h('div.hand', null, p.hand.map((id, i) => handChip(id, { onCharge: act && !p.charged ? () => bt.room.send({ t: 'charge', idx: i }) : null }))),
-        h('div.row', { style: 'margin-top:10px;gap:8px' },
-          h('button.btn', { disabled: !act, onclick: () => bt.room.send({ t: 'draw' }) }, 'ドロー'),
-          h('button.btn.primary', { disabled: !act, onclick: () => bt.room.send({ t: 'end' }) }, 'ターン終了')),
-      ] : null,
-      h('div.label', { style: 'margin-top:8px' }, 'マナゾーン'),
-      p.mana.length ? h('div.hand', null, p.mana.map((id) => handChip(id))) : h('div.note', null, 'なし'));
+    const pickable = (c) => {
+      if (!pick) return false;
+      if (pick.kind === 'attack') return !mine && card(c.id).type !== 'クロスギア';
+      if (pick.kind === 'evolve' || pick.kind === 'cross') return mine && c.k !== pick.k && card(c.id).type !== 'クロスギア';
+      return false;
+    };
+    const battle = h('div.zone.battle-zone', null, h('div.zone-label', null, 'バトルゾーン'),
+      h('div.zone-cards', null, p.battle.length ? p.battle.map((c) => bcard(c, {
+        cls: pickable(c) ? 'target' : (pick && pick.k === c.k ? 'picking' : ''),
+        onclick: (e) => (pickable(c) ? pickTarget(c.k) : pick ? null : menuBattle(e, c, mine)),
+        onGear: (e, g) => menuGear(e, g),
+      })) : h('span.zone-empty', null, '—')));
+    const shields = h('div.zone.shield-zone', null, h('div.zone-label', null, `シールド ${p.shield.length}`),
+      h('div.zone-cards', null, p.shield.map((c, i) => bcard(c, { back: true, label: i + 1, onclick: (e) => (pick ? null : menuShield(e, c, mine)) }))));
+    const mana = h('div.zone.mana-zone', null,
+      h('div.zone-label', null, `マナ ${p.mana.length}（使用可 ${p.mana.filter((c) => !c.tapped).length}）`),
+      h('div.zone-cards.small', null, p.mana.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuMana(e, c, mine)) }))));
+    const piles = h('div.piles', null,
+      h('div.pile', { class: mine ? 'clickable' : '', onclick: mine ? (e) => menuDeck(e) : null }, h('b', null, p.deck.length), h('span', null, '山札')),
+      h('div.pile.clickable', { onclick: () => { bt.modal = { kind: 'grave', uid }; render(); } }, h('b', null, p.grave.length), h('span', null, '墓地'),
+        p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null));
+    const hand = mine
+      ? h('div.zone.hand-zone', null, h('div.zone-label', null, `手札 ${p.hand.length}`),
+        h('div.zone-cards', null, p.hand.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuHand(e, c)) }))))
+      : h('div.zone.hand-zone.opp', null, h('div.zone-label', null, `手札 ${p.hand.length}`),
+        h('div.zone-cards.small', null, p.hand.map(() => bcard(null, { back: true }))));
+    const head = h('div.side-head', { class: s.active === uid && !s.winner ? 'active' : '' },
+      h('b', null, h('i.dot', { class: online ? 'on' : '' }), p.name, mine ? '（あなた）' : ''),
+      h('span.note', null, `「${p.deckName}」`), p.unowned ? h('span.chip.warn', null, '未所持カードを含む') : null,
+      s.active === uid && !s.winner ? h('span.chip', null, 'ターン中') : null,
+      !mine && pick && pick.kind === 'attack' ? h('button.btn.primary', { onclick: () => pickTarget('player') }, `${p.name} を攻撃`) : null);
+    const main = h('div.side-main', null,
+      mine ? [battle, h('div.zone-pair', null, shields, mana), hand] : [hand, h('div.zone-pair', null, shields, mana), battle]);
+    return h('div.side', { class: mine ? 'me' : 'opp' }, mine ? null : head, h('div.side-body', null, main, piles), mine ? head : null);
   }
 
   function renderTable() {
@@ -820,31 +1023,49 @@
       if (!d) return toast('デッキを選んでください');
       bt.room.send({ t: 'sit', name: (bt.players[me] && bt.players[me].name) || myName() || 'プレイヤー', deckName: d.name, cards: deckCardList(d), unowned: deckLack(d) > 0 });
     };
-    const chatIn = h('input.text', { placeholder: 'メッセージ（Enterで送信）', style: 'flex:1', 'data-keep': 'chat',
+    const chatIn = h('input.text', { placeholder: 'メッセージ（Enterで送信）', 'data-keep': 'chat',
       onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing && chatIn.value.trim()) { bt.room.send({ t: 'chat', text: chatIn.value.trim() }); chatIn.value = ''; } } });
     const invite = location.origin + location.pathname + '?room=' + bt.room.code;
-    return [
-      h('div.panel', null,
-        h('div.row', { style: 'justify-content:space-between' },
+    const header = h('div.panel.room-head', null,
+      h('div.row', { style: 'justify-content:space-between' },
+        h('div.row', { style: 'gap:18px' },
           h('div', null, h('div.label', null, '部屋コード'), h('div.room-code', null, bt.room.code)),
           h('div', null, h('div.label', null, '使えるデッキ'), h('b', null, MODE_LABEL[s.mode])),
-          h('div.row', { style: 'gap:6px' },
-            h('button.btn', { onclick: () => { navigator.clipboard && navigator.clipboard.writeText(invite); toast('招待URLをコピーしました'); } }, '招待URLをコピー'),
-            h('button.btn', { onclick: leaveRoom }, '退出'))),
-        h('div.note', { style: 'margin-top:8px' }, '参加者：', Object.values(bt.players).map((p) => p.name + (p.online ? '' : '（離席）')).join('、') || '—',
-          s.turn ? `　ターン${s.turn}` : '', '　同期チェック：', h('b', { 'data-digest': '' }, DMBattle.digest(s)))),
-      !seated && s.order.length < 2 ? h('div.panel', null,
-        h('div.label', null, 'デッキを選んで着席'),
-        decks.length ? h('div.row', null,
-          h('select', { onchange: (e) => { bt.deckId = e.target.value; } }, decks.map((d) => h('option', { value: d.id, selected: d.id === bt.deckId, disabled: !usable(d) }, d.name + (deckLack(d) ? '（未所持カードあり）' : '')))),
-          h('button.btn.primary', { onclick: sit, disabled: !bt.deckId }, '着席する'))
-          : h('p.note', { style: 'margin:0' }, '40枚のデッキがありません。「デッキ」タブで作ってください'),
-        s.mode === 'owned' && decks.some((d) => !usable(d)) ? h('p.note', null, 'この部屋は「所持カードのみ」なので、未所持カードを含むデッキは選べません') : null) : null,
-      s.winner ? h('div.panel', null, h('b', null, `勝者：${s.players[s.winner].name}`)) : null,
-      s.order.length ? h('div.seats', null, [...s.order.filter((u) => u === me), ...s.order.filter((u) => u !== me)].map(seatView)) : h('div.panel.note', null, '2人が着席すると対戦が始まります'),
-      h('div.panel', null, h('div.row', null, chatIn),
-        h('div.battle-log', null, s.log.slice().reverse().map((l) => h('div', { class: l.warn ? 'warn-text' : l.chat ? 'chat' : '' }, l.text)))),
-    ];
+          s.turn ? h('div', null, h('div.label', null, 'ターン'), h('b', null, s.turn)) : null),
+        h('div.row', { style: 'gap:6px' },
+          h('button.btn', { onclick: () => { navigator.clipboard && navigator.clipboard.writeText(invite); toast('招待URLをコピーしました'); } }, '招待URLをコピー'),
+          h('button.btn', { onclick: leaveRoom }, '退出'))),
+      h('div.note', { style: 'margin-top:6px' }, '参加者：', Object.values(bt.players).map((p) => p.name + (p.online ? '' : '（離席）')).join('、') || '—',
+        '　同期チェック：', h('b', { 'data-digest': '' }, DMBattle.digest(s))));
+    const seatPanel = !seated && s.order.length < 2 ? h('div.panel', null,
+      h('div.label', null, 'デッキを選んで着席'),
+      decks.length ? h('div.row', null,
+        h('select', { onchange: (e) => { bt.deckId = e.target.value; } }, decks.map((d) => h('option', { value: d.id, selected: d.id === bt.deckId, disabled: !usable(d) }, d.name + (deckLack(d) ? '（未所持カードあり）' : '')))),
+        h('button.btn.primary', { onclick: sit, disabled: !bt.deckId }, '着席する'))
+        : h('p.note', { style: 'margin:0' }, '40枚のデッキがありません。「デッキ」タブで作ってください'),
+      s.mode === 'owned' && decks.some((d) => !usable(d)) ? h('p.note', null, 'この部屋は「所持カードのみ」なので、未所持カードを含むデッキは選べません') : null) : null;
+    const started = s.order.length === 2;
+    const myTurn = s.active === me && !s.winner;
+    const controls = started && seated ? h('div.controls', null,
+      h('button.btn.primary', { disabled: !myTurn, onclick: () => send({ t: 'start' }), title: '自分のカードをすべてアンタップして1枚ドロー（先攻1ターン目はドローなし）' }, 'ターン開始'),
+      h('button.btn', { disabled: !myTurn, onclick: () => send({ t: 'end' }) }, 'ターン終了'),
+      h('button.btn', { onclick: () => send({ t: 'draw', n: 1 }), disabled: !!s.winner }, 'ドロー'),
+      h('button.btn', { onclick: () => send({ t: 'untapAll' }), disabled: !!s.winner }, '全アンタップ'),
+      h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
+      h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了')) : null;
+    const pickBar = bt.pick ? h('div.pick-bar', null,
+      { attack: '攻撃先を選んでください：相手のクリーチャーを押すか、相手の名前の横の「攻撃」ボタン', evolve: '進化元にするクリーチャーを選んでください', cross: 'クロスするクリーチャーを選んでください' }[bt.pick.kind],
+      h('button.btn', { onclick: cancelPick }, 'キャンセル（Esc）')) : null;
+    const others = s.order.filter((u) => u !== me), mineFirst = seated ? [me] : [];
+    const board = started ? h('div.board', null,
+      (seated ? others : s.order.slice(1)).map(sideView),
+      h('div.board-mid', null, s.winner ? h('b', null, `勝者：${s.players[s.winner].name}`) : `ターン${s.turn}：${s.players[s.active].name}`),
+      (seated ? mineFirst : s.order.slice(0, 1)).map(sideView))
+      : h('div.panel.note', null, '2人が着席すると対戦が始まります');
+    const logPanel = h('div.panel.log-panel', null, chatIn,
+      h('div.battle-log', null, s.log.slice().reverse().map((l) => h('div', { class: l.warn ? 'warn-text' : l.chat ? 'chat' : l.attack ? 'attack' : l.undo ? 'undo' : '' }, l.text))));
+    if (bt.modal) battleModal();
+    return [header, seatPanel, pickBar, controls, h('div.table-wrap', null, board, logPanel)];
   }
 
   // ---------- 描画 ----------
