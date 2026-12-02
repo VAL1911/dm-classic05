@@ -16,7 +16,7 @@
  *   draw      { n }
  *   charge    { k }                    手札→マナ（1ターン1回まで）
  *   move      { k, to, pos?, tapped? } カードを別のゾーンへ（pos: 'top'|'bottom' は山札のとき）
- *   tap       { k, v }                 タップ（v=true）／アンタップ
+ *   tap       { k, v, as? }            タップ（v=true）／アンタップ。as: 'tt' は「攻撃するかわりにタップしてTT能力を使う」
  *   untapAll  {}                       自分のカードをすべてアンタップ
  *   attack    { k, target: 'player' | カードのk, breaks?: [シールドのk] }  攻撃の宣言（攻撃するカードをタップ）。攻撃の処理（pending）が始まる。
  *             プレイヤーへの攻撃で breaks を選んでいれば、ブロックされなかったときにそのシールドを自動でブレイクする（シールドがなければダイレクトアタック）
@@ -454,7 +454,7 @@
       case 'tap': {
         if (!(f.zone === 'mana' || f.zone === 'battle')) return false;
         c.tapped = !!a.v;
-        log(`${p.name} が${whose(f.p)}${cn}を${a.v ? 'タップ' : 'アンタップ'}`); return true;
+        log(a.as === 'tt' ? `${p.name} が${cn}をタップしてTT能力を使った` : `${p.name} が${whose(f.p)}${cn}を${a.v ? 'タップ' : 'アンタップ'}`, a.as === 'tt' ? { attack: true } : undefined); return true;
       }
       case 'reveal':
         if (f.zone !== 'hand') return false;

@@ -625,7 +625,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
  *   draw      { n }
  *   charge    { k }                    手札→マナ（1ターン1回まで）
  *   move      { k, to, pos?, tapped? } カードを別のゾーンへ（pos: 'top'|'bottom' は山札のとき）
- *   tap       { k, v }                 タップ（v=true）／アンタップ
+ *   tap       { k, v, as? }            タップ（v=true）／アンタップ。as: 'tt' は「攻撃するかわりにタップしてTT能力を使う」
  *   untapAll  {}                       自分のカードをすべてアンタップ
  *   attack    { k, target: 'player' | カードのk, breaks?: [シールドのk] }  攻撃の宣言（攻撃するカードをタップ）。攻撃の処理（pending）が始まる。
  *             プレイヤーへの攻撃で breaks を選んでいれば、ブロックされなかったときにそのシールドを自動でブレイクする（シールドがなければダイレクトアタック）
@@ -1063,7 +1063,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       case 'tap': {
         if (!(f.zone === 'mana' || f.zone === 'battle')) return false;
         c.tapped = !!a.v;
-        log(`${p.name} が${whose(f.p)}${cn}を${a.v ? 'タップ' : 'アンタップ'}`); return true;
+        log(a.as === 'tt' ? `${p.name} が${cn}をタップしてTT能力を使った` : `${p.name} が${whose(f.p)}${cn}を${a.v ? 'タップ' : 'アンタップ'}`, a.as === 'tt' ? { attack: true } : undefined); return true;
       }
       case 'reveal':
         if (f.zone !== 'hand') return false;
@@ -2534,16 +2534,23 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     if (a.t === 'move' && a.as === 'cast') addHint(idOf(a.k), 'spell', a.by, a.k);
     else if ((a.t === 'move' && a.to === 'battle') || a.t === 'evolve') addHint(idOf(a.k), 'enter', ownerOf(a.k), a.k);
     if (a.t === 'trigger' && a.use) { const id = idOf(a.k); if (id) addHint(id, card(id).type === '呪文' ? 'spell' : 'enter', a.by, a.k); }
-    if (a.t === 'attack') { bt.lastAttack = { k: a.k, by: a.by }; addHint(idOf(a.k), 'attack', a.by, a.k); }
+    if (a.t === 'attack') {
+      bt.lastAttack = { k: a.k, by: a.by };
+      addHint(idOf(a.k), 'attack', a.by, a.k);
+      // 攻撃されたクリーチャーの「攻撃された時」
+      if (a.target && a.target !== 'player') addHint(idOf(a.target), 'attacked', ownerOf(a.target), a.target);
+    }
+    if (a.t === 'tap' && a.as === 'tt') addHint(idOf(a.k), 'tapAbility', a.by, a.k);
+    if (a.t === 'resolve' && bt.lastAttack && (a.breaks || []).length) addHint(idOf(bt.lastAttack.k), 'onShieldBreak', bt.lastAttack.by, bt.lastAttack.k);
     if (a.t === 'block' && bt.lastAttack) {
-      if (a.k) { addHint(idOf(a.k), 'block', a.by); addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by); }
-      else addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by);
+      if (a.k) { addHint(idOf(a.k), 'block', a.by, a.k); addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); }
+      else addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k);
     }
     const destroyed = a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : [];
     for (const k of destroyed) addHint(idOf(k), 'destroyed', ownerOf(k), k);
     if (a.t === 'end' || a.t === 'extraTurn') {
       const act = s.active;
-      for (const u of s.order) for (const c of s.players[u].battle) addHint(c.id, u === act ? 'myTurnStart' : 'oppTurnStart', u);
+      for (const u of s.order) for (const c of s.players[u].battle) addHint(c.id, u === act ? 'myTurnStart' : 'oppTurnStart', u, c.k);
     }
   }
 
@@ -2579,7 +2586,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   // ---------- 効果の自動処理（呪文・バトルゾーンに出た時） ----------
   // 自分のカードの能力のうち、src/effects.js で「自動化しやすい」と分類した行を処理待ちに積み、テキスト順に実行する。
   // 実行は既存の手動操作（move・draw・tap など）を送るだけなので、盤面の計算は変わらない。
-  const AUTO_TIMINGS = new Set(['spell', 'enter']);
+  const AUTO_TIMINGS = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked']);
   const autoOn = () => localStorage.getItem('dm-auto-effects') !== 'off';
   const CIV_RE = /(光|水|闇|火|自然)の(?:クリーチャー|カード|呪文)/;
 
@@ -2632,6 +2639,27 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   function effectPlan(e, text, src) {
     const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
     const tg = parseTarget(text);
+    // 「このクリーチャーが破壊された時、（このクリーチャーを）手札に戻す／マナに置く／シールドに加える」は、墓地にあるこのカードを動かす
+    const srcInGrave = () => { const f = src.k && DMBattle.find(s, src.k); return f && f.zone === 'grave' && /このクリーチャー/.test(text) && !/選び|選んで|相手の/.test(text); };
+    const selfMove = (to, label) => ({ desc: `このカードを${label}`, run: async () => { mv(src.k, to); return true; } });
+    // 「このクリーチャーを（アン）タップする／手札に戻す」は、選ばずにこのカードに実行する
+    const selfOnly = /このクリーチャーを(?:[^。、]*?)(アンタップ|タップ|手札に戻|マナゾーンに置)/.exec(text);
+    // 対象が書かれていない（アン）タップは、このカードに実行する（例：「ブロックした時、バトルの後でアンタップする」）
+    if ((e.type === 'untap' || e.type === 'tap') && !/クリーチャーを|カードを|すべて|選/.test(text) && src.k && DMBattle.find(s, src.k)) {
+      const v = e.type === 'tap';
+      return { desc: `このカードを${v ? 'タップ' : 'アンタップ'}${/バトルの(?:後|あと)/.test(text) ? '（バトルの後）' : ''}`, run: async () => { send({ t: 'tap', k: src.k, v }); return true; } };
+    }
+    if (selfOnly && !/選/.test(text) && src.k && DMBattle.find(s, src.k)) {
+      if (e.type === 'untap' && selfOnly[1] === 'アンタップ') return { desc: 'このカードをアンタップ', run: async () => { send({ t: 'tap', k: src.k, v: false }); return true; } };
+      if (e.type === 'tap' && selfOnly[1] === 'タップ') return { desc: 'このカードをタップ', run: async () => { send({ t: 'tap', k: src.k, v: true }); return true; } };
+      if (e.type === 'bounce' && selfOnly[1] === '手札に戻') return selfMove('hand', '手札に戻す');
+      if (e.type === 'toMana' && selfOnly[1] === 'マナゾーンに置') return selfMove('mana', 'マナゾーンに置く');
+    }
+    if (srcInGrave()) {
+      if (e.type === 'bounce') return selfMove('hand', '手札に戻す');
+      if (e.type === 'toMana') return selfMove('mana', 'マナゾーンに置く');
+      if (e.type === 'toShieldNew') return selfMove('shield', 'シールドに加える');
+    }
     const N = e.n || tg.n || 1;
     const pickAnd = (zones, label, act) => ({
       desc: `${label}：${describeTarget(tg)}`,
@@ -2791,6 +2819,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       mine && gear ? ['クロスする（クリーチャーを選ぶ）', () => startPick('cross', c.k), !s.players[bt.net.uid].battle.some((b) => b.k !== c.k && card(b.id).type !== 'クロスギア')] : null,
       [c.tapped ? 'アンタップ' : 'タップ', () => send({ t: 'tap', k: c.k, v: !c.tapped })],
       c.under.length ? ['進化元を見る', () => { bt.modal = { kind: 'under', k: c.k }; render(); }] : null,
+      mine && linesAt(x, 'tapAbility').length ? (() => { const why = cantAttackReason(c); return [why && why !== '攻撃できないクリーチャーです' ? `TT能力を使う（${why}）` : 'TT能力を使う（攻撃するかわりにタップ）', () => send({ t: 'tap', k: c.k, v: true, as: 'tt' }), !!why && why !== '攻撃できないクリーチャーです']; })() : null,
       '-',
       ['破壊する（墓地へ）', () => mv(c.k, 'grave', { as: 'destroy' })],
       ['手札に戻す', () => mv(c.k, 'hand')],
