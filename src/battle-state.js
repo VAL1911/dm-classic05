@@ -18,7 +18,8 @@
  *   move      { k, to, pos?, tapped? } カードを別のゾーンへ（pos: 'top'|'bottom' は山札のとき）
  *   tap       { k, v }                 タップ（v=true）／アンタップ
  *   untapAll  {}                       自分のカードをすべてアンタップ
- *   attack    { k, target: 'player' | カードのk }  攻撃の宣言（攻撃するカードをタップ）。攻撃の処理（pending）が始まる
+ *   attack    { k, target: 'player' | カードのk, breaks?: [シールドのk] }  攻撃の宣言（攻撃するカードをタップ）。攻撃の処理（pending）が始まる。
+ *             プレイヤーへの攻撃で breaks を選んでいれば、ブロックされなかったときにそのシールドを自動でブレイクする（シールドがなければダイレクトアタック）
  *   block     { k | null }             攻撃された側：ブロックするクリーチャー（null はブロックしない）
  *   resolve   { destroy: [k], breaks: [k], direct }  攻撃した側：バトルの結果（破壊するクリーチャー）、ブレイクするシールド、ダイレクトアタック
  *   trigger   { k, use }               攻撃された側：ブレイクされたシールドの S・トリガーを使うか
@@ -144,6 +145,40 @@
   const fresh = (c) => ({ k: c.k, id: c.id, tapped: false, under: [], gears: [] });
   const isMulti = (s, id) => { const i = s.infoOf(id); return !!i && i.civ.length > 1; };
 
+  /** シールドをブレイクして手札へ。S・トリガーがあれば攻撃された側に確認する段階へ */
+  function breakShields(s, pd, ks) {
+    const ap = s.players[pd.by], dp = s.players[pd.def];
+    const broken = [];
+    for (const k of ks) {
+      const i = dp.shield.findIndex((x) => x.k === k);
+      if (i < 0) continue;
+      const x = dp.shield.splice(i, 1)[0];
+      dp.hand.push(fresh(x)); broken.push(x.k);
+    }
+    if (broken.length) s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク`, attack: true });
+    const triggers = broken.filter((k) => rules.sTrigger(s.infoOf(dp.hand.find((x) => x.k === k).id)));
+    s.pending = triggers.length ? { ...pd, stage: 'trigger', broken: triggers } : null;
+  }
+  /**
+   * プレイヤーへの攻撃がブロックされなかったとき：攻撃時に選んだシールドがあればそのままブレイク、
+   * シールドがなければダイレクトアタック。選んでいなければ攻撃した側が選ぶ段階（resolve）へ
+   */
+  function unblockedToPlayer(s, pd) {
+    const ap = s.players[pd.by], dp = s.players[pd.def];
+    if (!dp.shield.length) {
+      s.pending = null; s.winner = pd.by;
+      s.log.push({ by: pd.by, text: `${ap.name} のダイレクトアタック！ → ${ap.name} の勝ち`, attack: true });
+      return;
+    }
+    if (!pd.breaks) { pd.stage = 'resolve'; return; }
+    const atk = find(s, pd.k);
+    const n = Math.min(atk ? rules.breakers(s, atk.card) : 1, dp.shield.length);
+    let ks = pd.breaks.filter((k) => dp.shield.some((x) => x.k === k)).slice(0, n);
+    // 選んだシールドが減っていたら、残りから足す
+    for (const x of dp.shield) { if (ks.length >= n) break; if (!ks.includes(x.k)) ks.push(x.k); }
+    breakShields(s, pd, ks);
+  }
+
   /** 自分のターン中に、追加ターンを得るカードが自分のバトルゾーンにあったら覚えておく（ターンが変わると消える） */
   function checkExTurn(s) {
     if (!s.active || s.winner) return;
@@ -239,7 +274,9 @@
       case 'block':
         if (a.k != null) break; // カードを指定するブロックは下で処理
         if (!s.pending || s.pending.stage !== 'block' || s.pending.def !== a.by) return false;
-        s.pending.stage = 'resolve'; log(`${p.name} はブロックしない`); return true;
+        log(`${p.name} はブロックしない`);
+        if (s.pending.target === 'player') unblockedToPlayer(s, s.pending); else s.pending.stage = 'resolve';
+        return true;
       case 'cancelAttack':
         if (!s.pending || (s.pending.by !== a.by && s.pending.def !== a.by)) return false;
         s.pending = null; log(`${p.name} が攻撃の処理を中断（以降は手動で処理）`); return true;
@@ -263,17 +300,7 @@
           s.pending = null; s.winner = a.by;
           log(`${p.name} のダイレクトアタック！ → ${p.name} の勝ち`, { attack: true }); return true;
         }
-        const broken = [];
-        for (const k of Array.isArray(a.breaks) ? a.breaks : []) {
-          const i = dp.shield.findIndex((x) => x.k === k);
-          if (i < 0) continue;
-          const x = dp.shield.splice(i, 1)[0];
-          dp.hand.push(fresh(x)); broken.push(x.k);
-        }
-        if (broken.length) log(`${p.name} が ${dp.name} のシールドを${broken.length}枚ブレイク`, { attack: true });
-        // S・トリガーを持つカードがあれば、攻撃された側に使うか聞く
-        const triggers = broken.filter((k) => rules.sTrigger(s.infoOf(dp.hand.find((x) => x.k === k).id)));
-        s.pending = triggers.length ? { ...pd, stage: 'trigger', broken: triggers } : null;
+        breakShields(s, pd, Array.isArray(a.breaks) ? a.breaks : []);
         return true;
       }
       case 'look': {
@@ -407,9 +434,14 @@
         // ブロックできるクリーチャーがいるか（アンタップのブロッカー。「ブロックされない」も考える）
         const ub = rules.unblockable(s, c);
         const canBlock = ub === true ? [] : opp.battle.filter((b) => !b.tapped && rules.blocker(s, b) && !(ub && rules.power(s, b) <= ub) && (!t || b.k !== t.card.k));
-        s.pending = { by: a.by, def: oppUid, k: c.k, target: a.target, stage: canBlock.length ? 'block' : 'resolve', blocker: null, broken: [] };
-        log(t ? `${p.name} の${cn}が ${owner(t.p)} の「${name(t.card.id)}」を攻撃` : `${p.name} の${cn}が ${opp.name} を攻撃`, { attack: true });
-        if (!canBlock.length) log(ub === true ? '（このクリーチャーはブロックされない）' : `（${opp.name} はブロックできるクリーチャーがいません）`);
+        const breaks = !t && Array.isArray(a.breaks) ? a.breaks.slice(0, 10) : null;
+        s.pending = { by: a.by, def: oppUid, k: c.k, target: a.target, stage: canBlock.length ? 'block' : 'resolve', blocker: null, broken: [], breaks };
+        log(t ? `${p.name} の${cn}が ${owner(t.p)} の「${name(t.card.id)}」を攻撃`
+          : `${p.name} の${cn}が ${opp.name} を攻撃` + (breaks && breaks.length ? `（シールド${breaks.length}枚を狙う）` : !opp.shield.length ? '（シールドなし）' : ''), { attack: true });
+        if (!canBlock.length) {
+          log(ub === true ? '（このクリーチャーはブロックされない）' : `（${opp.name} はブロックできるクリーチャーがいません）`);
+          if (!t) unblockedToPlayer(s, s.pending);
+        }
         return true;
       }
       case 'block': {

@@ -853,7 +853,24 @@
   const mv = (k, to, extra = {}) => send({ t: 'move', k, to, ...extra });
 
   /** 対象を選ぶモード（攻撃・進化・クロス） */
-  function startPick(kind, k) { bt.pick = { kind, k }; render(); }
+  function startPick(kind, k) { bt.pick = { kind, k, shields: [] }; render(); }
+  /** 攻撃するクリーチャーがプレイヤーを攻撃できるか、何枚ブレイクするか */
+  function attackInfo() {
+    const s = bt.state, pick = bt.pick;
+    const a = pick && pick.kind === 'attack' && DMBattle.find(s, pick.k);
+    if (!a) return null;
+    const opp = s.players[s.order.find((u) => u !== bt.net.uid)];
+    const canPlayer = !R.cantAttackPlayer(card(a.card.id));
+    return { canPlayer, need: Math.min(R.breakers(s, a.card), opp.shield.length), breakers: R.breakers(s, a.card), opp };
+  }
+  /** 攻撃先のシールドを選ぶ／外す（ブレイク数を超えたら古い選択から外す） */
+  function toggleShield(k) {
+    const ai = attackInfo(); if (!ai) return;
+    const sel = bt.pick.shields;
+    if (sel.includes(k)) bt.pick.shields = sel.filter((x) => x !== k);
+    else { sel.push(k); while (sel.length > ai.need) sel.shift(); }
+    render();
+  }
   function cancelPick() { bt.pick = null; render(); }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bt.pick) cancelPick(); });
 
@@ -1144,7 +1161,7 @@
   /** 対象を選ぶモード中にカードを押したとき */
   function pickTarget(target) {
     const p = bt.pick; bt.pick = null;
-    if (p.kind === 'attack') send({ t: 'attack', k: p.k, target });
+    if (p.kind === 'attack') send(target === 'player' ? { t: 'attack', k: p.k, target, breaks: p.shields } : { t: 'attack', k: p.k, target });
     else if (p.kind === 'evolve') payThen(p.k, '進化させる', (pay) => send({ t: 'evolve', k: p.k, onto: target, pay }));
     else if (p.kind === 'cross') payThen(p.k, 'クロスする', (pay) => send({ t: 'cross', k: p.k, onto: target, pay }));
     render();
@@ -1241,7 +1258,13 @@
         onGear: (e, g) => menuGear(e, g),
       })) : h('span.zone-empty', null, '—')));
     const shields = h('div.zone.shield-zone', null, h('div.zone-label', null, `シールド ${p.shield.length}`),
-      h('div.zone-cards', null, p.shield.map((c, i) => bcard(c, { back: true, label: i + 1, onclick: (e) => (pick ? null : menuShield(e, c, mine)) }))));
+      h('div.zone-cards', null, p.shield.map((c, i) => {
+        const ai = !mine && pick && pick.kind === 'attack' ? attackInfo() : null;
+        const selectable = ai && ai.canPlayer;
+        return bcard(c, { back: true, label: i + 1,
+          cls: selectable ? (pick.shields.includes(c.k) ? 'target chosen' : 'target') : '',
+          onclick: (e) => (selectable ? toggleShield(c.k) : pick ? null : menuShield(e, c, mine)) });
+      })));
     const mana = h('div.zone.mana-zone', null,
       h('div.zone-label', null, `マナ ${p.mana.length}（使用可 ${p.mana.filter((c) => !c.tapped).length}）`),
       h('div.zone-cards.small', null, p.mana.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuMana(e, c, mine)) }))));
@@ -1261,7 +1284,7 @@
       h('b', null, h('i.dot', { class: online ? 'on' : '' }), p.name, mine ? '（あなた）' : ''),
       h('span.note', null, `「${p.deckName}」`), p.unowned ? h('span.chip.warn', null, '未所持カードを含む') : null,
       s.active === uid && !s.winner ? h('span.chip', null, 'ターン中') : null,
-      !mine && pick && pick.kind === 'attack' && !(DMBattle.find(s, pick.k) && R.cantAttackPlayer(card(DMBattle.find(s, pick.k).card.id))) ? h('button.btn.primary', { onclick: () => pickTarget('player') }, `${p.name} を攻撃`) : null);
+      null);
     const main = h('div.side-main', null,
       mine ? [reveal, battle, h('div.zone-pair', null, shields, mana), hand] : [hand, h('div.zone-pair', null, shields, mana), battle, reveal]);
     return h('div.side', { class: mine ? 'me' : 'opp' }, mine ? null : head, h('div.side-body', null, main, piles), mine ? head : null);
@@ -1311,9 +1334,17 @@
       h('button.btn', { onclick: () => send({ t: 'untapAll' }), disabled: !!s.winner }, '全アンタップ'),
       h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
       h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了')) : null;
+    const ai = attackInfo();
     const pickBar = bt.pick ? h('div.pick-bar', null,
-      { attack: '攻撃先を選んでください：相手のタップされているクリーチャーを押すか、相手の名前の横の「攻撃」ボタン', evolve: '進化元にするクリーチャーを選んでください', cross: 'クロスするクリーチャーを選んでください' }[bt.pick.kind],
-      h('button.btn', { onclick: cancelPick }, 'キャンセル（Esc）')) : null;
+      h('span', null, bt.pick.kind === 'attack'
+        ? (ai && ai.canPlayer
+          ? (ai.need ? `攻撃先を選んでください：ブレイクするシールドを${ai.need}枚選ぶ（${ai.breakers >= 2 ? ['', '', 'W・ブレイカー', 'T・ブレイカー'][ai.breakers] || ai.breakers + '枚ブレイク' : '1枚ブレイク'}）か、相手のタップされているクリーチャーを押す` : '相手のシールドはありません：ダイレクトアタックするか、相手のタップされているクリーチャーを押す')
+          : 'このクリーチャーはプレイヤーを攻撃できません：相手のタップされているクリーチャーを押してください')
+        : { evolve: '進化元にするクリーチャーを選んでください', cross: 'クロスするクリーチャーを選んでください' }[bt.pick.kind]),
+      h('div.row', { style: 'gap:8px' },
+        ai && ai.canPlayer ? h('button.btn.primary', { disabled: ai.need > 0 && bt.pick.shields.length !== ai.need, onclick: () => pickTarget('player') },
+          ai.need ? `シールドを攻撃（${bt.pick.shields.length}/${ai.need}枚）` : 'ダイレクトアタック') : null,
+        h('button.btn', { onclick: cancelPick }, 'キャンセル（Esc）'))) : null;
     const others = s.order.filter((u) => u !== me), mineFirst = seated ? [me] : [];
     const board = started ? h('div.board', null,
       (seated ? others : s.order.slice(1)).map(sideView),

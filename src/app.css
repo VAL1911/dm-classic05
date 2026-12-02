@@ -232,3 +232,6 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .pay-item.on{border-color:var(--accent);border-left-color:var(--civ)}
 .pay-item .cost{display:inline-grid;place-items:center;min-width:20px;height:20px;border-radius:50%;background:var(--civ);color:#0d1118;font-size:11px;font-weight:700}
 .pay-item .note{margin-left:auto}
+.bcard.back.target{outline:2px dashed #ff8b7a;box-shadow:none;cursor:pointer}
+.bcard.back.chosen{outline:3px solid #ff8b7a;box-shadow:0 0 10px rgba(255,139,122,.7);color:#fff}
+.bcard.back.chosen::after{content:'✓';position:absolute;top:2px;right:4px;color:#ff8b7a;font-weight:700}
