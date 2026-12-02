@@ -169,10 +169,29 @@
     if (/^自分のターン中$/.test(cond)) return s.active === uid;
     return null;
   }
+  /**
+   * 「このターン」の一時効果（カードに付ける。ターンが変わるか、バトルゾーンを離れると消える）
+   *   { turn, power, atk(攻撃中の増減), kws:[キーワード], ub(ブロックされない), untapAtk(タップされていないクリーチャーを攻撃できる),
+   *     attackable(タップされていなくても攻撃される), anyPlayer(1:攻撃できない効果を無視して相手プレイヤーを攻撃できる 2:召喚酔いも無視), notes:[] }
+   */
+  const tmpOf = (s, c) => (c && c.tmp && c.tmp.turn === s.turn ? c.tmp : null);
+  const tmpKw = (s, c, kwName) => { const t = tmpOf(s, c); return !!t && (t.kws || []).some((k) => k === kwName || k.startsWith(kwName + '+')); };
+  /** 「ドラゴン」「火のクリーチャー」「水または闇のクリーチャー」「種族にドラゴンとあるクリーチャー」に vs が合うか */
+  function vsMatch(s, spec, vs) {
+    const vi = s.infoOf(vs.id);
+    if (!vi) return false;
+    return spec.split('または').some((x) => {
+      let m;
+      if ((m = x.match(/^((?:光|水|闇|火|自然))のクリーチャー$/))) return vi.civ.includes(m[1]);
+      if ((m = x.match(/^種族に(.+?)とあるクリーチャー$/))) return vi.races.some((r) => r.includes(m[1]));
+      const r = x.replace(/クリーチャー$/, '');
+      return vi.races.some((y) => y === r || y.includes(r));
+    });
+  }
   const TEMPORARY = /このターン|そのターン|選ぶ|選び|選んで|時、|とき、|唱えた|バトルする|バトル中/;
 
   /** 常在の能力によるパワーの増減（基本値とクロスギアの +N は含まない）。attacking なら攻撃中の増減も */
-  function staticPower(s, c, attacking) {
+  function staticPower(s, c, attacking, vs) {
     const uid = ownerOf(s, c.k);
     if (!uid) return 0;
     let add = 0;
@@ -184,6 +203,11 @@
       if ((m = body.match(/^(攻撃中、)?このクリーチャーのパワー(?:は|を)、(.+?)1(?:体|枚)につき\+([0-9]+)/))) {
         if (m[1] && !attacking) continue;
         add += countSpec(s, m[2], uid, c) * +m[3]; continue;
+      }
+      // バトルの相手で変わる：「ドラゴンとバトルするとき、このクリーチャーのパワーは+6000される」
+      if ((m = body.match(/^(.+?)とバトル(?:する(?:とき|時)|中)、このクリーチャーのパワー(?:は|を)\+([0-9]+)/))) {
+        if (vs && vsMatch(s, m[1], vs)) add += +m[2];
+        continue;
       }
       if (TEMPORARY.test(body)) continue;
       if ((m = body.match(/^(?:(.+?)、)?(攻撃中、)?このクリーチャーのパワーは\+([0-9]+)/))) {
@@ -215,6 +239,7 @@
   function staticKeyword(s, c, kwName) {
     const uid = ownerOf(s, c.k);
     if (!uid) return false;
+    if (tmpKw(s, c, kwName)) return true;
     const q = '「' + kwName;
     for (const { t } of abilityLines(s, c, uid)) {
       const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
@@ -256,6 +281,7 @@
   /** タップされていないクリーチャーを攻撃できるか（target のクリーチャーに対して） */
   function canAttackUntapped(s, attacker, target) {
     const uid = ownerOf(s, attacker.k), ti = s.infoOf(target.id);
+    if ((tmpOf(s, attacker) || {}).untapAtk || (tmpOf(s, target) || {}).attackable) return true;
     for (const { t } of abilityLines(s, attacker, uid)) {
       const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
       if (!prefixActive(s, pfx, uid, attacker)) continue;
@@ -304,6 +330,7 @@
     if (!uid) return 0;
     let best = 0;
     const take = (t) => { const m = t.match(/パワーアタッカー\+([0-9]+)/); if (m) best = Math.max(best, +m[1]); };
+    for (const k of (tmpOf(s, c) || {}).kws || []) take(k);
     for (const { t } of abilityLines(s, c, uid)) {
       const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
       if (pm && pm[1] !== 'SV' && !prefixActive(s, pm[1], uid, c)) continue;
@@ -326,7 +353,7 @@
     /** ブロックされない：true、パワーN以下にブロックされない：N、なし：0 */
     unblockable(s, c) {
       const info = s.infoOf(c.id);
-      if (has(info, /^このクリーチャーはブロックされない。$/) || gearInfos(s, c).some((g) => has(g, /ブロックされない/))) return true;
+      if (has(info, /^このクリーチャーはブロックされない。$/) || gearInfos(s, c).some((g) => has(g, /ブロックされない/)) || (tmpOf(s, c) || {}).ub) return true;
       const m = info && info.text.map((t) => t.match(/^このクリーチャーは、パワー(\d+)以下のクリーチャーにブロックされない。$/)).find(Boolean);
       return m ? +m[1] : 0;
     },
@@ -336,10 +363,10 @@
       return n + gearInfos(s, c).filter((g) => has(g, /シールドを(?:さらに)?もう1(?:つ|枚)ブレイクする/)).length;
     },
     /**
-     * パワー：基本値＋クロスギア＋常在の能力（attacking なら攻撃中の増減とパワーアタッカーも）。
-     * 「このターン」の効果や、バトルの相手で変わる増減は含まない
+     * パワー：基本値＋クロスギア＋常在の能力＋「このターン」の一時効果（attacking なら攻撃中の増減とパワーアタッカーも）。
+     * vs（バトルの相手）を渡すと、相手で変わる増減も入れる
      */
-    power(s, c, attacking) {
+    power(s, c, attacking, vs) {
       const info = s.infoOf(c.id);
       let p = parseInt((info && info.power) || '0', 10) || 0;
       let double = false;
@@ -353,7 +380,9 @@
         const m = info.text.map((t) => t.match(/^パワーアタッカー\+(\d+)$/)).find(Boolean);
         p += Math.max(m ? +m[1] : 0, grantedPA(s, c));
       }
-      try { p += staticPower(s, c, attacking); } catch (e) { /* 読み取れない能力は無視 */ }
+      try { p += staticPower(s, c, attacking, vs); } catch (e) { /* 読み取れない能力は無視 */ }
+      const tm = tmpOf(s, c);
+      if (tm) p += (tm.power || 0) + (attacking ? tm.atk || 0 : 0);
       return double ? p * 2 : p;
     },
     /** 能力を含まない元のパワー */
@@ -363,6 +392,12 @@
     /** 召喚酔い：このターンに出た進化でないクリーチャー（スピードアタッカーは除く） */
     sick: (s, c) => c.entered === s.turn && !c.evo && !has(s.infoOf(c.id), kw('スピードアタッカー')) && !staticKeyword(s, c, 'スピードアタッカー'),
     cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier,
+    /** 「このターン」の一時効果（なければ null） */
+    tmp: tmpOf,
+    /** 相手プレイヤーを攻撃できない効果を無視できるか（1：「攻撃できない」も無視　2：召喚酔いも無視） */
+    anyPlayer: (s, c) => (tmpOf(s, c) || {}).anyPlayer || 0,
+    /** 「このクリーチャーはすべてのバトルに勝つ」 */
+    winsAll: (s, c) => has(s.infoOf(c.id), /^このクリーチャーはすべてのバトルに勝つ/),
     /** 前置き（WS・MM・AC・TR）の能力が今使えるか */
     prefixActive: (s, pfx, c) => prefixActive(s, pfx, ownerOf(s, c.k), c),
   };
@@ -823,6 +858,41 @@
         if (!f.parent || f.sub !== 'gears') return false;
         f.list.splice(f.idx, 1); s.players[f.p].battle.push(fresh(c));
         log(`${p.name} が${cn}のクロスを外した`); return true;
+      }
+      case 'buff': {
+        // 「このターン」の一時効果を付ける（a.clear なら外す）
+        if (f.zone !== 'battle' || f.parent) return false;
+        const ks = [c.k, ...(Array.isArray(a.more) ? a.more : [])];
+        const got = [];
+        for (const k of ks) {
+          const d = find(s, k);
+          if (!d || d.zone !== 'battle' || d.parent) continue;
+          const x = d.card;
+          if (a.clear) { delete x.tmp; got.push(d); continue; }
+          const t = tmpOf(s, x) || { turn: s.turn, power: 0, atk: 0, kws: [], notes: [] };
+          t.power += a.power | 0; t.atk += a.atk | 0;
+          for (const kk of Array.isArray(a.kws) ? a.kws.slice(0, 8) : []) if (typeof kk === 'string' && !t.kws.includes(kk)) t.kws.push(kk.slice(0, 30));
+          if (a.ub) t.ub = true;
+          if (a.untapAtk) t.untapAtk = true;
+          if (a.attackable) t.attackable = true;
+          if (a.anyPlayer) t.anyPlayer = Math.max(t.anyPlayer || 0, a.anyPlayer | 0);
+          if (a.note) t.notes.push(String(a.note).slice(0, 80));
+          x.tmp = t; got.push(d);
+        }
+        if (!got.length) return false;
+        const desc = a.clear ? '一時効果を外した' : [a.power ? `パワー${a.power > 0 ? '+' : ''}${a.power}` : '', a.atk ? `攻撃中パワー+${a.atk}` : '', ...(a.kws || []).map((k) => `「${k}」`),
+          a.ub ? 'ブロックされない' : '', a.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', a.attackable ? 'タップされていなくても攻撃される' : '', a.anyPlayer ? '相手プレイヤーを攻撃できる' : '', a.note || ''].filter(Boolean).join('・') + '（このターン）';
+        log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${got.map((d) => whose(d.p) + '「' + name(d.card.id) + '」').join('、')}に ${desc}`);
+        // パワー0以下になったクリーチャーは破壊される
+        for (const d of got) {
+          if (a.clear || rules.power(s, d.card) > 0) continue;
+          const dd = find(s, d.card.k), owner = s.players[dd.p];
+          dd.list.splice(dd.idx, 1);
+          owner.grave.push(fresh(dd.card), ...dd.card.under.map(fresh));
+          for (const g of dd.card.gears) owner.battle.push(fresh(g));
+          log(`${owner.name}の「${name(dd.card.id)}」はパワーが0以下になったので破壊`);
+        }
+        return true;
       }
       case 'move': {
         const to = a.to;

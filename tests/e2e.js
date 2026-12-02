@@ -85,8 +85,15 @@ function serve() {
     await P.click('#bmenu button:has-text("バトルへ")'); await P.waitForTimeout(150);
     await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(150);
     check(await P.locator('.side.me .battle-zone .bcard').count() === 1, '山札からバトルゾーンへ出せる');
+    // 一時効果を手動で付ける（このターンだけ）
+    const pw0 = await P.textContent('.side.me .battle-zone .bcard .bc-bottom');
+    await menu(P, '.side.me .battle-zone .bcard >> nth=0', '一時効果を付ける');
+    await P.fill('#modal input[type=number] >> nth=0', '3000'); await P.dispatchEvent('#modal input[type=number] >> nth=0', 'change');
+    await P.click('#modal button.btn.primary:has-text("付ける")'); await P.waitForTimeout(250);
+    check(await O.locator('.side.opp .battle-zone .bcard .tmp-on').count() === 1 && (await P.textContent('.side.me .battle-zone .bcard .bc-bottom')) !== pw0, '一時効果を付けるとパワーが変わり、相手の画面にも印が出る');
     await P.click('button:has-text("ターン終了")'); await P.waitForTimeout(250);
     await O.click('button:has-text("ターン終了")'); await P.waitForTimeout(250);
+    check(await P.locator('.side.me .battle-zone .bcard .tmp-on').count() === 0, '一時効果はターンが変わると消える');
     await menu(P, '.side.me .battle-zone .bcard >> nth=0', '攻撃する');
     const need = +((await P.textContent('.pick-bar button.btn.primary')).match(/\/(\d+)/) || [0, 0])[1];
     for (let i = 0; i < need; i++) await P.click(`.side.opp .shield-zone .bcard >> nth=${i}`);

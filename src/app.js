@@ -882,10 +882,10 @@
       class: [c.civ.length > 1 ? 'multi' : '', bc.tapped ? 'tapped' : '', opts.cls || ''].join(' '),
       style: civStyle(c), 'data-cid': c.id, onclick: opts.onclick,
     },
-      h('div.bc-top', null, h('span.cost', null, c.cost), opts.active && opts.active.length ? h('span.pfx-on', { title: opts.active.map((p) => ({ WS: 'ウェーブストライカー', MM: 'メタモーフ', AC: 'アクセル', TR: 'ターボラッシュ' }[p])).join('・') + 'の能力が有効' }, opts.active.join(' ')) : null, bc.tapped ? h('span.tap', null, 'タップ') : null),
+      h('div.bc-top', null, h('span.cost', null, c.cost), opts.active && opts.active.length ? h('span.pfx-on', { title: opts.active.map((p) => ({ WS: 'ウェーブストライカー', MM: 'メタモーフ', AC: 'アクセル', TR: 'ターボラッシュ' }[p])).join('・') + 'の能力が有効' }, opts.active.join(' ')) : null, opts.tmp ? h('span.tmp-on', { title: 'このターンの一時効果：' + tmpText(opts.tmp) }, '⏳') : null, bc.tapped ? h('span.tap', null, 'タップ') : null),
       h('div.bc-name', null, c.name),
       h('div.bc-bottom', null, opts.power != null && String(opts.power) !== String(parseInt(c.power || '0', 10))
-        ? h('span.pw-mod', { title: `元のパワー ${c.power}（常在の能力・クロスギアで変化）` }, String(opts.power), h('small', null, opts.power > parseInt(c.power || '0', 10) ? ' ▲' : ' ▼'))
+        ? h('span.pw-mod', { title: `元のパワー ${c.power}（常在の能力・クロスギア・一時効果で変化）` }, String(opts.power), h('small', null, opts.power > parseInt(c.power || '0', 10) ? ' ▲' : ' ▼'))
         : h('span', null, c.power || (c.type === '呪文' ? '呪文' : c.type === 'クロスギア' ? 'ギア' : '')),
         bc.under && bc.under.length ? h('span.bc-under', { title: '進化元' }, `進化元${bc.under.length}`) : null),
       bc.gears && bc.gears.length ? h('div.bc-gears', null, bc.gears.map((g) => h('span.gear', {
@@ -942,7 +942,7 @@
     const a = pick && pick.kind === 'attack' && DMBattle.find(s, pick.k);
     if (!a) return null;
     const opp = s.players[s.order.find((u) => u !== bt.net.uid)];
-    const canPlayer = !R.cantAttackPlayer(card(a.card.id));
+    const canPlayer = !R.cantAttackPlayer(card(a.card.id)) || R.anyPlayer(s, a.card) > 0;
     return { canPlayer, need: Math.min(R.breakers(s, a.card), opp.shield.length), breakers: R.breakers(s, a.card), opp };
   }
   /** 攻撃先のシールドを選ぶ／外す（ブレイク数を超えたら古い選択から外す） */
@@ -1026,8 +1026,9 @@
     if (s.active !== bt.net.uid) return '自分のターンではありません';
     if (s.pending) return '攻撃の処理中です';
     if (c.tapped) return 'タップされています';
-    if (R.cantAttack(s, c)) return '攻撃できないクリーチャーです';
-    if (R.sick(s, c)) return '召喚酔い（このターンに出たクリーチャー）';
+    const ap = R.anyPlayer(s, c);
+    if (R.cantAttack(s, c) && !ap) return '攻撃できないクリーチャーです';
+    if (R.sick(s, c) && ap < 2) return '召喚酔い（このターンに出たクリーチャー）';
     return null;
   }
 
@@ -1058,9 +1059,14 @@
       else if (foe) {
         // バトル：パワーを比べる（数値は効果に合わせて直せる）
         const d = bt.battleDraft && bt.battleDraft.key === pd.k + '/' + foe.card.k ? bt.battleDraft
-          : (bt.battleDraft = { key: pd.k + '/' + foe.card.k, ap: R.power(s, atk.card, true), dp: R.power(s, foe.card), touched: false });
+          : (bt.battleDraft = { key: pd.k + '/' + foe.card.k, ap: R.power(s, atk.card, true, foe.card), dp: R.power(s, foe.card, false, atk.card), touched: false });
         const aSlayer = R.slayer(s, atk.card), dSlayer = R.slayer(s, foe.card);
-        if (!d.touched) { d.killA = d.ap <= d.dp || dSlayer; d.killD = d.dp <= d.ap || aSlayer; }
+        const aWin = R.winsAll(s, atk.card), dWin = R.winsAll(s, foe.card);
+        if (!d.touched) {
+          // 「すべてのバトルに勝つ」：相手はバトルに負ける（両方なら、どちらも破壊されない）
+          d.killA = aWin && dWin ? false : aWin ? dSlayer : dWin ? true : d.ap <= d.dp || dSlayer;
+          d.killD = aWin && dWin ? false : dWin ? aSlayer : aWin ? true : d.dp <= d.ap || aSlayer;
+        }
         const inp = (key) => h('input', { type: 'number', value: d[key], step: 500, style: 'width:7em', onchange: (e) => { d[key] = +e.target.value || 0; d.touched = false; render(); } });
         const chk = (key, label) => h('label.check', null, h('input', { type: 'checkbox', checked: d[key], onchange: (e) => { d[key] = e.target.checked; d.touched = true; render(); } }), label);
         body = [h('div', null, blocker ? `${dp.name} が「${card(blocker.card.id).name}」でブロックしました。バトルの結果を確定してください。` : 'バトルの結果を確定してください。'),
@@ -1069,7 +1075,8 @@
             h('span.vs', null, 'VS'),
             h('div', null, h('b', { 'data-cid': foe.card.id }, card(foe.card.id).name), dSlayer ? h('span.chip', null, 'スレイヤー') : null, h('div', null, 'パワー ', inp('dp')))),
           h('div.row', { style: 'gap:16px' }, chk('killA', `「${an}」を破壊`), chk('killD', `「${card(foe.card.id).name}」を破壊`)),
-          h('p.note', { style: 'margin:4px 0' }, 'パワーは基本値＋クロスギア＋パワーアタッカーです。ほかの効果で変わるときは数値を直してください。'),
+          aWin || dWin ? h('div.note', null, `「${card((aWin ? atk : foe).card.id).name}」はすべてのバトルに勝ちます`) : null,
+          h('p.note', { style: 'margin:4px 0' }, 'パワーは常在の能力・クロスギア・一時効果・バトルの相手による増減を含みます。読み取れない効果で変わるときは数値を直してください。'),
           h('button.btn.primary', { onclick: () => { bt.battleDraft = null; send({ t: 'resolve', destroy: [d.killA ? atk.card.k : null, d.killD ? foe.card.k : null].filter(Boolean) }); } }, 'バトルの結果を確定')];
       } else if (!dp.shield.length) {
         body = [h('div', null, `${dp.name} のシールドはありません。`),
@@ -1261,12 +1268,133 @@
     return out;
   }
 
+  // ---------- 「このターン」の一時効果 ----------
+  const BUFF_TYPES = new Set(['powerUp', 'powerDown', 'grantKeyword', 'unblockable', 'attackUntapped', 'cannotAttack']);
+  const BUFF_KW = /^(W・ブレイカー|T・ブレイカー|スピードアタッカー|スレイヤー|ブロッカー|パワーアタッカー\+[0-9]+)$/;
+  /**
+   * 「このターン」の効果を読み取る。{ mod: 送る内容, who: 'self'|'pick'|'all', tg: 対象の条件, spec: 追加の条件, desc } 読み取れなければ null
+   */
+  function parseBuff(text) {
+    text = String(text).replace(/｢/g, '「').replace(/｣/g, '」').replace(/（[^）]*）|\([^)]*\)/g, '');
+    if (!/このターン|そのターン/.test(text)) return null;
+    if (/種族を1つ選ぶ|につき|可能であれば|カードを1枚引|墓地に置かれる|手札から好きな枚数/.test(text)) return null;
+    const mod = {};
+    let m;
+    if ((m = text.match(/パワー(?:は|を)、?(?:このターン(?:が終わるまで|の終わりまで)、?)?(?:それぞれ)?(攻撃中)?\+([0-9]+)/))) { if (m[1] || /攻撃中、/.test(text)) mod.atk = +m[2]; else mod.power = +m[2]; }
+    if ((m = text.match(/パワーは?[−-]([0-9]+)/))) mod.power = -m[1];
+    const kws = [...new Set([...text.matchAll(/「([^」]+)」(?!を持つ)/g)].map((x) => x[1]).filter((x) => BUFF_KW.test(x)))];
+    if (kws.length) mod.kws = kws;
+    if (/ブロックされない/.test(text) && !/以下のクリーチャーにブロックされない|攻撃する時ブロックされない|他のクリーチャーにブロックされない/.test(text)) mod.ub = true;
+    if (/がタップされていなくても攻撃できる/.test(text)) mod.attackable = true;
+    else if (/(?:タップされていない|アンタップされている)クリーチャーを攻撃/.test(text)) mod.untapAtk = true;
+    if (/攻撃することができない効果をすべて無視/.test(text)) mod.anyPlayer = 2;
+    else if (/相手プレイヤーを攻撃することができる/.test(text)) mod.anyPlayer = 1;
+    const note = [...text.matchAll(/「([^」]+)」を得る/g)].map((x) => x[1]).find((x) => !BUFF_KW.test(x) && !/ブロックされない|攻撃できる/.test(x));
+    if (note) mod.note = note;
+    if (!Object.keys(mod).length) return null;
+    // 対象：「このターン」の文か、その前の文から読む
+    const sents = text.split('。');
+    const i = Math.max(0, sents.findIndex((x) => /このターン|そのターン/.test(x)));
+    const tgtText = [sents[i], sents[i - 1] || ''].find((x) => /(自分|相手)の.*?クリーチャー|このクリーチャー|(自分|相手)の.+?はすべて/.test(x)) || '';
+    const base = { mod };
+    if (/このクリーチャー(?:は|の|に)/.test(tgtText) && !/選/.test(tgtText)) return { ...base, who: 'self' };
+    m = tgtText.match(/(自分|相手)の(他の)?(.*?)クリーチャー(?:を)?(?:([0-9]+)体(まで)?|すべて|はすべて|は|に|の)/);
+    let spec = '', owner = 'self', n = 0, upTo = false, other = false;
+    if (m) { owner = m[1] === '相手' ? 'opp' : 'self'; other = !!m[2]; spec = m[3]; n = m[4] ? +m[4] : 0; upTo = !!m[5] || /てもよい|てよい/.test(tgtText); }
+    else if ((m = tgtText.match(/(自分|相手)の(.+?)はすべて/))) { owner = m[1] === '相手' ? 'opp' : 'self'; spec = m[2]; }
+    else if (tgtText) return null;
+    if (/選/.test(tgtText) && !n) n = 1;
+    return { ...base, who: n ? 'pick' : 'all', owner, other, spec, n, upTo };
+  }
+  /** 「クリーチャーを攻撃する時」「パワー6000以上のクリーチャーを攻撃する時」の条件（今の攻撃で満たすか） */
+  function buffCondOK(text) {
+    const m = String(text).match(/このクリーチャーが(?:パワー([0-9]+)以上の)?クリーチャーを攻撃する(?:時|とき)/);
+    if (!m) return true;
+    const s = bt.state, pd = s.pending;
+    if (!pd || pd.target === 'player') return false;
+    const t = DMBattle.find(s, pd.target);
+    return !!t && (!m[1] || R.power(s, t.card) >= +m[1]);
+  }
+  /** 一時効果の対象の候補 */
+  function buffCands(b, srcK) {
+    const s = bt.state;
+    let spec = b.spec.replace(/^バトルゾーンにある、?/, '');
+    const tg = { owner: b.owner, other: b.other, tapped: /タップされている/.test(spec), n: b.n };
+    spec = spec.replace(/タップされている/, '');
+    return candidates(tg, ['battle'], srcK).filter((c) => {
+      const x = card(c.id), f = DMBattle.find(s, c.k).card;
+      if (!spec) return true;
+      let m;
+      if ((m = spec.match(/^((?:光|水|闇|火|自然))の$/))) return x.civ.includes(m[1]);
+      if (spec === '多色') return x.civ.length > 1;
+      if (spec === '「ブロッカー」を持つ') return R.blocker(s, f);
+      return x.races.some((r) => r === spec || r.includes(spec));
+    });
+  }
+  function buffDesc(mod) {
+    return [mod.power ? `パワー${mod.power > 0 ? '+' : ''}${mod.power}` : '', mod.atk ? `攻撃中パワー+${mod.atk}` : '', ...(mod.kws || []).map((k) => `「${k}」`), mod.ub ? 'ブロックされない' : '',
+      mod.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', mod.attackable ? 'タップされていなくても攻撃できる' : '', mod.anyPlayer ? '相手プレイヤーを攻撃できる' : '', mod.note ? `「${mod.note}」` : ''].filter(Boolean).join('・');
+  }
+  function buffPlan(text, src) {
+    const b = parseBuff(text);
+    if (!b) return null;
+    const who = b.who === 'self' ? 'このカード' : `${b.owner === 'opp' ? '相手の' : '自分の'}${b.other ? '他の' : ''}${b.spec.replace(/^バトルゾーンにある、?/, '')}クリーチャー${b.who === 'all' ? 'すべて' : `${b.n}体${b.upTo ? 'まで' : ''}`}`;
+    return {
+      desc: `このターン、${who}に ${buffDesc(b.mod)}`,
+      run: async () => {
+        let ks;
+        if (b.who === 'self') {
+          const f = src.k && DMBattle.find(bt.state, src.k);
+          if (!f || f.zone !== 'battle') { toast('このカードがバトルゾーンにありません'); return false; }
+          ks = [src.k];
+        } else {
+          const cs = buffCands(b, src.k);
+          if (!cs.length) { toast('対象になるクリーチャーがいません'); return true; }
+          ks = b.who === 'all' ? cs.map((c) => c.k) : await askPick(`一時効果（${buffDesc(b.mod)}）を与えるクリーチャーを選んでください（${b.upTo ? `${b.n}体まで` : `${b.n}体`}）`, cs, b.upTo ? 0 : Math.min(b.n, cs.length), Math.min(b.n, cs.length));
+          if (!ks) return false;
+          if (!ks.length) return true;
+        }
+        const src0 = src.k && DMBattle.find(bt.state, src.k);
+        send({ t: 'buff', k: ks[0], more: ks.slice(1), src: src0 ? src0.card.id : undefined, ...b.mod });
+        return true;
+      },
+    };
+  }
+  /** 手動で一時効果を付ける */
+  function buffDialog(c) {
+    const kwList = ['W・ブレイカー', 'T・ブレイカー', 'スピードアタッカー', 'スレイヤー', 'ブロッカー'];
+    const st = { power: 0, atk: 0, pa: 0, kws: [], ub: false, untapAtk: false, anyPlayer: false };
+    const num = (key, label) => h('label', { style: 'display:flex;gap:6px;align-items:center' }, label, h('input.text', { type: 'number', step: 1000, value: 0, style: 'width:7em', onchange: (e) => { st[key] = Math.round(+e.target.value || 0); } }));
+    const chk = (label, on) => h('label.check', null, h('input', { type: 'checkbox', onchange: (e) => on(e.target.checked) }), label);
+    const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: civStyle(card(c.id)) },
+      h('p', { style: 'margin-top:0' }, h('b', null, `「${card(c.id).name}」に一時効果を付ける`), h('br'), h('span.note', null, 'このターンの終わりまで（バトルゾーンを離れると消えます）')),
+      h('div', { style: 'display:grid;gap:6px' }, num('power', 'パワー'), num('atk', '攻撃中のパワー'), num('pa', 'パワーアタッカー+'),
+        h('div.row', { style: 'flex-wrap:wrap;gap:10px' }, kwList.map((k) => chk(k, (v) => { st.kws = v ? [...st.kws, k] : st.kws.filter((x) => x !== k); }))),
+        h('div.row', { style: 'flex-wrap:wrap;gap:10px' }, chk('ブロックされない', (v) => { st.ub = v; }), chk('タップされていないクリーチャーを攻撃できる', (v) => { st.untapAtk = v; }), chk('相手プレイヤーを攻撃できる（攻撃できない効果を無視）', (v) => { st.anyPlayer = v; }))),
+      h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' },
+        h('button.btn', { onclick: () => closeModal() }, 'やめる'),
+        h('button.btn.primary', { onclick: () => {
+          const kws = st.pa ? [...st.kws, `パワーアタッカー+${st.pa}`] : st.kws;
+          closeModal();
+          send({ t: 'buff', k: c.k, power: st.power, atk: st.atk, kws, ub: st.ub, untapAtk: st.untapAtk, anyPlayer: st.anyPlayer ? 1 : 0 });
+        } }, '付ける')));
+    $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+  }
+  function tmpText(t) {
+    return buffDesc({ ...t, anyPlayer: t.anyPlayer, note: (t.notes || []).join('・') || null });
+  }
+
   /**
    * 効果1つを実行する方法。{ desc: 説明, run: async () => 実行したか }
    * 対象を選ぶものは選択画面を出す。読み取れないものは null（手動で処理）
    */
   function effectPlan(e, text, src) {
     const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
+    // 「このターン」の一時効果は、行の中の最初の該当する効果でまとめて処理する
+    if (BUFF_TYPES.has(e.type) && parseBuff(text)) {
+      const first = DMEffects.classifyLine(text).effects.find((x) => BUFF_TYPES.has(x.type));
+      return !first || first.type === e.type ? buffPlan(text, src) : { desc: '（上の一時効果に含む）', run: async () => true };
+    }
     const tg = parseTarget(text);
     // 「このクリーチャーが破壊された時、（このクリーチャーを）手札に戻す／マナに置く／シールドに加える」は、墓地にあるこのカードを動かす
     const srcInGrave = () => { const f = src.k && DMBattle.find(s, src.k); return f && f.zone === 'grave' && /このクリーチャー/.test(text) && !/選び|選んで|相手の/.test(text); };
@@ -1371,9 +1499,15 @@
     // WS・MM・AC・TR の能力は、条件を満たしているときだけ
     const srcCard = srcK && DMBattle.find(bt.state, srcK);
     const active = (l) => !['WS', 'MM', 'AC', 'TR'].includes(l.prefix) || (srcCard && srcCard.zone === 'battle' && R.prefixActive(bt.state, l.prefix, srcCard.card));
-    const lines = DMEffects.classifyCard(c).lines.filter((l) => l.kind === 'ability' && active(l) && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
-    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) : [];
-    for (const l of auto) bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: l, step: 0, asked: false });
+    const lines = DMEffects.classifyCard(c).lines.filter((l) => l.kind === 'ability' && active(l) && (!parseBuff(l.text) || buffCondOK(l.text)) && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
+    // 一時効果の行：条件がなく、ほかの効果も自動処理できるもの
+    const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
+    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l)) : [];
+    for (const l0 of auto) {
+      // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
+      const l = buffLine(l0) && !l0.effects.some((e) => BUFF_TYPES.has(e.type)) ? { ...l0, effects: [{ type: 'grantKeyword' }, ...l0.effects] } : l0;
+      bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: l, step: 0, asked: false });
+    }
     return lines.filter((l) => !auto.includes(l)).map((l) => l.text);
   }
 
@@ -1471,6 +1605,8 @@
       mine && gear ? ['クロスする（クリーチャーを選ぶ）', () => startPick('cross', c.k), !s.players[bt.net.uid].battle.some((b) => b.k !== c.k && card(b.id).type !== 'クロスギア')] : null,
       [c.tapped ? 'アンタップ' : 'タップ', () => send({ t: 'tap', k: c.k, v: !c.tapped })],
       c.under.length ? ['進化元を見る', () => { bt.modal = { kind: 'under', k: c.k }; render(); }] : null,
+      !gear ? ['一時効果を付ける…（このターン）', () => buffDialog(c)] : null,
+      R.tmp(s, c) ? ['一時効果を外す', () => send({ t: 'buff', k: c.k, clear: true })] : null,
       mine && linesAt(x, 'tapAbility').length ? (() => { const why = cantAttackReason(c); return [why && why !== '攻撃できないクリーチャーです' ? `TT能力を使う（${why}）` : 'TT能力を使う（攻撃するかわりにタップ）', () => send({ t: 'tap', k: c.k, v: true, as: 'tt' }), !!why && why !== '攻撃できないクリーチャーです']; })() : null,
       '-',
       ['破壊する（墓地へ）', () => mv(c.k, 'grave', { as: 'destroy' })],
@@ -1684,6 +1820,8 @@
         // 攻撃できるのは相手のタップされているクリーチャー
         const a = DMBattle.find(s, pick.k);
         if (mine || card(c.id).type === 'クロスギア' || !a || R.cantAttackCreature(card(a.card.id))) return false;
+        // 「攻撃できない」や召喚酔いを一時効果で無視しているときは、相手プレイヤーだけ
+        if (R.cantAttack(s, a.card) || R.sick(s, a.card)) return false;
         if (R.cantBeAttacked(s, c, a.card)) return false;
         return c.tapped || R.canAttackUntapped(s, a.card, c);
       }
@@ -1694,6 +1832,7 @@
       h('div.zone-cards', null, p.battle.length ? p.battle.map((c) => bcard(c, {
         power: card(c.id).type !== 'クロスギア' ? R.power(s, c) : null,
         active: ['WS', 'MM', 'AC', 'TR'].filter((p) => card(c.id).text.some((t) => t.startsWith(p)) && R.prefixActive(s, p, c)),
+        tmp: R.tmp(s, c),
         cls: pickable(c) ? 'target' : (pick && pick.k === c.k ? 'picking' : '') + (s.pending && s.pending.k === c.k ? ' attacking' : '') + (s.pending && (s.pending.target === c.k || s.pending.blocker === c.k) ? ' attacked' : ''),
         onclick: (e) => (pickable(c) ? pickTarget(c.k) : pick ? null : menuBattle(e, c, mine)),
         onGear: (e, g) => menuGear(e, g),

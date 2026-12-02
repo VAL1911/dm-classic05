@@ -317,3 +317,32 @@ test('アクセル（クロスギアがクロスされている時）とター�
   s = r.add(P, 'end');
   assert.strictEqual(B.rules.power(s, card(sn)), base, 'ターンが変わると消える');
 });
+
+test('「このターン」の一時効果とバトル相手で変わるパワー', () => {
+  const names = ['光器サーシャ', ...DECK.filter((n) => n !== 'アクア・ガード')];
+  const r = room(names);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm) => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  const card = (k) => B.find(s, k).card;
+  const sa = put(P, '光器サーシャ'), bol = put(O, 'ボルシャック・ドラゴン'), br = put(P, '青銅の鎧');
+  const base = B.rules.power(s, card(sa));
+  assert.strictEqual(B.rules.power(s, card(sa), false, card(bol)), base + 6000, 'ドラゴンとバトルするときは+6000');
+  assert.strictEqual(B.rules.power(s, card(sa), false, card(br)), base, 'ドラゴン以外とは変わらない');
+  // 一時効果
+  s = r.add(P, 'buff', { k: br, power: 3000, kws: ['W・ブレイカー', 'スピードアタッカー'], ub: true });
+  assert.strictEqual(B.rules.power(s, card(br)), 1000 + 3000);
+  assert.strictEqual(B.rules.breakers(s, card(br)), 2);
+  assert.strictEqual(B.rules.unblockable(s, card(br)), true);
+  assert.strictEqual(B.rules.sick(s, card(br)), false, 'スピードアタッカーを得たので召喚酔いしない');
+  s = r.add(P, 'buff', { k: br, atk: 2000, kws: ['パワーアタッカー+4000'] });
+  assert.strictEqual(B.rules.power(s, card(br), true), 1000 + 3000 + 2000 + 4000, '攻撃中の増減とパワーアタッカー');
+  // パワー0以下で破壊
+  s = r.add(P, 'buff', { k: sa, power: -99000 });
+  assert.ok(!B.find(s, sa) || B.find(s, sa).zone === 'grave', 'パワー0以下は破壊');
+  // ターンが変わると消える
+  s = r.add(P, 'end');
+  assert.strictEqual(B.rules.power(s, card(br)), 1000);
+  assert.strictEqual(B.rules.breakers(s, card(br)), 1);
+  assert.strictEqual(B.rules.tmp(s, card(br)), null);
+});
