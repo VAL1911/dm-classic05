@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DM クラシック05 対戦 — 接続テスト</title>
+<style>
+  :root{--bg:#0f1420;--panel:#171e2e;--line:#2b3650;--text:#e7ecf5;--muted:#93a0b8;--accent:#f2b544;--ok:#5bd17a;--ng:#e86b6b}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 system-ui,"Hiragino Sans","Noto Sans JP",sans-serif}
+  main{max-width:960px;margin:0 auto;padding:20px}
+  h1{font-size:20px;margin:0 0 4px} .note{color:var(--muted);font-size:12px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  input,button{font:inherit;color:inherit;background:#1e2739;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+  button{cursor:pointer} button.primary{background:var(--accent);color:#1a1300;border-color:var(--accent);font-weight:700}
+  button:disabled{opacity:.4;cursor:default}
+  .code{font:700 26px/1 ui-monospace,monospace;letter-spacing:4px;color:var(--accent)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px} @media(max-width:700px){.grid{grid-template-columns:1fr}}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ng);margin-right:6px} .dot.on{background:var(--ok)}
+  .chips{display:flex;flex-wrap:wrap;gap:4px} .chips button{padding:2px 8px;font-size:12px}
+  .log{max-height:260px;overflow:auto;font-size:13px} .log div{border-bottom:1px solid var(--line);padding:3px 0}
+  .active{outline:2px solid var(--accent)} .err{color:var(--ng)}
+</style>
+</head>
+<body>
+<main>
+  <h1>対戦の接続テスト</h1>
+  <div class="note">部屋を作る・参加する・操作を送り合う、の確認用です。カードは仮の40枚（カード1〜40）です。</div>
+  <div id="app"></div>
+</main>
+<script type="module" src="src/proto.js"></script>
+</body>
+</html>

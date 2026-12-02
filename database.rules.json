@@ -1,0 +1,25 @@
+{
+  "rules": {
+    "rooms": {
+      "$room": {
+        ".read": "auth != null",
+        "meta": {
+          ".write": "auth != null && !data.exists()",
+          ".validate": "newData.hasChildren(['host', 'seed', 'createdAt']) && newData.child('host').val() === auth.uid"
+        },
+        "players": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && newData.parent().parent().child('meta').exists()",
+            ".validate": "!newData.exists() || (newData.hasChildren(['name', 'online']) && newData.child('name').isString() && newData.child('name').val().length <= 20)"
+          }
+        },
+        "actions": {
+          "$id": {
+            ".write": "auth != null && !data.exists() && root.child('rooms').child($room).child('players').child(auth.uid).exists()",
+            ".validate": "newData.hasChildren(['by', 't', 'at']) && newData.child('by').val() === auth.uid && newData.child('t').isString()"
+          }
+        }
+      }
+    }
+  }
+}
