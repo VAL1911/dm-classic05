@@ -629,7 +629,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     filter: { set: '', civ: '', rarity: '', type: '', cost: '', q: '', owned: 'owned', sort: 'no' },
     deck: null, // 編集中のデッキ／レシピの下書き（保存するまで反映しない）
     deckView: 'decks', // デッキタブの表示: decks | recipes
-    deckFilter: { civ: '', cost: '', type: '', q: '', owned: '', sort: 'no' },
+    deckFilter: { set: '', civ: '', cost: '', type: '', q: '', owned: '', sort: 'no' },
   };
   if (new URLSearchParams(location.search).get('room')) ui.tab = 'battle';
   function setSaveState(t) { $('#save-state').textContent = t; }
@@ -754,6 +754,9 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     civ: (a, b) => civKey(a) - civKey(b),
     power: (a, b) => powerOf(b) - powerOf(a),
   };
+  /** 弾の絞り込み（所持リスト・デッキ編集で共通）。値は 弾ID / EXTRA / EXTRA:入手元 */
+  const SET_FILTER_OPTIONS = [['', 'すべて'], ...SETS.sets.map((s) => [s.id, s.id]), ['EXTRA', `パック以外（${EXTRA_CARDS.length}種）`], ['EXTRA:promo', '　プロモ'], ['EXTRA:deck', '　構築済みデッキ'], ['EXTRA:special', '　特別なパック']];
+  const inSetFilter = (c, v) => { if (!v) return true; const [fs, fo] = v.split(':'); return c.set === fs && (!fo || c.origin === fo); };
   const SORT_OPTIONS = [['no', 'カード番号'], ['cost', 'コスト順'], ['civ', '文明順'], ['power', 'パワー順']];
   const cardSorter = (key) => { const f = CARD_SORTS[key] || CARD_SORTS.no; return (a, b) => f(a, b) || byNo(a, b); };
   /** 所持枚数（再録は初収録・再録をまとめた累計） */
@@ -868,7 +871,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const sel = (key, label, opts) => h('div', null, h('div.label', null, label),
       h('select', { onchange: (e) => { f[key] = e.target.value; render(); } }, opts.map(([v, t]) => h('option', { value: v, selected: f[key] === v }, t))));
     const filters = h('div.panel', null, h('div.filters', null,
-      sel('set', '弾', [['', 'すべて'], ...SETS.sets.map((s) => [s.id, s.id]), [EXTRA_SET, `パック以外（${EXTRA_CARDS.length}種）`], ...Object.entries(ORIGIN_NAME).map(([k, v]) => [EXTRA_SET + ':' + k, '　' + v])]),
+      sel('set', '弾', SET_FILTER_OPTIONS),
       sel('civ', '文明', [['', 'すべて'], ...CIVS.map((c) => [c, c + '（多色含む）']), ['mono', '単色のみ'], ['multi', '多色のみ']]),
       sel('rarity', 'レアリティ', [['', 'すべて'], ...CARD_RAR_ORDER.map((r) => [r, r])]),
       sel('type', 'タイプ', [['', 'すべて'], ...[...new Set(CARDS.cards.map((c) => c.type))].map((t) => [t, t])]),
@@ -1191,7 +1194,8 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const add = (c) => {
       if (total >= DECK_SIZE) return toast(`デッキは${DECK_SIZE}枚までです`);
       if (sameName(c) >= MAX_COPIES) return toast(`同じカードは${MAX_COPIES}枚までです`);
-      d.cards[c.id] = (d.cards[c.id] || 0) + 1; render();
+      const id = rootOf(c); // 再録の版を選んでも、デッキには初収録カードとして入れる
+      d.cards[id] = (d.cards[id] || 0) + 1; render();
     };
     const sub = (c) => { if (!d.cards[c.id]) return; if (--d.cards[c.id] <= 0) delete d.cards[c.id]; render(); };
     const finish = (view, msg) => { ui.deck = null; ui.deckView = view; render(); if (msg) toast(msg); };
@@ -1234,7 +1238,9 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const sel = (key, label, opts) => h('div', null, h('div.label', null, label),
       h('select', { onchange: (e) => { f[key] = e.target.value; render(); } }, opts.map(([v, t]) => h('option', { value: v, selected: f[key] === v }, t))));
     const q = f.q.trim();
-    const list = ORIGINALS.filter((c) => {
+    // 弾を絞らないときは再録をまとめた一覧、絞ったときはその弾の版で表示する（所持リストと同じ）
+    const list = (f.set ? CARDS.cards : ORIGINALS).filter((c) => {
+      if (!inSetFilter(c, f.set)) return false;
       if (f.owned === 'owned' && !groupCount(c)) return false;
       if (f.owned === 'missing' && groupCount(c)) return false;
       if (f.civ === 'multi' ? c.civ.length < 2 : f.civ && !c.civ.includes(f.civ)) return false;
@@ -1276,6 +1282,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         h('button.btn.danger', { onclick: async () => { if (total && (await askConfirm('カードをすべて外します。', '外す'))) { d.cards = {}; render(); } } }, '全部外す')),
       isRecipe ? h('p.note', null, 'デッキレシピは未所持のカードがあっても、40枚に満たなくても保存できます') : null);
     const filters = h('div.filters', { style: 'margin-bottom:12px' },
+      sel('set', '弾', SET_FILTER_OPTIONS),
       sel('owned', '表示', [['', 'すべて'], ['owned', '所持カードのみ'], ['missing', '未所持のみ']]),
       sel('civ', '文明', [['', 'すべて'], ...CIVS.map((c) => [c, c + '（多色含む）']), ['multi', '多色のみ']]),
       sel('type', 'タイプ', [['', 'すべて'], ...[...new Set(CARDS.cards.map((c) => c.type))].map((t) => [t, t])]),
@@ -1285,7 +1292,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー', 'data-keep': 'decksearch', oninput: (e) => { f.q = e.target.value; clearTimeout(renderDeckEditor.t); renderDeckEditor.t = setTimeout(render, 250); } })));
     const pool = h('div.panel', null, filters,
       h('div.note', { style: 'margin-bottom:8px' }, `${list.length}件` + (list.length > SHOW ? `（先頭${SHOW}件を表示。絞り込むと続きが出ます）` : '') + '　カードを押すと1枚追加。薄いカードは未所持です'),
-      h('div.cards', null, list.slice(0, SHOW).map((c) => cardTile(c, { dim: true, count: groupCount(c), deckN: d.cards[c.id] || 0, onclick: () => add(c) }))));
+      h('div.cards', null, list.slice(0, SHOW).map((c) => cardTile(c, { dim: true, count: groupCount(c), deckN: d.cards[rootOf(c)] || 0, onclick: () => add(c) }))));
     return [h('div.edit-title', null, isRecipe ? (d.id ? 'デッキレシピを編集' : '新しいデッキレシピ') : (d.id ? 'デッキを編集' : '新しいデッキ')), h('div.deck-edit', null, side, pool)];
   }
 
