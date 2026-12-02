@@ -183,3 +183,20 @@ test('再戦：2人がそろうと新しい対戦（戦績は残る）', () => {
   assert.strictEqual(s.order.length, 0);
   assert.strictEqual(s.results.length, 1);
 });
+
+test('クラシック05の制限：制限カードは1枚、お助けカードは合計1枚', () => {
+  B.setRegulation(require('../data/regulation.json'));
+  const base = DECK.slice(0, 9).map((n) => byName(n).id).flatMap((id) => [id, id, id, id]); // 36枚
+  const sg = byName('スパイラル・ゲート').id, cb = byName('サイバー・ブレイン').id, bol = byName('無双竜機ボルバルザーク').id;
+  const fill = byName('解体人形ジェニー').id;
+  assert.strictEqual(B.checkDeck([...base, sg, fill, fill, fill], nameOf), null);
+  assert.match(B.checkDeck([...base, sg, sg, fill, fill], nameOf), /制限カード「スパイラル・ゲート」/);
+  assert.strictEqual(B.checkDeck([...base, cb, fill, fill, fill], nameOf), null);
+  assert.match(B.checkDeck([...base, cb, bol, fill, fill], nameOf), /お助けカード/);
+  // 着席でも違反デッキは受け付けない
+  const r = { actions: [] };
+  const deck = [...base, sg, sg, fill, fill];
+  const s = B.replay({ seed: 1 }, nameOf, [{ id: 'a1', by: 'u1', t: 'sit', name: 'A', deckName: 'x', cards: deck, at: 1 }], infoOf);
+  assert.strictEqual(s.order.length, 0);
+  B.setRegulation({ restricted: [], helper: [] });
+});

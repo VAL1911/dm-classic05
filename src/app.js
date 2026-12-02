@@ -4,6 +4,13 @@
   const CARDS = JSON.parse(document.getElementById('data-cards').textContent);
   const SETS = JSON.parse(document.getElementById('data-sets').textContent);
   const STARTER = JSON.parse(document.getElementById('data-starter').textContent).decks;
+  // クラシック05のデッキ構築の制限（制限カード・お助けカード）
+  const REGULATION = JSON.parse(document.getElementById('data-regulation').textContent);
+  DMBattle.setRegulation(REGULATION);
+  const isRestricted = (c) => REGULATION.restricted.includes(c.name);
+  const isHelper = (c) => REGULATION.helper.includes(c.name);
+  const regTag = (c) => (isRestricted(c) ? h('span.reg-tag.restricted', { title: `制限カード：同名カードはデッキに${REGULATION.restrictedMax}枚まで` }, '制限')
+    : isHelper(c) ? h('span.reg-tag.helper', { title: `お助けカード：お助けカードはデッキに合計${REGULATION.helperMax}枚まで` }, 'お助け') : null);
   /**
    * 初期デッキ（構築済みデッキ DMC-05〜08）を入れる。まだ入れていないデータ（初回・リセット後）のときだけ。
    * 削除したデッキは、リセットするまで戻らない
@@ -89,6 +96,7 @@
     },
       opts.isNew ? h('span.badge-new', null, 'NEW') : null,
       opts.deckN ? h('span.badge-deck', null, 'デッキ×' + opts.deckN) : null,
+      opts.reg !== false && (isRestricted(c) || isHelper(c)) ? h('span.badge-reg', null, regTag(c)) : null,
       opts.onclick ? h('span.info', { title: 'カードの詳細', onclick: (e) => { e.stopPropagation(); showCard(c); } }, '詳細') : null,
       h('div.top', null, h('span.cost', null, c.cost), h('span.rar', { class: c.rarity }, c.rarity), h('span.meta', null, c.id)),
       h('div.name', null, c.name),
@@ -111,6 +119,7 @@
         isExtra(c) ? [h('dt', null, '入手'), h('dd', null, c.source)] : null,
         printsOf(c).length > 1 ? [h('dt', null, '収録'), h('dd', null, h('ul.prints-list', null, printsOf(c).map((p) =>
           h(p.id === c.id ? 'li.cur' : 'li', null, h('b', null, p.set), ` ${setById(p.set).name}`, h('span.note', null, `　${p.id}・${p.id === rootOf(p) ? '初収録' : '再録'}・所持${ownedCount(p)}枚`)))))] : null,
+        isRestricted(c) || isHelper(c) ? [h('dt', null, 'デッキ構築'), h('dd', null, isRestricted(c) ? `制限カード（同名カードはデッキに${REGULATION.restrictedMax}枚まで）` : `お助けカード（お助けカードはデッキに合計${REGULATION.helperMax}枚まで）`)] : null,
         h('dt', null, '所持'), h('dd', null, groupCount(c) + '枚' + (isExtra(c) ? '（最初から所持）' : printsOf(c).length > 1 ? '（全収録弾の合計）' : '')),
       ),
       h('div.label', null, '効果'),
@@ -460,6 +469,17 @@
     for (let i = 2; ; i++) if (!used.has(`${name} (${i})`)) return `${name} (${i})`;
   }
 
+  /** デッキ・レシピの制限違反（制限カード・お助けカード） */
+  function deckIssues(d) {
+    const counts = {};
+    for (const { c, n } of deckEntries(d)) counts[c.name] = (counts[c.name] || 0) + n;
+    return DMBattle.regulationIssues(counts);
+  }
+  const helperCount = (d) => deckEntries(d).filter(({ c }) => isHelper(c)).reduce((a, x) => a + x.n, 0);
+  function regBadge(d) {
+    const iss = deckIssues(d);
+    return iss.length ? h('span.chip.ng', { title: iss.join('\n') }, `制限違反（${iss.length}件）`) : null;
+  }
   function unownedBadge(d) {
     const lack = deckLack(d);
     return lack ? h('span.chip.warn', { title: '所持枚数が足りないカードがあります' }, `未所持カードあり（${lack}枚）`) : h('span.chip.ok', null, '所持カードのみ');
@@ -581,7 +601,7 @@
           h('div', null,
             h('b', null, d.name || '（名前なし）'),
             h('div.row', { style: 'gap:6px;margin-top:4px' }, d.starter ? h('span.chip.starter', { title: '最初から入っている構築済みデッキ。削除しても、リセットするとまた入ります' }, '構築済みデッキ') : null,
-              countChip(d), unownedBadge(d), civChips(d),
+              countChip(d), regBadge(d), unownedBadge(d), civChips(d),
               r ? h('span.chip', { title: 'このデッキがつながっているデッキレシピ' }, '📄 ' + r.name) : null)),
           h('div.row', { style: 'gap:6px' },
             h('button.btn', { onclick: () => openEditor('deck', d) }, '編集'), h('button.btn', { onclick: () => openEditor('deck', d, true) }, '複製'),
@@ -606,7 +626,7 @@
         return h('div.deck-item', null,
           h('div', { style: 'min-width:0;flex:1' },
             h('b', null, r.name),
-            h('div.row', { style: 'gap:6px;margin-top:4px' }, countChip(r), unownedBadge(r), civChips(r),
+            h('div.row', { style: 'gap:6px;margin-top:4px' }, countChip(r), regBadge(r), unownedBadge(r), civChips(r),
               linked.length ? h('span.chip', null, 'デッキ：' + linked.map((d) => d.name).join('、')) : null),
             r.memo ? h('div.memo', null, r.memo) : null),
           h('div.row', { style: 'gap:6px' },
@@ -624,6 +644,11 @@
     const add = (c) => {
       if (total >= DECK_SIZE) return toast(`デッキは${DECK_SIZE}枚までです`);
       if (sameName(c) >= MAX_COPIES) return toast(`同じカードは${MAX_COPIES}枚までです`);
+      if (isRestricted(c) && sameName(c) >= REGULATION.restrictedMax) return toast(`「${c.name}」は制限カードなので、デッキに${REGULATION.restrictedMax}枚までです`);
+      if (isHelper(c) && helperCount(d) >= REGULATION.helperMax) {
+        const cur = deckEntries(d).find(({ c: x }) => isHelper(x));
+        return toast(`お助けカードはデッキに合計${REGULATION.helperMax}枚までです（「${cur.c.name}」が入っています）`);
+      }
       const id = rootOf(c); // 再録の版を選んでも、デッキには初収録カードとして入れる
       d.cards[id] = (d.cards[id] || 0) + 1; render();
     };
@@ -633,6 +658,8 @@
     async function saveDeck() {
       const name = d.name.trim();
       if (!name) return toast('デッキ名を入れてください');
+      const iss = deckIssues(d);
+      if (iss.length && !(await askConfirm(`クラシック05の制限に違反しています：\n・${iss.join('\n・')}\nこのまま保存すると対戦では使えません。`, 'このまま保存', '作り直す'))) return;
       const short = deckShortage(d);
       if (short.length) {
         const list = short.slice(0, 8).map((x) => `${x.c.name}（デッキ${x.n}枚・所持${x.own}枚）`).join('、') + (short.length > 8 ? ` ほか${short.length - 8}種` : '');
@@ -697,10 +724,14 @@
       isRecipe ? h('div', { style: 'margin-top:8px' }, memoBox()) : null,
       h('div.row', { style: 'justify-content:space-between;margin:10px 0 6px' },
         h('b', { class: total === DECK_SIZE ? 'ok-text' : 'warn-text' }, `${total} / ${DECK_SIZE}枚`), unownedBadge(d)),
+      h('div.row', { style: 'gap:6px;margin-bottom:6px' },
+        h('span.chip', { class: helperCount(d) > REGULATION.helperMax ? 'ng' : '', title: 'お助けカードはデッキに合計1枚まで' }, `お助けカード ${helperCount(d)}/${REGULATION.helperMax}`), regBadge(d)),
+      deckIssues(d).length ? h('div.reg-issues', null, deckIssues(d).map((t) => h('div', null, '⚠ ' + t))) : null,
       h('div.curve', null, curve.map((n, i) => h('div', null, h('i', { style: `height:${Math.round(n / curveMax * 36)}px` }), h('span', null, n), h('small', null, i === 7 ? '8+' : i + 1)))),
       h('div.deck-rows', null, deckEntries(d).length ? sortEntries(deckEntries(d)).map(({ c, n }) => h('div.deck-row', { class: lackOf[c.id] ? 'lack' : '', style: civStyle(c) },
         h('span.cost', null, c.cost),
         h('button.link', { onclick: () => showCard(c), title: 'カードの詳細' }, c.name),
+        regTag(c),
         lackOf[c.id] ? h('span.lack-note', { title: '所持枚数が足りません' }, `未所持${lackOf[c.id].lack}`) : null,
         h('span.n', null, '×' + n),
         h('button.mini', { onclick: () => sub(c), title: '1枚減らす' }, '−'),
@@ -722,7 +753,7 @@
         h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー', 'data-keep': 'decksearch', oninput: (e) => { f.q = e.target.value; clearTimeout(renderDeckEditor.t); renderDeckEditor.t = setTimeout(render, 250); } })));
     const pool = h('div.panel', null, filters,
       h('div.note', { style: 'margin-bottom:8px' }, `${list.length}件` + (list.length > SHOW ? `（先頭${SHOW}件を表示。絞り込むと続きが出ます）` : '') + '　カードを押すと1枚追加。薄いカードは未所持です'),
-      h('div.cards', null, list.slice(0, SHOW).map((c) => cardTile(c, { dim: true, count: groupCount(c), deckN: d.cards[rootOf(c)] || 0, onclick: () => add(c) }))));
+      h('div.cards', null, list.slice(0, SHOW).map((c) => cardTile(c, { dim: true, count: groupCount(c), deckN: d.cards[rootOf(c)] || 0, reg: true, onclick: () => add(c) }))));
     return [h('div.edit-title', null, isRecipe ? (d.id ? 'デッキレシピを編集' : '新しいデッキレシピ') : (d.id ? 'デッキを編集' : '新しいデッキ')), h('div.deck-edit', null, side, pool)];
   }
 
@@ -1461,7 +1492,7 @@
   function renderTable() {
     const s = bt.state, me = bt.net.uid, seated = s.order.includes(me);
     const decks = data.decks.filter((d) => deckTotal(d) === DECK_SIZE);
-    const usable = (d) => !(s.mode === 'owned' && deckLack(d));
+    const usable = (d) => !deckIssues(d).length && !(s.mode === 'owned' && deckLack(d));
     if (bt.deckId && !decks.some((d) => d.id === bt.deckId && usable(d))) bt.deckId = '';
     if (!bt.deckId) { const d0 = decks.find(usable); bt.deckId = d0 ? d0.id : ''; }
     const sit = () => {
@@ -1487,10 +1518,11 @@
     const seatPanel = !seated && s.order.length < 2 ? h('div.panel', null,
       h('div.label', null, 'デッキを選んで着席'),
       decks.length ? h('div.row', null,
-        h('select', { onchange: (e) => { bt.deckId = e.target.value; } }, decks.map((d) => h('option', { value: d.id, selected: d.id === bt.deckId, disabled: !usable(d) }, d.name + (deckLack(d) ? '（未所持カードあり）' : '')))),
+        h('select', { onchange: (e) => { bt.deckId = e.target.value; } }, decks.map((d) => h('option', { value: d.id, selected: d.id === bt.deckId, disabled: !usable(d) }, d.name + (deckIssues(d).length ? '（制限違反）' : deckLack(d) ? '（未所持カードあり）' : '')))),
         h('button.btn.primary', { onclick: sit, disabled: !bt.deckId }, '着席する'))
         : h('p.note', { style: 'margin:0' }, '40枚のデッキがありません。「デッキ」タブで作ってください'),
-      s.mode === 'owned' && decks.some((d) => !usable(d)) ? h('p.note', null, 'この部屋は「所持カードのみ」なので、未所持カードを含むデッキは選べません') : null) : null;
+      decks.some((d) => deckIssues(d).length) ? h('p.note', null, 'クラシック05の制限（制限カード・お助けカード）に違反しているデッキは選べません') : null,
+      s.mode === 'owned' && decks.some((d) => deckLack(d) && !deckIssues(d).length) ? h('p.note', null, 'この部屋は「所持カードのみ」なので、未所持カードを含むデッキは選べません') : null) : null;
     const started = s.order.length === 2;
     const myTurn = s.active === me && !s.winner;
     const controls = started && seated ? h('div.controls', null,

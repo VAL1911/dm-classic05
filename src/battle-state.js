@@ -106,7 +106,23 @@
     sick: (s, c) => c.entered === s.turn && !c.evo && !has(s.infoOf(c.id), kw('スピードアタッカー')),
   };
 
-  /** デッキの形が正しいか（40枚・同名4枚まで・存在するカード）。問題なければ null、あればその理由 */
+  /**
+   * クラシック05のデッキ構築の制限（data/regulation.json）。
+   * restricted：同名カードはデッキに restrictedMax 枚まで。helper（お助けカード）：リストのカードは合計 helperMax 枚まで
+   */
+  let REG = { restricted: [], restrictedMax: 1, helper: [], helperMax: 1 };
+  function setRegulation(r) { if (r) REG = { ...REG, ...r }; }
+  /** 制限の違反を一覧にする。counts: { カード名: 枚数 } */
+  function regulationIssues(counts) {
+    const issues = [];
+    for (const n of REG.restricted) if ((counts[n] || 0) > REG.restrictedMax) issues.push(`制限カード「${n}」は${REG.restrictedMax}枚まで（${counts[n]}枚）`);
+    const helpers = REG.helper.filter((n) => counts[n]);
+    const total = helpers.reduce((a, n) => a + counts[n], 0);
+    if (total > REG.helperMax) issues.push(`お助けカードは合計${REG.helperMax}枚まで（${helpers.map((n) => `${n}×${counts[n]}`).join('、')}）`);
+    return issues;
+  }
+
+  /** デッキの形が正しいか（40枚・同名4枚まで・存在するカード・制限）。問題なければ null、あればその理由 */
   function checkDeck(cards, nameOf) {
     if (!Array.isArray(cards) || cards.length !== DECK_SIZE) return `デッキは${DECK_SIZE}枚にしてください`;
     const byName = {};
@@ -116,7 +132,8 @@
       byName[n] = (byName[n] || 0) + 1;
       if (byName[n] > MAX_COPIES) return `「${n}」が${MAX_COPIES}枚を超えています`;
     }
-    return null;
+    const issues = regulationIssues(byName);
+    return issues.length ? issues[0] : null;
   }
 
   function initialState(meta, nameOf, infoOf) {
@@ -579,5 +596,5 @@
     return strHash(JSON.stringify([s.turn, s.active, s.winner, s.order.map((u) => { const p = s.players[u]; return [u, ...ZONES.map((z) => zone(p[z]))]; })])).toString(16).padStart(8, '0');
   }
 
-  root.DMBattle = { DECK_SIZE, MAX_COPIES, EX_TURN_CARDS, rules, ZONES, ZONE_NAME, mulberry32, shuffled, checkDeck, initialState, apply, replay, find, digest };
+  root.DMBattle = { DECK_SIZE, MAX_COPIES, EX_TURN_CARDS, rules, setRegulation, regulationIssues, get REG() { return REG; }, ZONES, ZONE_NAME, mulberry32, shuffled, checkDeck, initialState, apply, replay, find, digest };
 })(typeof window !== 'undefined' ? window : globalThis);

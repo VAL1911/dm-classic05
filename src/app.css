@@ -249,3 +249,9 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .hint-line{font-size:12px;margin-top:4px;color:#d6def0}
 .turnend-note{background:#2c2412;border:1px solid #6b5320;color:#ffd99a;border-radius:8px;padding:6px 12px;margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}
 .chip.starter{border-color:#5a7bd6;color:#a9c4ff;background:#16213b}
+.reg-tag{font-size:10px;font-weight:700;border-radius:4px;padding:0 4px;white-space:nowrap}
+.reg-tag.restricted{background:#5a1d1d;color:#ffb0a0;border:1px solid #a8452f}
+.reg-tag.helper{background:#183a2a;color:#9ff0c0;border:1px solid #2f8a5a}
+.badge-reg{position:absolute;top:-7px;right:8px}
+.chip.ng{border-color:#a8452f;color:#ffb0a0;background:#2c1414}
+.reg-issues{background:#2c1414;border:1px solid #a8452f;color:#ffb0a0;border-radius:6px;padding:6px 8px;font-size:12px;margin-bottom:8px}

@@ -51,9 +51,15 @@ function serve() {
     await A.click('#tabs button:has-text("集計・データ")'); await A.click('button:has-text("所持・履歴・集計をリセット")'); await A.click('#modal button:has-text("リセットする")');
     await A.click('#tabs button:has-text("デッキ")');
     check(await A.locator('.deck-item .chip.starter').count() === 4, 'リセットすると構築済みデッキがまた入る');
+    check((await A.textContent('.deck-item:has-text("DMC-08")')).includes('制限違反'), '構築済みのDMC-08（スパイラル・ゲート3枚）は制限違反と表示');
     await A.click('button:has-text("新しいデッキを作る")');
+    await A.fill('.deck-edit input[type=search]', 'スパイラル・ゲート'); await A.waitForTimeout(400);
+    await A.locator('.deck-edit .cards .card').first().click(); await A.locator('.deck-edit .cards .card').first().click();
+    check((await A.textContent('.deck-side')).includes('×1'), '制限カードは2枚目を入れられない');
+    await A.click('.deck-row button.mini:has-text("−")');
+    await A.fill('.deck-edit input[type=search]', ''); await A.waitForTimeout(400);
     const tiles = A.locator('.deck-edit .cards .card');
-    for (let i = 0; i < 10; i++) for (let k = 0; k < 4; k++) await tiles.nth(i).click();
+    for (let i = 0; i < 12 && (await A.textContent('.deck-side b')).trim() !== '40 / 40枚'; i++) for (let k = 0; k < 4; k++) await tiles.nth(i).click();
     await A.fill('input[data-keep=deckname]', 'テスト'); await A.click('.deck-side .save-btn'); await A.waitForTimeout(200);
     if (await A.isVisible('#modal.on')) await A.click('#modal button:has-text("このまま保存")');
     await A.waitForTimeout(200);
