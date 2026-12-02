@@ -214,3 +214,21 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .pile-list .deck-row .mini{padding:0 5px}
 .btn.ex{background:#5a2a8a;border-color:#8f5ad6;color:#fff;font-weight:700}
 .battle-log .ex{color:#c9a6ff;font-weight:700}
+/* rules (stage 2) */
+.pending-panel{position:sticky;top:0;z-index:19;background:#2a1717;border:1px solid #c0563f;border-radius:8px;padding:10px 14px;margin-bottom:10px;display:flex;flex-direction:column;gap:6px}
+.pending-head{display:flex;justify-content:space-between;align-items:center;gap:10px;color:#ffb4a3}
+.btn.mini-btn{padding:3px 10px;font-size:12px}
+.battle-cmp{display:flex;align-items:center;gap:18px;margin:4px 0}
+.battle-cmp .vs{font-weight:700;color:#ff8b7a}
+.battle-cmp input,.pay-list input[type=number]{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:4px 6px;color:inherit}
+.shield-pick{width:40px;height:52px;border-radius:6px;border:1px solid var(--line);background:repeating-linear-gradient(45deg,#26304a,#26304a 6px,#1d2538 6px,#1d2538 12px);color:var(--muted);cursor:pointer}
+.shield-pick.on{outline:2px solid #ff8b7a;color:#fff}
+.trigger-list{display:flex;flex-direction:column;gap:4px}
+.trigger-list .btn{padding:4px 10px}
+.bcard.attacking{outline:2px solid #ff8b7a;box-shadow:0 0 10px rgba(255,139,122,.6)}
+.bcard.attacked{outline:2px dashed #ff8b7a}
+.pay-list{display:flex;flex-direction:column;gap:3px;max-height:50vh;overflow:auto}
+.pay-item{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--civ);border-radius:6px;padding:4px 8px;cursor:pointer}
+.pay-item.on{border-color:var(--accent);border-left-color:var(--civ)}
+.pay-item .cost{display:inline-grid;place-items:center;min-width:20px;height:20px;border-radius:50%;background:var(--civ);color:#0d1118;font-size:11px;font-weight:700}
+.pay-item .note{margin-left:auto}

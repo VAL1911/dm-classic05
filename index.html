@@ -220,6 +220,24 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .pile-list .deck-row .mini{padding:0 5px}
 .btn.ex{background:#5a2a8a;border-color:#8f5ad6;color:#fff;font-weight:700}
 .battle-log .ex{color:#c9a6ff;font-weight:700}
+/* rules (stage 2) */
+.pending-panel{position:sticky;top:0;z-index:19;background:#2a1717;border:1px solid #c0563f;border-radius:8px;padding:10px 14px;margin-bottom:10px;display:flex;flex-direction:column;gap:6px}
+.pending-head{display:flex;justify-content:space-between;align-items:center;gap:10px;color:#ffb4a3}
+.btn.mini-btn{padding:3px 10px;font-size:12px}
+.battle-cmp{display:flex;align-items:center;gap:18px;margin:4px 0}
+.battle-cmp .vs{font-weight:700;color:#ff8b7a}
+.battle-cmp input,.pay-list input[type=number]{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:4px 6px;color:inherit}
+.shield-pick{width:40px;height:52px;border-radius:6px;border:1px solid var(--line);background:repeating-linear-gradient(45deg,#26304a,#26304a 6px,#1d2538 6px,#1d2538 12px);color:var(--muted);cursor:pointer}
+.shield-pick.on{outline:2px solid #ff8b7a;color:#fff}
+.trigger-list{display:flex;flex-direction:column;gap:4px}
+.trigger-list .btn{padding:4px 10px}
+.bcard.attacking{outline:2px solid #ff8b7a;box-shadow:0 0 10px rgba(255,139,122,.6)}
+.bcard.attacked{outline:2px dashed #ff8b7a}
+.pay-list{display:flex;flex-direction:column;gap:3px;max-height:50vh;overflow:auto}
+.pay-item{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--civ);border-radius:6px;padding:4px 8px;cursor:pointer}
+.pay-item.on{border-color:var(--accent);border-left-color:var(--civ)}
+.pay-item .cost{display:inline-grid;place-items:center;min-width:20px;height:20px;border-radius:50%;background:var(--civ);color:#0d1118;font-size:11px;font-weight:700}
+.pay-item .note{margin-left:auto}
 </style>
 </head>
 <body>
@@ -568,7 +586,12 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
  *   move      { k, to, pos?, tapped? } カードを別のゾーンへ（pos: 'top'|'bottom' は山札のとき）
  *   tap       { k, v }                 タップ（v=true）／アンタップ
  *   untapAll  {}                       自分のカードをすべてアンタップ
- *   attack    { k, target: 'player' | カードのk }  攻撃の宣言（攻撃するカードをタップ）
+ *   attack    { k, target: 'player' | カードのk }  攻撃の宣言（攻撃するカードをタップ）。攻撃の処理（pending）が始まる
+ *   block     { k | null }             攻撃された側：ブロックするクリーチャー（null はブロックしない）
+ *   resolve   { destroy: [k], breaks: [k], direct }  攻撃した側：バトルの結果（破壊するクリーチャー）、ブレイクするシールド、ダイレクトアタック
+ *   trigger   { k, use }               攻撃された側：ブレイクされたシールドの S・トリガーを使うか
+ *   cancelAttack {}                    攻撃の処理を途中でやめる（手動で処理するとき）
+ *   move に pay: [マナのk] を付けると、そのマナをタップしてコストを支払う
  *   evolve    { k, onto }              手札の進化クリーチャーを、バトルゾーンのクリーチャーに重ねる
  *   cross     { k, onto } / uncross { k }   クロスギアをクリーチャーにクロス／外す
  *   deckTop   { to, n, tapped? }       山札の上から n 枚を別のゾーンへ
@@ -598,7 +621,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   const ZONE_NAME = { deck: '山札', hand: '手札', mana: 'マナゾーン', battle: 'バトルゾーン', shield: 'シールド', grave: '墓地', reveal: '公開ゾーン' };
   const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
   /** 盤面を変える操作（1手戻すの対象） */
-  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
+  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'block', 'resolve', 'trigger', 'cancelAttack', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
     'revealTop', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
 
   function mulberry32(a) {
@@ -610,6 +633,44 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
     return a;
   }
+
+  // ---------- ルールの補助（カードの効果テキストから読み取れるものだけ） ----------
+  const has = (info, re) => !!info && info.text.some((t) => re.test(t));
+  /** キーワード能力の行（後ろに（説明）が付いていてもよい） */
+  const kw = (word) => new RegExp('^' + word + '(\\s*[（(].*)?$');
+  const gearInfos = (s, c) => (c.gears || []).map((g) => s.infoOf(g.id)).filter(Boolean);
+  const rules = {
+    speedAttacker: (info) => has(info, kw('スピードアタッカー')),
+    blocker: (s, c) => has(s.infoOf(c.id), kw('ブロッカー')) || gearInfos(s, c).some((g) => has(g, /「ブロッカー」を得る/)),
+    slayer: (info) => has(info, kw('スレイヤー')),
+    cantAttack: (s, c) => has(s.infoOf(c.id), /^このクリーチャーは攻撃(することが)?できない。$/) || gearInfos(s, c).some((g) => has(g, /^これをクロスしたクリーチャーは攻撃することができない。$/)),
+    cantAttackPlayer: (info) => has(info, /^このクリーチャーは、?相手プレイヤーを攻撃できない。$/),
+    cantAttackCreature: (info) => has(info, /^このクリーチャーは、クリーチャーを攻撃できない。$/),
+    /** ブロックされない：true、パワーN以下にブロックされない：N、なし：0 */
+    unblockable(s, c) {
+      const info = s.infoOf(c.id);
+      if (has(info, /^このクリーチャーはブロックされない。$/) || gearInfos(s, c).some((g) => has(g, /ブロックされない/))) return true;
+      const m = info && info.text.map((t) => t.match(/^このクリーチャーは、パワー(\d+)以下のクリーチャーにブロックされない。$/)).find(Boolean);
+      return m ? +m[1] : 0;
+    },
+    breakers(s, c) {
+      const info = s.infoOf(c.id);
+      const n = has(info, kw('T・ブレイカー')) ? 3 : has(info, kw('W・ブレイカー')) ? 2 : 1;
+      return n + gearInfos(s, c).filter((g) => has(g, /シールドをさらにもう1つブレイクする/)).length;
+    },
+    /** パワー（基本＋クロスギアの+N。attacking ならパワーアタッカーも足す）。条件付きの増減は含まない */
+    power(s, c, attacking) {
+      const info = s.infoOf(c.id);
+      let p = parseInt((info && info.power) || '0', 10) || 0;
+      for (const g of gearInfos(s, c)) { const m = g.text.map((t) => t.match(/^これをクロスしたクリーチャーのパワーは\+(\d+)/)).find(Boolean); if (m) p += +m[1]; }
+      if (attacking && info) { const m = info.text.map((t) => t.match(/^パワーアタッカー\+(\d+)$/)).find(Boolean); if (m) p += +m[1]; }
+      return p;
+    },
+    sTrigger: (info) => has(info, /^S・トリガー/),
+    isCreature: (info) => !!info && info.type.includes('クリーチャー'),
+    /** 召喚酔い：このターンに出た進化でないクリーチャー（スピードアタッカーは除く） */
+    sick: (s, c) => c.entered === s.turn && !c.evo && !has(s.infoOf(c.id), kw('スピードアタッカー')),
+  };
 
   /** デッキの形が正しいか（40枚・同名4枚まで・存在するカード）。問題なければ null、あればその理由 */
   function checkDeck(cards, nameOf) {
@@ -624,8 +685,8 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     return null;
   }
 
-  function initialState(meta, nameOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null };
+  function initialState(meta, nameOf, infoOf) {
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null };
   }
 
   /** カードを探す。{ p: 持ち主のuid, zone, list(入っている配列), idx, card, parent(進化元・クロスギアのときの親) } */
@@ -649,6 +710,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     return null;
   }
   const fresh = (c) => ({ k: c.k, id: c.id, tapped: false, under: [], gears: [] });
+  const isMulti = (s, id) => { const i = s.infoOf(id); return !!i && i.civ.length > 1; };
 
   /** 自分のターン中に、追加ターンを得るカードが自分のバトルゾーンにあったら覚えておく（ターンが変わると消える） */
   function checkExTurn(s) {
@@ -696,7 +758,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const whose = (uid) => (uid === a.by ? '' : `${owner(uid)}の`);
     switch (a.t) {
       case 'surrender':
-        s.winner = s.order.find((u) => u !== a.by); log(`${p.name} が投了しました → ${s.players[s.winner].name} の勝ち`); return false;
+        s.pending = null; s.winner = s.order.find((u) => u !== a.by); log(`${p.name} が投了しました → ${s.players[s.winner].name} の勝ち`); return false;
       case 'start': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         for (const z of ['mana', 'battle']) for (const c of p[z]) { c.tapped = false; for (const g of c.gears) g.tapped = false; }
@@ -711,7 +773,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
-        p.charged = false; s.turn++; s.exReady = null;
+        p.charged = false; s.turn++; s.exReady = null; s.pending = null;
         for (const z of ['mana', 'battle']) for (const c of p[z]) { c.tapped = false; for (const g of c.gears) g.tapped = false; }
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift());
@@ -721,7 +783,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       }
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
-        p.charged = false; s.exReady = null;
+        p.charged = false; s.exReady = null; s.pending = null;
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
@@ -742,6 +804,46 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       case 'untapAll':
         for (const z of ['mana', 'battle']) for (const c of p[z]) { c.tapped = false; for (const g of c.gears) g.tapped = false; }
         log(`${p.name} が自分のカードをすべてアンタップ`); return true;
+      case 'block':
+        if (a.k != null) break; // カードを指定するブロックは下で処理
+        if (!s.pending || s.pending.stage !== 'block' || s.pending.def !== a.by) return false;
+        s.pending.stage = 'resolve'; log(`${p.name} はブロックしない`); return true;
+      case 'cancelAttack':
+        if (!s.pending || (s.pending.by !== a.by && s.pending.def !== a.by)) return false;
+        s.pending = null; log(`${p.name} が攻撃の処理を中断（以降は手動で処理）`); return true;
+      case 'resolve': {
+        const pd = s.pending;
+        if (!pd || pd.stage !== 'resolve' || pd.by !== a.by) return false;
+        const dp = s.players[pd.def];
+        const destroyed = [];
+        for (const k of Array.isArray(a.destroy) ? a.destroy : []) {
+          const d = find(s, k);
+          if (!d || d.zone !== 'battle' || d.parent) continue;
+          const owner = s.players[d.p];
+          d.list.splice(d.idx, 1);
+          owner.grave.push(fresh(d.card), ...d.card.under.map(fresh));
+          for (const g of d.card.gears) owner.battle.push(fresh(g));
+          destroyed.push(`${owner.name}の「${name(d.card.id)}」`);
+        }
+        if (destroyed.length) log(`バトルの結果：${destroyed.join('、')}を破壊`);
+        else if (pd.target !== 'player' || pd.blocker) log('バトルの結果：どちらも破壊されない');
+        if (a.direct) {
+          s.pending = null; s.winner = a.by;
+          log(`${p.name} のダイレクトアタック！ → ${p.name} の勝ち`, { attack: true }); return true;
+        }
+        const broken = [];
+        for (const k of Array.isArray(a.breaks) ? a.breaks : []) {
+          const i = dp.shield.findIndex((x) => x.k === k);
+          if (i < 0) continue;
+          const x = dp.shield.splice(i, 1)[0];
+          dp.hand.push(fresh(x)); broken.push(x.k);
+        }
+        if (broken.length) log(`${p.name} が ${dp.name} のシールドを${broken.length}枚ブレイク`, { attack: true });
+        // S・トリガーを持つカードがあれば、攻撃された側に使うか聞く
+        const triggers = broken.filter((k) => rules.sTrigger(s.infoOf(dp.hand.find((x) => x.k === k).id)));
+        s.pending = triggers.length ? { ...pd, stage: 'trigger', broken: triggers } : null;
+        return true;
+      }
       case 'look': {
         const tp = a.target && s.players[a.target] ? s.players[a.target] : p;
         log(`${p.name} が${tp === p ? '' : tp.name + 'の'}山札${a.n ? `の上から${a.n}枚` : ''}を見ています`); return false;
@@ -770,7 +872,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         const from = a.from === 'hand' ? 'hand' : 'reveal', to = a.to;
         if (!ZONES.includes(to) || to === from || !p[from].length) return false;
         const moved = p[from].splice(0);
-        for (const c of moved) { const x = fresh(c); if (to === 'deck') { if (a.pos === 'bottom') p.deck.push(x); else p.deck.unshift(x); } else p[to].push(x); }
+        for (const c of moved) { const x = fresh(c); if (to === 'deck') { if (a.pos === 'bottom') p.deck.push(x); else p.deck.unshift(x); } else { if (to === 'mana') x.tapped = isMulti(s, x.id); p[to].push(x); } }
         const shown = PUBLIC[from] || PUBLIC[to];
         log(`${p.name} が${ZONE_NAME[from]}のカード${moved.length}枚をすべて${to === 'deck' ? (a.pos === 'bottom' ? '山札の下' : '山札の上') : ZONE_NAME[to]}へ` + (shown ? `：${moved.map((c) => '「' + name(c.id) + '」').join('')}` : '')); return true;
       }
@@ -809,7 +911,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         if (!ZONES.includes(to) || to === 'deck') return false;
         const moved = p.deck.splice(0, n);
         if (!moved.length) return warn(`${p.name} の山札がありません`);
-        for (const c of moved) { const x = fresh(c); x.tapped = !!a.tapped; p[to].push(x); }
+        for (const c of moved) { const x = fresh(c); x.tapped = !!a.tapped || (to === 'mana' && isMulti(s, c.id)); p[to].push(x); }
         log(`${p.name} が山札の上から${moved.length}枚を${ZONE_NAME[to]}へ` + (PUBLIC[to] ? `（${moved.map((c) => '「' + name(c.id) + '」').join('')}）` : '')); return true;
       }
     }
@@ -820,6 +922,21 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     // 相手の手札・山札は、墓地に置かせる（discard）以外は操作できない
     if (f.p !== a.by && (f.zone === 'hand' || f.zone === 'deck') && a.t !== 'discard') return warn('相手の手札・山札は操作できません');
     switch (a.t) {
+      case 'trigger': {
+        const pd = s.pending;
+        if (!pd || pd.stage !== 'trigger' || pd.def !== a.by || !pd.broken.includes(c.k) || f.zone !== 'hand') return false;
+        pd.broken = pd.broken.filter((k) => k !== c.k);
+        if (a.use) {
+          const info = s.infoOf(c.id);
+          f.list.splice(f.idx, 1);
+          const x = fresh(c);
+          if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true }); }
+          else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true }); }
+          else { p.grave.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（効果は手動で処理）`, { attack: true }); }
+        } else log(`${p.name} は${cn}のS・トリガーを使わない`);
+        if (!pd.broken.length) s.pending = null;
+        return true;
+      }
       case 'discard': {
         if (f.zone !== 'hand' && f.zone !== 'deck') return false;
         f.list.splice(f.idx, 1); s.players[f.p].grave.push(fresh(c));
@@ -833,8 +950,9 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         if (f.zone !== 'hand') return false;
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (p.charged) return warn(`${p.name} はこのターンすでにマナチャージしています`);
-        f.list.splice(f.idx, 1); p.mana.push(fresh(c)); p.charged = true;
-        log(`${p.name} が${cn}をマナチャージ`); return true;
+        f.list.splice(f.idx, 1);
+        const x = fresh(c); x.tapped = isMulti(s, c.id); p.mana.push(x); p.charged = true;
+        log(`${p.name} が${cn}をマナチャージ${x.tapped ? '（多色なのでタップして）' : ''}`); return true;
       }
       case 'tap': {
         if (!(f.zone === 'mana' || f.zone === 'battle')) return false;
@@ -847,31 +965,52 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       case 'attack': {
         if (f.zone !== 'battle' || f.parent || f.p !== a.by) return false;
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
+        let t = null;
+        if (a.target !== 'player') {
+          t = find(s, a.target);
+          if (!t || t.zone !== 'battle' || t.parent) return warn('攻撃先のクリーチャーが見つかりません');
+        }
         c.tapped = true;
-        if (a.target === 'player') { log(`${p.name} の${cn}が ${opp.name} を攻撃`, { attack: true }); return true; }
-        const t = find(s, a.target);
-        if (!t || t.zone !== 'battle' || t.parent) return warn('攻撃先のクリーチャーが見つかりません');
-        log(`${p.name} の${cn}が ${owner(t.p)} の「${name(t.card.id)}」を攻撃`, { attack: true }); return true;
+        const oppUid = s.order.find((u) => u !== a.by);
+        // ブロックできるクリーチャーがいるか（アンタップのブロッカー。「ブロックされない」も考える）
+        const ub = rules.unblockable(s, c);
+        const canBlock = ub === true ? [] : opp.battle.filter((b) => !b.tapped && rules.blocker(s, b) && !(ub && rules.power(s, b) <= ub) && (!t || b.k !== t.card.k));
+        s.pending = { by: a.by, def: oppUid, k: c.k, target: a.target, stage: canBlock.length ? 'block' : 'resolve', blocker: null, broken: [] };
+        log(t ? `${p.name} の${cn}が ${owner(t.p)} の「${name(t.card.id)}」を攻撃` : `${p.name} の${cn}が ${opp.name} を攻撃`, { attack: true });
+        if (!canBlock.length) log(ub === true ? '（このクリーチャーはブロックされない）' : `（${opp.name} はブロックできるクリーチャーがいません）`);
+        return true;
+      }
+      case 'block': {
+        const pd = s.pending;
+        if (!pd || pd.stage !== 'block' || pd.def !== a.by) return false;
+        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); return true; }
+        if (f.p !== a.by || f.zone !== 'battle' || f.parent || c.tapped) return warn('そのクリーチャーではブロックできません');
+        c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
+        log(`${p.name} が${cn}でブロック`, { attack: true }); return true;
       }
       case 'evolve': {
         if (f.zone !== 'hand' || f.p !== a.by) return false;
         const t = find(s, a.onto);
         if (!t || t.zone !== 'battle' || t.parent || t.p !== a.by) return warn('進化元のクリーチャーが見つかりません');
+        const paid = [];
+        if (Array.isArray(a.pay)) for (const mk of a.pay) { const m = p.mana.find((y) => y.k === mk && !y.tapped); if (m) { m.tapped = true; paid.push(m); } }
         f.list.splice(f.idx, 1);
         const x = fresh(c);
         x.under = [fresh(t.card), ...t.card.under.map(fresh)];
-        x.gears = t.card.gears; x.tapped = t.card.tapped;
+        x.gears = t.card.gears; x.tapped = t.card.tapped; x.entered = s.turn; x.evo = true;
         t.list.splice(t.idx, 1, x);
-        log(`${p.name} が${cn}を「${name(t.card.id)}」から進化`); return true;
+        log(`${p.name} が${cn}を「${name(t.card.id)}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`); return true;
       }
       case 'cross': {
         if (f.zone !== 'battle' || f.p !== a.by) return false;
         const t = find(s, a.onto);
         if (!t || t.zone !== 'battle' || t.parent || t.p !== a.by || t.card.k === c.k) return warn('クロスするクリーチャーが見つかりません');
+        const paid = [];
+        if (Array.isArray(a.pay)) for (const mk of a.pay) { const m = p.mana.find((y) => y.k === mk && !y.tapped); if (m) { m.tapped = true; paid.push(m); } }
         f.list.splice(f.idx, 1);
         const g = fresh(c); g.tapped = c.tapped;
         t.card.gears.push(g);
-        log(`${p.name} が${cn}を「${name(t.card.id)}」にクロス`); return true;
+        log(`${p.name} が${cn}を「${name(t.card.id)}」にクロス${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`); return true;
       }
       case 'uncross': {
         if (!f.parent || f.sub !== 'gears') return false;
@@ -883,6 +1022,9 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         if (!ZONES.includes(to)) return false;
         if (to === f.zone && !f.parent && to !== 'deck') return false;
         const dest = s.players[f.p]; // カードは持ち主のゾーンへ
+        // コストの支払い：自分のアンタップのマナをタップ
+        const paid = [];
+        if (Array.isArray(a.pay)) for (const mk of a.pay) { const m = p.mana.find((x) => x.k === mk && !x.tapped); if (m) { m.tapped = true; paid.push(m); } }
         f.list.splice(f.idx, 1);
         const moving = [fresh(c)];
         if (!f.parent && f.zone === 'battle') {
@@ -892,7 +1034,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         }
         for (const x of moving) {
           if (to === 'deck') { if (a.pos === 'bottom') dest.deck.push(x); else dest.deck.unshift(x); }
-          else { x.tapped = to === 'mana' && !!a.tapped; dest[to].push(x); }
+          else { x.tapped = to === 'mana' && (!!a.tapped || isMulti(s, x.id)); if (to === 'battle') x.entered = s.turn; dest[to].push(x); }
         }
         const from = f.parent ? (f.sub === 'under' ? '進化元' : 'クロスギア') : ZONE_NAME[f.zone];
         const shown = PUBLIC[f.zone] || PUBLIC[to] || f.parent;
@@ -904,7 +1046,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
           : a.as === 'destroy' ? `${whose(f.p)}${cn}を破壊`
           : f.zone === 'shield' && to === 'hand' ? `${whose(f.p)}シールドを1枚ブレイク（${f.p === a.by ? '' : owner(f.p) + 'の'}手札へ）`
           : `${whose(f.p)}${from}の${label}を${to === 'deck' ? (a.pos === 'bottom' ? '山札の下' : '山札の上') : ZONE_NAME[to]}へ${a.tapped && to === 'mana' ? '（タップして）' : ''}`;
-        log(`${p.name} が${verb}${extra}`); return true;
+        log(`${p.name} が${verb}${extra}${paid.length ? `（マナ${paid.length}枚をタップ）` : a.as === 'summon' || a.as === 'cast' || a.as === 'generate' ? '（コストを支払わずに）' : ''}`); return true;
       }
       default: return false;
     }
@@ -915,10 +1057,10 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
    * undo は「自分の直前の操作（盤面を変えたもの。その後に相手が盤面を変えていない）」を取り消す。
    * 取り消された操作は再生から外し、ログには取り消したことだけを残す。
    */
-  function replay(meta, nameOf, actions) {
+  function replay(meta, nameOf, actions, infoOf) {
     const eff = [];      // 再生する操作（取り消されたものを除く）
     const changed = [];  // そのうち盤面を変えた操作（取り消しの対象）
-    let s = initialState(meta, nameOf);
+    let s = initialState(meta, nameOf, infoOf);
     const undoLog = (a, ok) => {
       const p = s.players[a.by], who = p ? p.name : '?';
       s.log.push(ok ? { at: a.at, by: a.by, text: `↩ ${who} が直前の操作を取り消しました`, undo: true }
@@ -931,7 +1073,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         if (ok) {
           changed.pop(); eff.splice(eff.lastIndexOf(top), 1);
           eff.push({ ...a, t: 'undo-log', ok: true });
-          s = initialState(meta, nameOf);
+          s = initialState(meta, nameOf, infoOf);
           for (const x of eff) x.t === 'undo-log' ? undoLog(x, x.ok) : apply(s, x);
         } else { eff.push({ ...a, t: 'undo-log', ok: false }); undoLog(a, false); }
         continue;
@@ -950,7 +1092,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     return strHash(JSON.stringify([s.turn, s.active, s.winner, s.order.map((u) => { const p = s.players[u]; return [u, ...ZONES.map((z) => zone(p[z]))]; })])).toString(16).padStart(8, '0');
   }
 
-  root.DMBattle = { DECK_SIZE, MAX_COPIES, EX_TURN_CARDS, ZONES, ZONE_NAME, mulberry32, shuffled, checkDeck, initialState, apply, replay, find, digest };
+  root.DMBattle = { DECK_SIZE, MAX_COPIES, EX_TURN_CARDS, rules, ZONES, ZONE_NAME, mulberry32, shuffled, checkDeck, initialState, apply, replay, find, digest };
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
 <script>/* DM Pack Simulator - 画面（DOM）。ロジックは engine.js、保存は storage.js */
@@ -1678,7 +1820,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     setTimeout(() => {
       rebuildQueued = false;
       if (!bt.room) return;
-      bt.state = DMBattle.replay(bt.room.meta, nameOf, bt.actions);
+      bt.state = DMBattle.replay(bt.room.meta, nameOf, bt.actions, infoOf);
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
       if (ui.tab === 'battle') { closeMenu(); render(); }
     }, 16);
@@ -1812,14 +1954,153 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   function cancelPick() { bt.pick = null; render(); }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && bt.pick) cancelPick(); });
 
+  // ---------- ルールの補助（段階2） ----------
+  const R = DMBattle.rules;
+  const infoOf = (id) => card(id) || null;
+  /** コストの支払いに使うマナを自動で選ぶ（必要な文明を先に、残りは単色・文明の少ないカードから） */
+  function autoPay(mana, x) {
+    const pool = mana.filter((m) => !m.tapped).map((m) => ({ m, civ: card(m.id).civ }));
+    const chosen = [];
+    for (const cv of x.civ) {
+      if (chosen.some((p) => p.civ.includes(cv))) continue;
+      const cand = pool.filter((p) => !chosen.includes(p) && p.civ.includes(cv)).sort((a, b) => a.civ.length - b.civ.length)[0];
+      if (cand) chosen.push(cand);
+    }
+    const rest = pool.filter((p) => !chosen.includes(p)).sort((a, b) => a.civ.length - b.civ.length);
+    while (chosen.length < x.cost && rest.length) chosen.push(rest.shift());
+    return chosen.map((p) => p.m.k);
+  }
+  /** 支払いの状態：選んだ枚数がコストと同じで、カードの文明がすべて含まれているか */
+  function payStatus(mana, sel, x) {
+    const cards = mana.filter((m) => sel.includes(m.k)).map((m) => card(m.id));
+    const civOk = Object.fromEntries(x.civ.map((cv) => [cv, cards.some((c) => c.civ.includes(cv))]));
+    return { n: cards.length, civOk, ok: cards.length === x.cost && Object.values(civOk).every(Boolean) };
+  }
+  /**
+   * コストを支払ってから実行する。doIt(pay) の pay はタップするマナの k の配列（支払わないときは undefined）。
+   * 画面は bt.modal = { kind: 'pay', ... } で描く（盤面が変わっても作り直せるように）
+   */
+  function payThen(k, verb, doIt) {
+    const me = bt.state.players[bt.net.uid];
+    const c = DMBattle.find(bt.state, k);
+    if (!c) return;
+    const x = card(c.card.id);
+    bt.modal = { kind: 'pay', k, verb, doIt, sel: autoPay(me.mana, x) };
+    render();
+  }
+  function payModal() {
+    const m = bt.modal, me = bt.state.players[bt.net.uid];
+    const f = DMBattle.find(bt.state, m.k);
+    if (!f) { bt.modal = null; return null; }
+    const x = card(f.card.id), st = payStatus(me.mana, m.sel, x);
+    const finish = (pay) => { bt.modal = null; pendingModal = null; closeModal(); if (pay !== null) m.doIt(pay); render(); };
+    const untapped = me.mana.filter((mm) => !mm.tapped);
+    const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: civStyle(x) },
+      h('h2', { style: 'margin-top:0' }, `「${x.name}」を${m.verb}`),
+      h('p', { style: 'margin-top:-6px' }, `コスト ${x.cost}・文明 `, x.civ.map((cv) => h('span.chip', { class: st.civOk[cv] ? 'ok' : 'warn', style: 'margin-right:4px' }, (st.civOk[cv] ? '✓ ' : '✗ ') + cv)),
+        h('span.note', null, `　選んだマナ ${st.n}枚（使えるマナ ${untapped.length}枚）`)),
+      untapped.length ? h('div.pay-list', null, untapped.map((mm) => {
+        const mc = card(mm.id), on = m.sel.includes(mm.k);
+        return h('label.pay-item', { class: on ? 'on' : '', style: civStyle(mc), 'data-cid': mc.id },
+          h('input', { type: 'checkbox', checked: on, onchange: () => { m.sel = on ? m.sel.filter((q) => q !== mm.k) : [...m.sel, mm.k]; render(); } }),
+          h('span.cost', null, mc.cost), mc.name, h('span.note', null, mc.civ.join('/')));
+      })) : h('p.note', null, '使えるマナがありません'),
+      !st.ok ? h('p.warn-text', { style: 'margin:8px 0 0;font-size:12px' }, st.n !== x.cost ? `マナをちょうど${x.cost}枚選んでください。` : 'カードの文明のマナが足りません。') : null,
+      h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px;flex-wrap:wrap' },
+        h('button.btn', { onclick: () => finish(null) }, 'やめる'),
+        h('button.btn', { onclick: () => finish(undefined), title: 'S・トリガーや効果などで、コストを支払わずに出すとき' }, 'コストを支払わずに' + m.verb),
+        h('button.btn', { onclick: () => finish(m.sel), disabled: !m.sel.length || st.ok, title: 'コストの軽減などで、選んだマナだけで支払うとき' }, '選んだマナで支払う'),
+        h('button.btn.primary', { onclick: () => finish(m.sel), disabled: !st.ok }, `支払って${m.verb}`)));
+    $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+    pendingModal = () => { bt.modal = null; };
+    return null;
+  }
+
+  /** 攻撃できない理由（できるなら null） */
+  function cantAttackReason(c) {
+    const s = bt.state;
+    if (s.active !== bt.net.uid) return '自分のターンではありません';
+    if (s.pending) return '攻撃の処理中です';
+    if (c.tapped) return 'タップされています';
+    if (R.cantAttack(s, c)) return '攻撃できないクリーチャーです';
+    if (R.sick(s, c)) return '召喚酔い（このターンに出たクリーチャー）';
+    return null;
+  }
+
+  /** 攻撃の処理（ブロック → バトル／ブレイク → S・トリガー）のパネル */
+  function pendingPanel() {
+    const s = bt.state, pd = s.pending, me = bt.net.uid;
+    if (!pd || s.winner) return null;
+    const ap = s.players[pd.by], dp = s.players[pd.def];
+    const atk = DMBattle.find(s, pd.k);
+    if (!atk) return h('div.pending-panel', null, '攻撃したクリーチャーがいなくなりました。', h('button.btn', { onclick: () => send({ t: 'cancelAttack' }) }, '攻撃の処理を終える'));
+    const an = card(atk.card.id).name;
+    const tgt = pd.target === 'player' ? null : DMBattle.find(s, pd.target);
+    const head = h('div.pending-head', null, h('b', null, `⚔ ${ap.name} の「${an}」が ${tgt ? `${dp.name} の「${card(tgt.card.id).name}」` : dp.name} を攻撃`),
+      h('button.btn.mini-btn', { onclick: async () => { if (await askConfirm('攻撃の自動処理をやめて、ここから手動で処理します。', 'やめる')) send({ t: 'cancelAttack' }); } }, '自動処理をやめる'));
+    let body;
+    if (pd.stage === 'block') {
+      if (me === pd.def) {
+        const ub = R.unblockable(s, atk.card);
+        const blockers = dp.battle.filter((b) => !b.tapped && R.blocker(s, b) && !(ub && R.power(s, b) <= ub) && (!tgt || b.k !== tgt.card.k));
+        body = [h('div', null, 'ブロックしますか？'),
+          h('div.row', { style: 'gap:6px;margin-top:6px' }, blockers.map((b) => h('button.btn', { 'data-cid': b.id, onclick: () => send({ t: 'block', k: b.k }) }, `「${card(b.id).name}」でブロック（${R.power(s, b)}）`)),
+            h('button.btn.primary', { onclick: () => send({ t: 'block', k: null }) }, 'ブロックしない'))];
+      } else body = h('div.note', null, `${dp.name} がブロックするか選んでいます…`);
+    } else if (pd.stage === 'resolve') {
+      const blocker = pd.blocker ? DMBattle.find(s, pd.blocker) : null;
+      const foe = blocker || tgt;
+      if (me !== pd.by) body = h('div.note', null, `${ap.name} が${foe ? 'バトル' : 'ブレイク'}を処理しています…`);
+      else if (foe) {
+        // バトル：パワーを比べる（数値は効果に合わせて直せる）
+        const d = bt.battleDraft && bt.battleDraft.key === pd.k + '/' + foe.card.k ? bt.battleDraft
+          : (bt.battleDraft = { key: pd.k + '/' + foe.card.k, ap: R.power(s, atk.card, true), dp: R.power(s, foe.card), touched: false });
+        const aSlayer = R.slayer(card(atk.card.id)), dSlayer = R.slayer(card(foe.card.id));
+        if (!d.touched) { d.killA = d.ap <= d.dp || dSlayer; d.killD = d.dp <= d.ap || aSlayer; }
+        const inp = (key) => h('input', { type: 'number', value: d[key], step: 500, style: 'width:7em', onchange: (e) => { d[key] = +e.target.value || 0; d.touched = false; render(); } });
+        const chk = (key, label) => h('label.check', null, h('input', { type: 'checkbox', checked: d[key], onchange: (e) => { d[key] = e.target.checked; d.touched = true; render(); } }), label);
+        body = [h('div', null, blocker ? `${dp.name} が「${card(blocker.card.id).name}」でブロックしました。バトルの結果を確定してください。` : 'バトルの結果を確定してください。'),
+          h('div.battle-cmp', null,
+            h('div', null, h('b', { 'data-cid': atk.card.id }, `${an}`), aSlayer ? h('span.chip', null, 'スレイヤー') : null, h('div', null, 'パワー ', inp('ap'))),
+            h('span.vs', null, 'VS'),
+            h('div', null, h('b', { 'data-cid': foe.card.id }, card(foe.card.id).name), dSlayer ? h('span.chip', null, 'スレイヤー') : null, h('div', null, 'パワー ', inp('dp')))),
+          h('div.row', { style: 'gap:16px' }, chk('killA', `「${an}」を破壊`), chk('killD', `「${card(foe.card.id).name}」を破壊`)),
+          h('p.note', { style: 'margin:4px 0' }, 'パワーは基本値＋クロスギア＋パワーアタッカーです。ほかの効果で変わるときは数値を直してください。'),
+          h('button.btn.primary', { onclick: () => { bt.battleDraft = null; send({ t: 'resolve', destroy: [d.killA ? atk.card.k : null, d.killD ? foe.card.k : null].filter(Boolean) }); } }, 'バトルの結果を確定')];
+      } else if (!dp.shield.length) {
+        body = [h('div', null, `${dp.name} のシールドはありません。`),
+          h('button.btn.primary', { onclick: () => send({ t: 'resolve', direct: true }) }, 'ダイレクトアタック（勝利）')];
+      } else {
+        const n = Math.min(R.breakers(s, atk.card), dp.shield.length);
+        const d = bt.breakDraft && bt.breakDraft.key === pd.k ? bt.breakDraft : (bt.breakDraft = { key: pd.k, ks: dp.shield.slice(0, n).map((x) => x.k) });
+        d.ks = d.ks.filter((k) => dp.shield.some((x) => x.k === k));
+        body = [h('div', null, `ブレイクするシールドを選んでください（このクリーチャーは${R.breakers(s, atk.card)}枚ブレイク）`),
+          h('div.row', { style: 'gap:6px;margin:6px 0' }, dp.shield.map((x, i) => h('button.shield-pick', { class: d.ks.includes(x.k) ? 'on' : '', onclick: () => { d.ks = d.ks.includes(x.k) ? d.ks.filter((k) => k !== x.k) : [...d.ks, x.k]; render(); } }, i + 1))),
+          h('button.btn.primary', { disabled: !d.ks.length, onclick: () => { bt.breakDraft = null; send({ t: 'resolve', breaks: d.ks }); } }, `${d.ks.length}枚ブレイクする`)];
+      }
+    } else if (pd.stage === 'trigger') {
+      if (me === pd.def) {
+        body = [h('div', null, 'ブレイクされたシールドに S・トリガーがあります。使いますか？'),
+          h('div.trigger-list', null, pd.broken.map((k) => {
+            const f = DMBattle.find(s, k); if (!f) return null;
+            const x = card(f.card.id);
+            return h('div.deck-row', { style: civStyle(x), 'data-cid': x.id }, h('span.cost', null, x.cost), h('span', { style: 'flex:1' }, x.name, h('span.note', null, '　' + x.type)),
+              h('button.btn', { onclick: () => send({ t: 'trigger', k, use: false }) }, '使わない'),
+              h('button.btn.primary', { onclick: () => send({ t: 'trigger', k, use: true }) }, R.isCreature(x) ? '使う（召喚）' : x.type === 'クロスギア' ? '使う（ジェネレート）' : '使う（唱える）'));
+          }))];
+      } else body = h('div.note', null, `${dp.name} が S・トリガーを使うか選んでいます…`);
+    }
+    return h('div.pending-panel', null, head, body);
+  }
+
   function menuHand(e, c) {
     const s = bt.state, me = s.players[bt.net.uid], myTurn = s.active === bt.net.uid, x = card(c.id);
     const evo = x.type.includes('進化'), spell = x.type === '呪文', gear = x.type === 'クロスギア';
     openMenu(e, x.name, [
-      spell ? ['呪文を唱える（墓地へ）', () => mv(c.k, 'grave', { as: 'cast' })] : null,
-      gear ? ['ジェネレートする（バトルゾーンへ）', () => mv(c.k, 'battle', { as: 'generate' })] : null,
+      spell ? ['呪文を唱える（墓地へ）', () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', { as: 'cast', pay }))] : null,
+      gear ? ['ジェネレートする（バトルゾーンへ）', () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', { as: 'generate', pay }))] : null,
       evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.length] : null,
-      !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）', () => mv(c.k, 'battle', { as: evo ? undefined : 'summon' })] : null,
+      !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）', evo ? () => mv(c.k, 'battle') : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', { as: 'summon', pay }))] : null,
       ['マナチャージ', () => send({ t: 'charge', k: c.k }), !myTurn || me.charged],
       '-',
       ['相手に見せる', () => send({ t: 'reveal', k: c.k })],
@@ -1834,7 +2115,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   function menuBattle(e, c, mine) {
     const s = bt.state, myTurn = s.active === bt.net.uid, x = card(c.id), gear = x.type === 'クロスギア';
     openMenu(e, (mine ? '' : '相手の') + x.name, [
-      mine && !gear ? ['攻撃する', () => startPick('attack', c.k), !myTurn || c.tapped] : null,
+      mine && !gear ? (() => { const why = cantAttackReason(c); return [why ? `攻撃する（${why}）` : '攻撃する', () => startPick('attack', c.k), !!why]; })() : null,
       mine && gear ? ['クロスする（クリーチャーを選ぶ）', () => startPick('cross', c.k), !s.players[bt.net.uid].battle.some((b) => b.k !== c.k && card(b.id).type !== 'クロスギア')] : null,
       [c.tapped ? 'アンタップ' : 'タップ', () => send({ t: 'tap', k: c.k, v: !c.tapped })],
       c.under.length ? ['進化元を見る', () => { bt.modal = { kind: 'under', k: c.k }; render(); }] : null,
@@ -1961,8 +2242,8 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   function pickTarget(target) {
     const p = bt.pick; bt.pick = null;
     if (p.kind === 'attack') send({ t: 'attack', k: p.k, target });
-    else if (p.kind === 'evolve') send({ t: 'evolve', k: p.k, onto: target });
-    else if (p.kind === 'cross') send({ t: 'cross', k: p.k, onto: target });
+    else if (p.kind === 'evolve') payThen(p.k, '進化させる', (pay) => send({ t: 'evolve', k: p.k, onto: target, pay }));
+    else if (p.kind === 'cross') payThen(p.k, 'クロスする', (pay) => send({ t: 'cross', k: p.k, onto: target, pay }));
     render();
   }
 
@@ -1970,6 +2251,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   function battleModal() {
     const s = bt.state, me = bt.net.uid, m = bt.modal;
     if (!m) return null;
+    if (m.kind === 'pay') return payModal();
     const finish = (after) => { if (after) after(); bt.modal = null; pendingModal = null; closeModal(); render(); };
     const toTop = (c) => ['山札の上へ', () => mv(c.k, 'deck', { pos: 'top' })], toBottom = (c) => ['山札の下へ', () => mv(c.k, 'deck', { pos: 'bottom' })];
     const zoneOps = (c) => [['手札へ', () => mv(c.k, 'hand')], ['バトルへ', () => mv(c.k, 'battle')], ['マナへ', () => mv(c.k, 'mana')], ['墓地へ', () => mv(c.k, 'grave')], ['シールドへ', () => mv(c.k, 'shield')]];
@@ -2041,13 +2323,17 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const online = bt.players[uid] && bt.players[uid].online;
     const pickable = (c) => {
       if (!pick) return false;
-      if (pick.kind === 'attack') return !mine && card(c.id).type !== 'クロスギア';
+      if (pick.kind === 'attack') {
+        // 攻撃できるのは相手のタップされているクリーチャー
+        const a = DMBattle.find(s, pick.k);
+        return !mine && c.tapped && card(c.id).type !== 'クロスギア' && !(a && R.cantAttackCreature(card(a.card.id)));
+      }
       if (pick.kind === 'evolve' || pick.kind === 'cross') return mine && c.k !== pick.k && card(c.id).type !== 'クロスギア';
       return false;
     };
     const battle = h('div.zone.battle-zone', null, h('div.zone-label', null, 'バトルゾーン'),
       h('div.zone-cards', null, p.battle.length ? p.battle.map((c) => bcard(c, {
-        cls: pickable(c) ? 'target' : (pick && pick.k === c.k ? 'picking' : ''),
+        cls: pickable(c) ? 'target' : (pick && pick.k === c.k ? 'picking' : '') + (s.pending && s.pending.k === c.k ? ' attacking' : '') + (s.pending && (s.pending.target === c.k || s.pending.blocker === c.k) ? ' attacked' : ''),
         onclick: (e) => (pickable(c) ? pickTarget(c.k) : pick ? null : menuBattle(e, c, mine)),
         onGear: (e, g) => menuGear(e, g),
       })) : h('span.zone-empty', null, '—')));
@@ -2072,7 +2358,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       h('b', null, h('i.dot', { class: online ? 'on' : '' }), p.name, mine ? '（あなた）' : ''),
       h('span.note', null, `「${p.deckName}」`), p.unowned ? h('span.chip.warn', null, '未所持カードを含む') : null,
       s.active === uid && !s.winner ? h('span.chip', null, 'ターン中') : null,
-      !mine && pick && pick.kind === 'attack' ? h('button.btn.primary', { onclick: () => pickTarget('player') }, `${p.name} を攻撃`) : null);
+      !mine && pick && pick.kind === 'attack' && !(DMBattle.find(s, pick.k) && R.cantAttackPlayer(card(DMBattle.find(s, pick.k).card.id))) ? h('button.btn.primary', { onclick: () => pickTarget('player') }, `${p.name} を攻撃`) : null);
     const main = h('div.side-main', null,
       mine ? [reveal, battle, h('div.zone-pair', null, shields, mana), hand] : [hand, h('div.zone-pair', null, shields, mana), battle, reveal]);
     return h('div.side', { class: mine ? 'me' : 'opp' }, mine ? null : head, h('div.side-body', null, main, piles), mine ? head : null);
@@ -2123,7 +2409,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
       h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了')) : null;
     const pickBar = bt.pick ? h('div.pick-bar', null,
-      { attack: '攻撃先を選んでください：相手のクリーチャーを押すか、相手の名前の横の「攻撃」ボタン', evolve: '進化元にするクリーチャーを選んでください', cross: 'クロスするクリーチャーを選んでください' }[bt.pick.kind],
+      { attack: '攻撃先を選んでください：相手のタップされているクリーチャーを押すか、相手の名前の横の「攻撃」ボタン', evolve: '進化元にするクリーチャーを選んでください', cross: 'クロスするクリーチャーを選んでください' }[bt.pick.kind],
       h('button.btn', { onclick: cancelPick }, 'キャンセル（Esc）')) : null;
     const others = s.order.filter((u) => u !== me), mineFirst = seated ? [me] : [];
     const board = started ? h('div.board', null,
@@ -2134,7 +2420,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const logPanel = h('div.panel.log-panel', null, chatIn,
       h('div.battle-log', null, s.log.slice().reverse().map((l) => h('div', { class: l.warn ? 'warn-text' : l.chat ? 'chat' : l.attack ? 'attack' : l.undo ? 'undo' : l.ex ? 'ex' : '' }, l.text))));
     if (bt.modal) battleModal();
-    return [header, seatPanel, pickBar, controls, h('div.table-wrap', null, board, logPanel)];
+    return [header, seatPanel, pickBar, controls, pendingPanel(), h('div.table-wrap', null, board, logPanel)];
   }
 
   // ---------- 描画 ----------
