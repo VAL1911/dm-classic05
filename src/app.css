@@ -265,3 +265,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 
 .pile-list .deck-row.clickable{cursor:pointer}
 .pile-list .deck-row.clickable:hover{border-color:#5a6a95;background:#232c42}
+.effect-panel{background:#1d1733;border:1px solid #7a5ad6;border-radius:8px;padding:8px 12px;margin-bottom:10px;display:flex;flex-direction:column;gap:6px}
+.eff-steps{margin:6px 0 0;padding-left:20px;font-size:12px;color:var(--muted)}
+.eff-steps li.cur{color:#e7d9ff;font-weight:700}
+.eff-steps li.done{text-decoration:line-through;opacity:.6}
