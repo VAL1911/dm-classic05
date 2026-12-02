@@ -84,11 +84,19 @@
   const isWaveStriker = (info) => !!info && info.text.some((t) => /^ウェーブストライカー/.test(t));
 
   /** 前置き（WS・MM など）の能力が今使えるか */
-  function prefixActive(s, pfx, uid) {
-    if (!pfx || pfx === 'SV') return true;
+  /**
+   * 前置きの能力が今使えるか（card はその能力を持つカード）
+   *   WS：自分のウェーブストライカーが3体以上　MM：自分のマナが7枚以上
+   *   AC（アクセル）：このクリーチャーにクロスギアがクロスされている
+   *   TR（ターボラッシュ）：自分のターン中で、このターンに自分の他のクリーチャーがシールドをブレイクしている
+   */
+  function prefixActive(s, pfx, uid, card) {
+    if (!pfx || pfx === 'SV' || pfx === 'TT' || pfx === 'SS') return true;
     if (pfx === 'WS') return battleCards(s, uid).filter((c) => isWaveStriker(s.infoOf(c.id))).length >= 3;
     if (pfx === 'MM') return s.players[uid].mana.length >= 7;
-    return false; // AC・TR はその時の状況による（手動）
+    if (pfx === 'AC') return !!card && !!card.gears && card.gears.length > 0;
+    if (pfx === 'TR') return s.active === uid && !!card && ((s.brokeThisTurn || {})[uid] || []).some((k) => k !== card.k);
+    return false;
   }
   /** カードの能力の行（サバイバーは、自分の他のサバイバーの SV 能力も持つ） */
   function abilityLines(s, c, uid) {
@@ -171,7 +179,7 @@
     // 自分の能力
     for (const { t, src } of abilityLines(s, c, uid)) {
       const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
-      if (!prefixActive(s, pfx, uid)) continue;
+      if (!prefixActive(s, pfx, uid, c)) continue;
       let m;
       if ((m = body.match(/^(攻撃中、)?このクリーチャーのパワー(?:は|を)、(.+?)1(?:体|枚)につき\+([0-9]+)/))) {
         if (m[1] && !attacking) continue;
@@ -191,7 +199,7 @@
       if (!info) continue;
       for (const t of info.text) {
         const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
-        if (pfx === 'SV' || !prefixActive(s, pfx, u)) continue;
+        if (pfx === 'SV' || !prefixActive(s, pfx, u, srcCard)) continue;
         if (TEMPORARY.test(body) || /^これをクロスしたクリーチャーのパワー/.test(body)) continue;
         const m = body.match(/^(?:(このクリーチャーがタップされている時|このクリーチャーがバトルゾーンにある間|相手のターン中|自分のターン中)、)?(攻撃中、)?(?:バトルゾーンにある、?)?(.+?)(?:すべて|全て)?の?パワー(?:は|を)(?:それぞれ)?\+([0-9]+)/);
         if (!m || /このクリーチャー/.test(m[3])) continue;
@@ -210,7 +218,7 @@
     const q = '「' + kwName;
     for (const { t } of abilityLines(s, c, uid)) {
       const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
-      if (!prefixActive(s, pfx, uid)) continue;
+      if (!prefixActive(s, pfx, uid, c)) continue;
       if (pfx && body.startsWith(kwName)) return true; // SV−ブロッカー など
       if (TEMPORARY.test(body) || !body.includes(q)) continue;
       const m = body.match(/^(?:(.+?)、)?このクリーチャー(?:のパワーは\+[0-9]+され、|は)/);
@@ -222,8 +230,8 @@
       if (!info) continue;
       for (const t of info.text) {
         const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
-        if (pfx === 'SV' || !prefixActive(s, pfx, u) || TEMPORARY.test(body) || !body.includes(q)) continue;
-        const m = body.match(/^(?:(このクリーチャーがバトルゾーンにある間|このクリーチャーがタップされている時)、)?(?:バトルゾーンにある、?)?(.+?)(?:はすべて|すべて)?(?:のパワーは\+[0-9]+され、|は)「/);
+        if (pfx === 'SV' || !prefixActive(s, pfx, u, src) || TEMPORARY.test(body) || !body.includes(q)) continue;
+        const m = body.match(/^(?:(このクリーチャーがバトルゾーンにある間|このクリーチャーがタップされている時)、)?(?:バトルゾーンにある、?)?(.+?)(?:はすべて|すべて)?(?:のパワーは\+[0-9]+され、|は|に)「/);
         if (!m || /^このクリーチャー/.test(m[2])) continue;
         if (m[1] && !condOK(s, m[1], u, src)) continue;
         if (specMatch(s, m[2].replace(/(?:はすべて|すべて)$/, ''), c, uid, src, u)) return true;
@@ -238,7 +246,7 @@
     if (!ti) return false;
     for (const t of ti.text) {
       const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
-      if (pm && !prefixActive(s, pm[1], ownerOf(s, target.k))) continue;
+      if (pm && !prefixActive(s, pm[1], ownerOf(s, target.k), target)) continue;
       if (/^このクリーチャーは攻撃されない/.test(body)) return true;
       const m = body.match(/^このクリーチャーは、((?:光|水|闇|火|自然)(?:または(?:光|水|闇|火|自然))*)のクリーチャー(?:から|に)攻撃されない/);
       if (m && ai && m[1].split('または').some((cv) => ai.civ.includes(cv))) return true;
@@ -250,7 +258,7 @@
     const uid = ownerOf(s, attacker.k), ti = s.infoOf(target.id);
     for (const { t } of abilityLines(s, attacker, uid)) {
       const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
-      if (!prefixActive(s, pfx, uid)) continue;
+      if (!prefixActive(s, pfx, uid, attacker)) continue;
       let m;
       if (/(?:タップされていない|タップされてない|アンタップしている)クリーチャーを攻撃(?:できる|することができる)/.test(body)) {
         const cond = body.match(/^(.+?)、このクリーチャーの/);
@@ -298,7 +306,7 @@
     const take = (t) => { const m = t.match(/パワーアタッカー\+([0-9]+)/); if (m) best = Math.max(best, +m[1]); };
     for (const { t } of abilityLines(s, c, uid)) {
       const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
-      if (pm && pm[1] !== 'SV' && !prefixActive(s, pm[1], uid)) continue;
+      if (pm && pm[1] !== 'SV' && !prefixActive(s, pm[1], uid, c)) continue;
       if (pm && /^パワーアタッカー\+/.test(body)) take(body);
     }
     if (staticKeyword(s, c, 'パワーアタッカー')) {
@@ -355,6 +363,8 @@
     /** 召喚酔い：このターンに出た進化でないクリーチャー（スピードアタッカーは除く） */
     sick: (s, c) => c.entered === s.turn && !c.evo && !has(s.infoOf(c.id), kw('スピードアタッカー')) && !staticKeyword(s, c, 'スピードアタッカー'),
     cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier,
+    /** 前置き（WS・MM・AC・TR）の能力が今使えるか */
+    prefixActive: (s, pfx, c) => prefixActive(s, pfx, ownerOf(s, c.k), c),
   };
 
   /**
@@ -388,7 +398,7 @@
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
       game: 1, results: [], rematch: [] };
   }
 
@@ -431,6 +441,8 @@
     s.ssPending = ss.length ? { uid, ks: ss } : null;
     if (ss.length) s.log.push({ by: uid, text: `（サイレントスキル：タップされている${ss.length}体は、アンタップするかSS能力を使うかを選びます）` });
   }
+  /** このターンにシールドをブレイクしたクリーチャー（ターボラッシュの判定用。ターンが変わると消す） */
+  const noteBreak = (s, pd) => { const b = (s.brokeThisTurn ||= {}); (b[pd.by] ||= []).push(pd.k); };
   /** 盤面の出来事を、きっかけになった操作IDごとに記録する（画面側で能力の自動処理に使う） */
   const recordEvent = (s, aid, ev) => { if (aid) (s.events[aid] ||= []).push(ev); };
 
@@ -450,10 +462,15 @@
     if (toGrave && broken.length) {
       s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク（「${s.nameOf(atk.card.id)}」の効果で手札ではなく墓地へ：${broken.map((k) => '「' + s.nameOf(dp.grave.find((x) => x.k === k).id) + '」').join('')}）`, attack: true });
       recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
+      noteBreak(s, pd);
       s.pending = null;
       return;
     }
-    if (broken.length) { s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク`, attack: true }); recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length }); }
+    if (broken.length) {
+      s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク`, attack: true });
+      recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
+      noteBreak(s, pd);
+    }
     const triggers = broken.filter((k) => rules.sTrigger(s.infoOf(dp.hand.find((x) => x.k === k).id)));
     s.pending = triggers.length ? { ...pd, stage: 'trigger', broken: triggers } : null;
   }
@@ -499,7 +516,7 @@
     s.results.push({ game: s.game, winner: w ? w.name : '?', winnerUid: s.winner });
     s.seed = (s.seed ^ strHash(a.id)) >>> 0;
     s.game++;
-    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, exReady: null, rematch: [] });
+    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, exReady: null, rematch: [] });
     s.log.push({ at: a.at, text: `── 第${s.game}戦 ──　2人ともデッキを選んで着席してください`, game: s.game, turn: 0, sep: true });
   }
   function applyAction(s, a) {
@@ -557,7 +574,7 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
-        p.charged = false; s.turn++; s.exReady = null; s.pending = null;
+        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {};
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift());
@@ -567,7 +584,7 @@
       }
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
-        p.charged = false; s.exReady = null; s.pending = null;
+        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {};
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];

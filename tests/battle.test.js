@@ -289,3 +289,31 @@ test('常在の能力：パワーの増減・能力を与える・攻撃され�
   put(O, '爆弾小僧ミサイルボーイ');
   assert.strictEqual(B.rules.costModifier(s, byName('聖天使ジーク・バリキューラ')), 1);
 });
+
+test('アクセル（クロスギアがクロスされている時）とターボラッシュ（このターンに他のクリーチャーがブレイク）', () => {
+  const names = ['精撃の使徒アリッサ', 'エメラルド・クロー', '食獣セニア', 'ボルシャック・ドラゴン', '青銅の鎧', ...DECK.slice(5)];
+  const r = room(names);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (nm, to = 'battle') => { const c = r.get(s, P, nm); s = r.add(P, 'move', { k: c.k, to }); return c.k; };
+  const card = (k) => B.find(s, k).card;
+  // アクセル
+  const al = put('精撃の使徒アリッサ');
+  const p0 = B.rules.power(s, card(al));
+  const gear = put('エメラルド・クロー');
+  s = r.add(P, 'cross', { k: gear, onto: al });
+  assert.strictEqual(B.rules.power(s, card(al)), p0 + 2000 + 3000, 'ギア+2000とAC+3000');
+  // ターボラッシュ
+  const sn = put('食獣セニア');
+  const bol = put('ボルシャック・ドラゴン');
+  s = r.add(P, 'end'); s = r.add(O, 'end');
+  const base = B.rules.power(s, card(sn));
+  assert.strictEqual(B.rules.breakers(s, card(sn)), 1);
+  s = r.add(P, 'attack', { k: bol, target: 'player', breaks: s.players[O].shield.slice(0, 2).map((c) => c.k) });
+  if (s.pending && s.pending.stage === 'block') s = r.add(O, 'block', { k: null });
+  while (s.pending && s.pending.stage === 'trigger') s = r.add(O, 'trigger', { k: s.pending.broken[0], use: false });
+  assert.strictEqual(B.rules.power(s, card(sn)), base + 5000, 'ボルシャックがブレイクしたのでTR');
+  assert.strictEqual(B.rules.breakers(s, card(sn)), 2);
+  s = r.add(P, 'end');
+  assert.strictEqual(B.rules.power(s, card(sn)), base, 'ターンが変わると消える');
+});

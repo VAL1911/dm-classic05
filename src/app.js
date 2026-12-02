@@ -882,7 +882,7 @@
       class: [c.civ.length > 1 ? 'multi' : '', bc.tapped ? 'tapped' : '', opts.cls || ''].join(' '),
       style: civStyle(c), 'data-cid': c.id, onclick: opts.onclick,
     },
-      h('div.bc-top', null, h('span.cost', null, c.cost), bc.tapped ? h('span.tap', null, 'タップ') : null),
+      h('div.bc-top', null, h('span.cost', null, c.cost), opts.active && opts.active.length ? h('span.pfx-on', { title: opts.active.map((p) => ({ WS: 'ウェーブストライカー', MM: 'メタモーフ', AC: 'アクセル', TR: 'ターボラッシュ' }[p])).join('・') + 'の能力が有効' }, opts.active.join(' ')) : null, bc.tapped ? h('span.tap', null, 'タップ') : null),
       h('div.bc-name', null, c.name),
       h('div.bc-bottom', null, opts.power != null && String(opts.power) !== String(parseInt(c.power || '0', 10))
         ? h('span.pw-mod', { title: `元のパワー ${c.power}（常在の能力・クロスギアで変化）` }, String(opts.power), h('small', null, opts.power > parseInt(c.power || '0', 10) ? ' ▲' : ' ▼'))
@@ -1368,7 +1368,10 @@
     if (owner !== bt.net.uid) return [];
     const c = card(cardId);
     if (!c) return [];
-    const lines = DMEffects.classifyCard(c).lines.filter((l) => l.kind === 'ability' && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
+    // WS・MM・AC・TR の能力は、条件を満たしているときだけ
+    const srcCard = srcK && DMBattle.find(bt.state, srcK);
+    const active = (l) => !['WS', 'MM', 'AC', 'TR'].includes(l.prefix) || (srcCard && srcCard.zone === 'battle' && R.prefixActive(bt.state, l.prefix, srcCard.card));
+    const lines = DMEffects.classifyCard(c).lines.filter((l) => l.kind === 'ability' && active(l) && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
     const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) : [];
     for (const l of auto) bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: l, step: 0, asked: false });
     return lines.filter((l) => !auto.includes(l)).map((l) => l.text);
@@ -1690,6 +1693,7 @@
     const battle = h('div.zone.battle-zone', null, h('div.zone-label', null, 'バトルゾーン'),
       h('div.zone-cards', null, p.battle.length ? p.battle.map((c) => bcard(c, {
         power: card(c.id).type !== 'クロスギア' ? R.power(s, c) : null,
+        active: ['WS', 'MM', 'AC', 'TR'].filter((p) => card(c.id).text.some((t) => t.startsWith(p)) && R.prefixActive(s, p, c)),
         cls: pickable(c) ? 'target' : (pick && pick.k === c.k ? 'picking' : '') + (s.pending && s.pending.k === c.k ? ' attacking' : '') + (s.pending && (s.pending.target === c.k || s.pending.blocker === c.k) ? ' attacked' : ''),
         onclick: (e) => (pickable(c) ? pickTarget(c.k) : pick ? null : menuBattle(e, c, mine)),
         onGear: (e, g) => menuGear(e, g),
