@@ -1,0 +1,597 @@
+{
+ "note": "封入率は公式未公表。DM Wiki『箱買い』『スーパーレア』の記述（勝舞編までは1BOX24パック、SR1枚・VR3枚程度）と、後年の開封報告のレア/アンコモン比率から推定した値。数字はこのファイルで自由に変更できる。",
+ "sets": [
+  {
+   "id": "DM-01",
+   "name": "第1弾",
+   "release": "2002-05-30",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-02",
+   "name": "第2弾「進化獣降臨」",
+   "release": "2002-07-25",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-03",
+   "name": "第3弾「超戦士襲撃」",
+   "release": "2002-10-17",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-04",
+   "name": "第4弾「闇騎士団の逆襲」",
+   "release": "2002-12-26",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-05",
+   "name": "第5弾「漂流大陸の末裔」",
+   "release": "2003-03-20",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-06",
+   "name": "闘魂編 第1弾",
+   "release": "2003-06-26",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-07",
+   "name": "闘魂編 第2弾「時空超獣の呪」",
+   "release": "2003-09-25",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-08",
+   "name": "闘魂編 第3弾「超神龍の復活」",
+   "release": "2003-12-25",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-09",
+   "name": "闘魂編 第4弾「覇道帝国の絆」",
+   "release": "2004-03-20",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-10",
+   "name": "聖拳編 第1弾",
+   "release": "2004-06-26",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-11",
+   "name": "聖拳編 第2弾「無限軍団の飛翔」",
+   "release": "2004-09-18",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-12",
+   "name": "聖拳編 第3弾「魔封魂の融合」",
+   "release": "2004-12-25",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-13",
+   "name": "聖拳編 第4弾「龍炎鳳神誕」",
+   "release": "2005-03-26",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-14",
+   "name": "転生編 第1弾",
+   "release": "2005-06-25",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-15",
+   "name": "転生編 第2弾「神滅奥義継承」",
+   "release": "2005-09-17",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  },
+  {
+   "id": "DM-16",
+   "name": "転生編 第3弾「魔導黙示録」",
+   "release": "2005-12-17",
+   "packsPerBox": 24,
+   "cardsPerPack": 5,
+   "slots": [
+    {
+     "name": "rare",
+     "count": 1,
+     "pool": "box"
+    },
+    {
+     "name": "uc",
+     "count": 1,
+     "pool": "UC"
+    },
+    {
+     "name": "c",
+     "count": 3,
+     "pool": "C"
+    }
+   ],
+   "boxSlots": {
+    "rare": {
+     "SR": 1,
+     "VR": 3,
+     "R": 13,
+     "UC": 7
+    }
+   },
+   "boxUnique": [
+    "SR",
+    "VR",
+    "R"
+   ]
+  }
+ ]
+}

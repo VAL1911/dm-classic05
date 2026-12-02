@@ -4,7 +4,7 @@
  * どちらも同じ形 { uid, createRoom, joinRoom, room } を返すので、上の層は違いを知らない。
  *
  * room の形:
- *   code, meta, send(action), onAction(cb), onPlayers(cb), leave()
+ *   code, meta{host,seed,mode}, send(action), onAction(cb), onPlayers(cb), leave()
  *   action は { t: 種類, by: uid, at: 時刻, ...中身 }。onAction は記録順に古いものから全件届く。
  */
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 読み間違えやすい O0I1 を除く
@@ -45,11 +45,11 @@ async function firebaseNet() {
   }
   return {
     kind: 'firebase', uid,
-    async createRoom(name) {
+    async createRoom(name, opts = {}) {
       for (let i = 0; i < 5; i++) {
         const code = newCode();
         if ((await D.get(roomRef(code, 'meta'))).exists()) continue;
-        await D.set(roomRef(code, 'meta'), { host: uid, seed: (Math.random() * 2 ** 32) >>> 0, createdAt: D.serverTimestamp() });
+        await D.set(roomRef(code, 'meta'), { host: uid, seed: (Math.random() * 2 ** 32) >>> 0, mode: opts.mode === 'owned' ? 'owned' : 'free', createdAt: D.serverTimestamp() });
         return enter(code, name);
       }
       throw new Error('部屋を作れませんでした。もう一度試してください');
@@ -98,9 +98,9 @@ function localNet() {
   }
   return {
     kind: 'local', uid,
-    async createRoom(name) {
+    async createRoom(name, opts = {}) {
       const code = newCode();
-      write(code, { meta: { host: uid, seed: (Math.random() * 2 ** 32) >>> 0, createdAt: Date.now() }, players: {}, actions: [] });
+      write(code, { meta: { host: uid, seed: (Math.random() * 2 ** 32) >>> 0, mode: opts.mode === 'owned' ? 'owned' : 'free', createdAt: Date.now() }, players: {}, actions: [] });
       return enter(code, name);
     },
     async joinRoom(code, name) { return enter(normalizeCode(code), name); },

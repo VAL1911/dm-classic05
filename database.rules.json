@@ -5,7 +5,7 @@
         ".read": "auth != null",
         "meta": {
           ".write": "auth != null && !data.exists()",
-          ".validate": "newData.hasChildren(['host', 'seed', 'createdAt']) && newData.child('host').val() === auth.uid"
+          ".validate": "newData.hasChildren(['host', 'seed', 'mode', 'createdAt']) && newData.child('host').val() === auth.uid && (newData.child('mode').val() === 'owned' || newData.child('mode').val() === 'free')"
         },
         "players": {
           "$uid": {
