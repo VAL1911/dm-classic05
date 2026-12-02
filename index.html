@@ -250,6 +250,10 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .battle-log .win{color:#ffd56b;font-weight:700}
 .result-panel{border-color:var(--accent);background:#2a2412}
 .result-title{font-size:20px;font-weight:700;color:var(--accent)}
+.hints-panel{background:#14213a;border:1px solid #3f5f9c;border-radius:8px;padding:8px 12px;margin-bottom:10px;display:flex;flex-direction:column;gap:6px}
+.hint{border-left:4px solid var(--civ);background:var(--panel2);border-radius:6px;padding:6px 8px}
+.hint-line{font-size:12px;margin-top:4px;color:#d6def0}
+.turnend-note{background:#2c2412;border:1px solid #6b5320;color:#ffd99a;border-radius:8px;padding:6px 12px;margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}
 </style>
 </head>
 <body>
@@ -1888,6 +1892,9 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       rebuildQueued = false;
       if (!bt.room) return;
       bt.state = DMBattle.replay(bt.room.meta, nameOf, bt.actions, infoOf);
+      // 入室直後に届く過去の操作には案内を出さない
+      if (Date.now() - bt.enteredAt < 1500) bt.hintSeen = bt.actions.length;
+      for (; bt.hintSeen < bt.actions.length; bt.hintSeen++) { try { hintsFromAction(bt.actions[bt.hintSeen]); } catch (e) { console.warn(e); } }
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
       if (ui.tab === 'battle') { closeMenu(); render(); }
     }, 16);
@@ -1912,6 +1919,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   }
   function enterRoom(r) {
     bt.room = r; bt.actions = []; bt.state = DMBattle.replay(r.meta, nameOf, []); bt.players = {}; bt.pick = null; bt.modal = null;
+    bt.hints = []; bt.hintSeen = 0; bt.enteredAt = Date.now(); bt.lastAttack = null;
     const qs = new URLSearchParams(location.search); qs.set('room', r.code);
     history.replaceState(null, '', '?' + qs);
     r.onPlayers((p) => { bt.players = p; if (ui.tab === 'battle') render(); });
@@ -2175,6 +2183,116 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       } else body = h('div.note', null, `${dp.name} が S・トリガーを使うか選んでいます…`);
     }
     return h('div.pending-panel', null, head, body);
+  }
+
+  // ---------- カードごとの注意と効果の案内（B-2・B-3・C） ----------
+  // 効果テキストの1行ずつを「いつ処理するか（タイミング）」と「使える操作（道具）」に分ける。処理そのものはプレイヤーが行う。
+  const TIMING = {
+    enter: /出た時|出たとき|出した時|出したとき/,
+    attack: /攻撃する時|攻撃するとき/,
+    blocked: /ブロックされた時|ブロックされたとき/,
+    unblocked: /ブロックされなかった/,
+    block: /ブロックした時|ブロックしたとき/,
+    destroyed: /破壊された時|破壊されたとき|破壊される時|破壊されるとき|墓地に置かれる/,
+    myTurnStart: /自分のターンのはじめに|各ターンのはじめに/,
+    oppTurnStart: /相手のターンのはじめに|各ターンのはじめに/,
+    turnEnd: /ターンの終わりに/,
+  };
+  const TIMING_LABEL = { enter: 'バトルゾーンに出た時', cast: '呪文', attack: '攻撃する時', blocked: 'ブロックされた時', unblocked: 'ブロックされなかった時', block: 'ブロックした時', destroyed: '破壊された時', myTurnStart: '自分のターンのはじめ', oppTurnStart: '相手のターンのはじめ' };
+  const KEYWORD_LINE = /^(ブロッカー|スピードアタッカー|スレイヤー|W・ブレイカー|T・ブレイカー|S・トリガー|パワーアタッカー|進化|マナ武装)/;
+  const num = (m, i, d = 1) => (m && m[i] ? parseInt(m[i], 10) : d);
+
+  /** 効果テキストの1行から、案内に出す操作ボタンを作る */
+  function toolsFor(line) {
+    const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
+    const tools = [];
+    let m;
+    if ((m = line.match(/相手の手札(?:を|から)(?:カードを)?(\d+)?枚?見ないで選/))) tools.push([`相手の手札を見ないで${num(m, 1)}枚捨てさせる`, () => send({ t: 'randomDiscard', target: opp, n: num(m, 1) })]);
+    else if (/相手の手札を見/.test(line)) tools.push(['相手の手札を見る（選んで捨てさせる）', () => { send({ t: 'peekHand', target: opp }); bt.modal = { kind: 'oppHand', uid: opp }; render(); }]);
+    if (/相手は自身の手札をすべて捨て|相手の手札をすべて捨て/.test(line)) tools.push(['相手の手札をすべて捨てさせる', () => send({ t: 'discardAll', target: opp })]);
+    if ((m = line.match(/山札の上から(\d+)枚を見/)) && !/相手の山札/.test(line)) tools.push([`山札の上から${m[1]}枚を見る`, () => { const n = +m[1]; send({ t: 'look', n }); bt.modal = { kind: 'deckTop', ks: s.players[me].deck.slice(0, n).map((c) => c.k) }; render(); }]);
+    else if (/自分の山札を見|自分の山札から|自分または相手の山札を見/.test(line)) tools.push(['自分の山札を見る', () => { send({ t: 'look' }); bt.modal = { kind: 'deck' }; render(); }]);
+    if ((m = line.match(/山札の上から(\d+)枚(?:目)?を表向き/))) tools.push([`山札の上から${m[1]}枚を表向きにする`, () => send({ t: 'revealTop', n: +m[1] })]);
+    else if (/出るまで/.test(line) && /表向き|見せ/.test(line)) tools.push(['山札の上から1枚を表向きにする', () => send({ t: 'revealTop', n: 1 })]);
+    if ((m = line.match(/カードを(\d+)枚(まで)?引/))) {
+      const n = +m[1];
+      if (m[2]) for (let i = 1; i <= n; i++) tools.push([`${i}枚ドロー`, () => send({ t: 'draw', n: i })]);
+      else tools.push([`${n}枚ドロー`, () => send({ t: 'draw', n })]);
+    } else if (/カードを1枚引/.test(line)) tools.push(['1枚ドロー', () => send({ t: 'draw', n: 1 })]);
+    if (/山札の上から.*シールドに加え/.test(line)) { m = line.match(/山札の上から(\d+)枚/); const n = num(m, 1); tools.push([`山札の上から${n}枚をシールドへ`, () => send({ t: 'deckTop', to: 'shield', n })]); }
+    if (/山札の上から.*マナゾーンに置/.test(line) && !/相手の山札/.test(line)) { m = line.match(/山札の上から(\d+)枚/); const n = num(m, 1); tools.push([`山札の上から${n}枚をマナゾーンへ`, () => send({ t: 'deckTop', to: 'mana', n })]); }
+    if (/相手の山札の上から1枚目/.test(line)) tools.push(['相手の山札の上から1枚を見る', () => { send({ t: 'look', target: opp, n: 1 }); bt.modal = { kind: 'oppDeck', uid: opp, n: 1 }; render(); }]);
+    else if (/相手の山札を見|自分または相手の山札を見/.test(line)) tools.push(['相手の山札を見る', () => { send({ t: 'look', target: opp }); bt.modal = { kind: 'oppDeck', uid: opp }; render(); }]);
+    return tools;
+  }
+
+  /** あるタイミングに処理する行（呪文は能力の行すべて） */
+  function linesAt(c, timing) {
+    const lines = c.text.filter((t) => !KEYWORD_LINE.test(t));
+    if (timing === 'cast') return lines;
+    return lines.filter((t) => TIMING[timing].test(t));
+  }
+
+  /** 案内を1件足す（自分のカードのときだけ。同じカード・タイミングは1件にまとめる） */
+  function addHint(cardId, timing, owner) {
+    if (owner !== bt.net.uid) return;
+    const c = card(cardId);
+    if (!c) return;
+    const lines = linesAt(c, timing);
+    if (!lines.length) return;
+    bt.hints = (bt.hints || []).filter((x) => !(x.cardId === cardId && x.timing === timing));
+    bt.hints.unshift({ id: Math.random().toString(36).slice(2), cardId, timing, lines });
+    bt.hints = bt.hints.slice(0, 6);
+  }
+
+  /** 新しく届いた操作から、案内を出すべき出来事を拾う */
+  function hintsFromAction(a) {
+    const s = bt.state;
+    const idOf = (k) => { const f = DMBattle.find(s, k); return f ? f.card.id : null; };
+    const ownerOf = (k) => { const f = DMBattle.find(s, k); return f ? f.p : null; };
+    if (a.t === 'move' && a.as === 'cast') addHint(idOf(a.k), 'cast', a.by);
+    else if ((a.t === 'move' && a.to === 'battle') || a.t === 'evolve') addHint(idOf(a.k), 'enter', ownerOf(a.k));
+    if (a.t === 'trigger' && a.use) { const id = idOf(a.k); if (id) addHint(id, card(id).type === '呪文' ? 'cast' : 'enter', a.by); }
+    if (a.t === 'attack') { bt.lastAttack = { k: a.k, by: a.by }; addHint(idOf(a.k), 'attack', a.by); }
+    if (a.t === 'block' && bt.lastAttack) {
+      if (a.k) { addHint(idOf(a.k), 'block', a.by); addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by); }
+      else addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by);
+    }
+    const destroyed = a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : [];
+    for (const k of destroyed) addHint(idOf(k), 'destroyed', ownerOf(k));
+    if (a.t === 'end' || a.t === 'extraTurn') {
+      const act = s.active;
+      for (const u of s.order) for (const c of s.players[u].battle) addHint(c.id, u === act ? 'myTurnStart' : 'oppTurnStart', u);
+    }
+  }
+
+  function hintsPanel() {
+    const list = bt.hints || [];
+    if (!list.length) return null;
+    const close = (id) => { bt.hints = bt.hints.filter((x) => x.id !== id); render(); };
+    return h('div.hints-panel', null,
+      h('div.row', { style: 'justify-content:space-between' }, h('b', null, '📋 効果の案内（あなたの画面だけ）'),
+        h('button.btn.mini-btn', { onclick: () => { bt.hints = []; render(); } }, 'すべて閉じる')),
+      list.map((x) => {
+        const c = card(x.cardId);
+        return h('div.hint', { style: civStyle(c) },
+          h('div.row', { style: 'justify-content:space-between' },
+            h('span', null, h('b', { 'data-cid': c.id }, `「${c.name}」`), h('span.chip', { style: 'margin-left:6px' }, TIMING_LABEL[x.timing] || '')),
+            h('button.mini', { onclick: () => close(x.id), title: '閉じる' }, '×')),
+          x.lines.map((t) => {
+            const tools = toolsFor(t);
+            return h('div.hint-line', null, h('span', null, t), tools.length ? h('div.row', { style: 'gap:4px;margin-top:3px' }, tools.map(([label, fn]) => h('button.btn.mini-btn', { onclick: fn }, label))) : null);
+          }));
+      }));
+  }
+
+  /** 自分のターン中、「ターンの終わりに」の能力を持つカードがあれば、ターン終了ボタンの近くに注意を出す */
+  function turnEndReminder() {
+    const s = bt.state, me = bt.net.uid;
+    if (s.active !== me || s.winner) return null;
+    const cards = s.players[me].battle.flatMap((c) => [c, ...c.gears]).map((c) => card(c.id)).filter((c) => linesAt(c, 'turnEnd').length);
+    if (!cards.length) return null;
+    return h('div.turnend-note', null, '⏰ ターンの終わりに処理：', cards.map((c) => h('span.chip', { 'data-cid': c.id, title: linesAt(c, 'turnEnd').join('\n') }, c.name)));
   }
 
   function menuHand(e, c) {
@@ -2551,7 +2669,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       : h('div.panel.note', null, '2人が着席すると対戦が始まります');
     const logPanel = h('div.panel.log-panel', null, chatIn, h('div.battle-log', null, renderLog(s, me)));
     if (bt.modal) battleModal();
-    return [header, resultPanel, seatPanel, pickBar, controls, pendingPanel(), h('div.table-wrap', null, board, logPanel)];
+    return [header, resultPanel, seatPanel, pickBar, controls, turnEndReminder(), pendingPanel(), hintsPanel(), h('div.table-wrap', null, board, logPanel)];
   }
 
   // ---------- 描画 ----------

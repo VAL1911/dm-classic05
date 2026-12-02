@@ -244,3 +244,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .battle-log .win{color:#ffd56b;font-weight:700}
 .result-panel{border-color:var(--accent);background:#2a2412}
 .result-title{font-size:20px;font-weight:700;color:var(--accent)}
+.hints-panel{background:#14213a;border:1px solid #3f5f9c;border-radius:8px;padding:8px 12px;margin-bottom:10px;display:flex;flex-direction:column;gap:6px}
+.hint{border-left:4px solid var(--civ);background:var(--panel2);border-radius:6px;padding:6px 8px}
+.hint-line{font-size:12px;margin-top:4px;color:#d6def0}
+.turnend-note{background:#2c2412;border:1px solid #6b5320;color:#ffd99a;border-radius:8px;padding:6px 12px;margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}
