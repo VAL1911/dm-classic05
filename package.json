@@ -5,6 +5,7 @@
   "scripts": {
     "build": "node tools/build-cards.js && node tools/build-html.js",
     "build:html": "node tools/build-html.js",
+    "coverage": "node tools/effects-coverage.js",
     "test": "node --test tests/*.test.js",
     "test:e2e": "node tests/e2e.js"
   },

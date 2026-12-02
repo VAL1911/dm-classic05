@@ -200,3 +200,17 @@ test('クラシック05の制限：制限カードは1枚、お助けカード�
   assert.strictEqual(s.order.length, 0);
   B.setRegulation({ restricted: [], helper: [] });
 });
+
+test('効果の分類（src/effects.js）：代表的な行', () => {
+  require(path.join(__dirname, '../src/effects.js'));
+  const E = globalThis.DMEffects;
+  const at = (name, i = 0) => { const c = byName(name); return E.classifyCard(c).lines.filter((l) => l.kind === 'ability')[i]; };
+  let l = at('汽車男');
+  assert.strictEqual(l.timing, 'enter'); assert.deepStrictEqual(l.effects.map((e) => e.type), ['randomDiscard']); assert.strictEqual(E.automation(l), 'simple');
+  l = at('青銅の鎧');
+  assert.strictEqual(l.timing, 'enter'); assert.ok(l.effects.some((e) => e.type === 'deckToMana'));
+  l = at('デーモン・ハンド');
+  assert.strictEqual(l.timing, 'spell'); assert.ok(l.effects.some((e) => e.type === 'destroy'));
+  l = at('アクア・ガード');
+  assert.strictEqual(l.timing, 'static'); assert.ok(l.effects.some((e) => e.type === 'cannotAttack'));
+});

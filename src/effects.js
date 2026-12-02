@@ -1,0 +1,169 @@
+/*
+ * カードの効果テキストの分類（純粋関数）。効果の案内・網羅状況の集計・今後の自動処理で共用する。
+ *
+ * classifyLine(text, info) → {
+ *   kind:    'keyword'（キーワード能力の行）| 'mechanic'（能力の説明・前置きの行）| 'ability'（処理する能力）
+ *   prefix:  'TT'|'SS'|'WS'|'MM'|'SV'|'AC'|'TR'|null   能力の種類を表す前置き
+ *   timing:  いつ処理するか（TIMINGS のキー）。分からなければ null
+ *   effects: [{ type, n?, who?, opt? }]                何をするか（EFFECTS のキー）。読み取れたものだけ
+ *   optional: 「〜てもよい」を含む
+ *   conditional: 「〜なら」「〜場合」などの条件を含む
+ * }
+ * classifyCard(info) → { lines: [...上の結果と text], ... }
+ *
+ * 言い回しから読み取るだけなので漏れや誤りがありうる。カードごとの補正は今後 data/card-effects.json で行う。
+ */
+(function (root) {
+  'use strict';
+
+  const KEYWORD = /^(ブロッカー|スピードアタッカー|スレイヤー|W・ブレイカー|T・ブレイカー|S・トリガー|パワーアタッカー|進化|マナ武装)/;
+  /** 能力の説明・前置きだけの行（それ自体は処理しない） */
+  const MECHANIC = [
+    /^(サイレントスキル|ウェーブストライカー|メタモーフ|チャージャー|アクセル|ターボラッシュ)(（.*）)?$/,
+    /^サバイバー（/, /^サバイバー$/,
+    /^このクリーチャーで攻撃するかわりに、タップして次のTT能力を使ってもよい。?$/,
+    /^このクリーチャーで攻撃する代わりに、タップして次のTT能力を使ってもよい。?$/,
+  ];
+
+  /** いつ処理するか（上から順に判定。最初に当てはまったもの） */
+  const TIMINGS = [
+    ['onShieldBreak', /シールドをブレイクした時|シールドをブレイクしたとき|シールドをブレイクする時|シールドをブレイクするとき/],
+    ['blocked', /ブロックされた時|ブロックされたとき|ブロックされた場合/],
+    ['unblocked', /ブロックされなかった/],
+    ['block', /ブロックした時|ブロックしたとき|ブロックのためにタップした/],
+    ['attacked', /攻撃された時|攻撃されたとき/],
+    ['attack', /攻撃する時|攻撃するとき|攻撃した時|攻撃したとき/],
+    ['battle', /バトルする時|バトルするとき|バトルに勝った|バトルに負けた/],
+    ['destroyed', /破壊された時|破壊されたとき|破壊される時|破壊されるとき|墓地に置かれる/],
+    ['leave', /バトルゾーンを離れ|離れた時|離れたとき/],
+    ['otherEnter', /他のクリーチャーがバトルゾーンに出た時|他のクリーチャーをバトルゾーンに出した時|自分の他のクリーチャーをバトルゾーンに出した時/],
+    ['enter', /出た時|出たとき|出した時|出したとき/],
+    ['myTurnStart', /自分のターンのはじめに|各ターンのはじめに/],
+    ['oppTurnStart', /相手のターンのはじめに/],
+    ['turnEnd', /ターンの終わりに|ターンが終わるとき|ターンが終わる時/],
+    ['oppCast', /相手が呪文を唱えた|相手が呪文を唱える/],
+    ['discarded', /捨てられた時|捨てられたとき|手札から捨てられ/],
+  ];
+  const TIMING_LABEL = {
+    enter: 'バトルゾーンに出た時', otherEnter: 'ほかのクリーチャーが出た時', spell: '呪文', tapAbility: 'TT（タップして使う）', silentSkill: 'SS（ターンのはじめ）',
+    attack: '攻撃する時', attacked: '攻撃された時', blocked: 'ブロックされた時', unblocked: 'ブロックされなかった時', block: 'ブロックした時',
+    battle: 'バトルする時', onShieldBreak: 'シールドをブレイクした時', destroyed: '破壊された時', leave: 'バトルゾーンを離れる時',
+    myTurnStart: '自分のターンのはじめ', oppTurnStart: '相手のターンのはじめ', turnEnd: 'ターンの終わり', oppCast: '相手が呪文を唱えた時', discarded: '捨てられた時',
+    static: '常在（いつも効いている）',
+  };
+
+  /** 何をするか。[種類, 正規表現, 数値を取る位置] */
+  const EFFECTS = [
+    ['manaToGrave', /マナゾーンから.*墓地に置|マナゾーンからカードを.*墓地|マナゾーンから.*選び、.*墓地/],
+    ['shieldToGrave', /シールドを.*(?:選び|選んで)、?.*墓地に置/],
+    ['toDeckTop', /山札の(?:一番)?上に置/],
+    ['toShieldNew', /新しいシールドとして|シールドゾーンに置|シールド化|(?:裏向きにして|裏向きのまま)自分のシールドに加え/],
+    ['randomDiscard', /相手の手札(?:を|から)(?:カードを)?([0-9]+)?枚?見ないで選/, 1],
+    ['peekDiscard', /相手の手札を見/],
+    ['oppDiscardAll', /相手は自身の手札をすべて捨て|相手の手札をすべて捨て|各プレイヤーは.*手札をすべて捨て/],
+    ['oppChooseDiscard', /相手は自身の手札を([0-9]+)枚選び、捨て|相手は自分自身の手札を([0-9]+)枚選び/, 1],
+    ['selfDiscard', /自分の手札を([0-9]+)?枚?(?:選び、|選んで)?捨て/, 1],
+    ['topLook', /自分の山札の上から([0-9]+)枚を見/, 1],
+    ['revealTop', /山札の上から([0-9]+)枚(?:目)?を表向き|山札の上から.*出るまで.*表向き|表向きにする。.*出るまで|上から([0-9]+)枚を.*(?:見せる|公開)/, 1],
+    ['search', /自分の山札を見|自分の山札から|自分または相手の山札を見/],
+    ['oppDeck', /相手の山札/],
+    ['draw', /カードを([0-9]+)枚(?:まで)?引|枚数のカードを引|カードを引/, 1],
+    ['deckToShield', /山札の上から.*シールドに加え/],
+    ['deckToMana', /山札の上から.*マナゾーンに置/],
+    ['deckToGrave', /山札の上から.*墓地に置/],
+    ['shieldPeek', /シールドを([0-9]+)?枚?(?:まで)?(?:選んで)?見/],
+    ['shieldToHand', /シールドを.*手札に加え/],
+    ['handToShield', /手札を.*シールドに加え|手札から.*シールドに加え/],
+    ['graveToHand', /墓地から.*手札に戻|墓地にある.*手札に戻/],
+    ['graveToBattle', /墓地から.*バトルゾーンに出/],
+    ['manaToHand', /マナゾーンから.*手札に戻|マナゾーンにある.*手札に戻/],
+    ['bounce', /手札に戻す|手札に戻し/],
+    ['toMana', /マナゾーンに置|マナゾーンに送/],
+    ['destroy', /破壊する|破壊し/],
+    ['tap', /(?<!アン)タップする|(?<!アン)タップし(?!て次の)/],
+    ['untap', /アンタップする|アンタップし/],
+    ['powerUp', /パワー(?:は|を)?(?:それぞれ)?(?:攻撃中)?\+([0-9]+)/, 1],
+    ['powerDown', /パワーは?[−-]([0-9]+)/, 1],
+    ['grantKeyword', /「[^」]+」を(?:得る|与える)/],
+    ['cannotAttack', /攻撃(?:することが)?できない/],
+    ['cannotBlock', /ブロックでき(?:ない|ず)/],
+    ['unblockable', /ブロックされない/],
+    ['mustAttack', /可能であれば.*攻撃する/],
+    ['extraBreak', /シールドをさらに|ブレイクするシールドの数/],
+    ['breakShield', /シールドを([0-9]+)枚ブレイク/, 1],
+    ['costReduce', /コストを([0-9]+)?少なく|召喚コストを/, 1],
+    ['freeCast', /コストを支払わずに/],
+    ['replaceDestroy', /破壊されるかわりに|破壊される時、.*かわりに|墓地に置くかわりに/],
+    ['extraTurn', /自分のターンを追加/],
+    ['lose', /ゲームに負ける/],
+    ['returnToDeck', /山札の(?:一番)?下に|山札に戻/],
+    ['shuffle', /シャッフル/],
+    ['battleOrder', /バトルさせる/],
+    ['summon', /バトルゾーンに出す|バトルゾーンに出して/],
+    ['toGrave', /墓地に置く|墓地に置き/],
+    ['attackUntapped', /タップされていない.*攻撃できる|タップされてない.*攻撃できる|アンタップしている.*攻撃できる|タップされていなくても攻撃できる/],
+  ];
+  /** 自動処理しやすい効果（対象を選んでもらえば機械的に処理できる） */
+  const SIMPLE = new Set(['manaToGrave', 'shieldToGrave', 'toDeckTop', 'toShieldNew', 'toGrave', 'randomDiscard', 'peekDiscard', 'oppDiscardAll', 'topLook', 'revealTop', 'search', 'oppDeck', 'draw', 'deckToShield', 'deckToMana', 'deckToGrave',
+    'shieldPeek', 'shieldToHand', 'handToShield', 'graveToHand', 'manaToHand', 'bounce', 'toMana', 'destroy', 'tap', 'untap', 'selfDiscard', 'oppChooseDiscard', 'returnToDeck', 'shuffle', 'summon', 'graveToBattle', 'freeCast', 'extraTurn', 'lose']);
+  /** 常に効いている能力の言い回し（タイミングがないとき） */
+  const STATIC = /できない|されない|得る|与える|パワーは|パワーを|少なく|可能であれば|可能なら|攻撃できる|召喚できる|召喚することができる|選べない|ステルス|クルー・ブレイカー|ブレイクする$|ブレイクする。$|間、|ある限り|かぎり|場合、このクリーチャー|すべて.*は|^(W・ブレイカー|ブロッカー|スレイヤー|パワーアタッカー|スピードアタッカー)/;
+
+  function classifyLine(text, info) {
+    const t = String(text);
+    if (KEYWORD.test(t)) return { kind: 'keyword', prefix: null, timing: null, effects: [] };
+    if (MECHANIC.some((re) => re.test(t))) return { kind: 'mechanic', prefix: null, timing: null, effects: [] };
+    const pm = t.match(/^(TT|SS|WS|MM|SV|AC|TR)\s*[−\-ー]/);
+    const prefix = pm ? pm[1] : null;
+    const body = pm ? t.slice(pm[0].length) : t;
+    let timing = null;
+    for (const [k, re] of TIMINGS) if (re.test(body)) { timing = k; break; }
+    if (!timing && prefix === 'TT') timing = 'tapAbility';
+    if (!timing && prefix === 'SS') timing = 'silentSkill';
+    if (!timing && info && info.type === '呪文') timing = 'spell';
+    if (!timing && info && info.type === 'クロスギア' && /^これをクロスした/.test(body)) timing = 'static';
+    const effects = [];
+    for (const [type, re, gi] of EFFECTS) {
+      const m = body.match(re);
+      if (!m) continue;
+      if (type === 'bounce' && effects.some((e) => e.type === 'graveToHand' || e.type === 'manaToHand')) continue;
+      if (type === 'toMana' && effects.some((e) => e.type === 'deckToMana')) continue;
+      if (type === 'search' && effects.some((e) => e.type === 'topLook')) continue;
+      if (type === 'destroy' && effects.some((e) => e.type === 'replaceDestroy')) continue;
+      if (type === 'tap' && effects.some((e) => e.type === 'untap')) continue;
+      if (type === 'toGrave' && effects.some((e) => /Grave|destroy|Discard|discard/.test(e.type))) continue;
+      if (type === 'shieldPeek' && effects.some((e) => e.type === 'shieldToHand' || e.type === 'shieldToGrave')) continue;
+      const e = { type };
+      if (gi) { const v = m.slice(1).find((x) => x != null); if (v) e.n = +v; }
+      effects.push(e);
+    }
+    if (!timing && effects.length && STATIC.test(body)) timing = 'static';
+    if (!timing && !effects.length && STATIC.test(body)) timing = 'static';
+    return {
+      kind: 'ability', prefix, timing, effects,
+      optional: /てもよい|てよい/.test(body),
+      conditional: /なら|場合|時に限り|あれば|なければ|かわりに|代わりに|以外/.test(body),
+    };
+  }
+
+  function classifyCard(info) {
+    return { id: info.id, name: info.name, lines: info.text.map((t) => ({ text: t, ...classifyLine(t, info) })) };
+  }
+
+  /**
+   * 自動処理のしやすさ：
+   *   'simple'  タイミングが分かり、効果がすべて SIMPLE で、条件がない
+   *   'partial' タイミングは分かり、効果を1つ以上読み取れたが、条件付きか難しい効果を含む
+   *   'static'  常に効いている能力（自動処理するなら盤面の計算に組み込む）
+   *   'manual'  タイミングか効果が読み取れない
+   */
+  function automation(line) {
+    if (line.kind !== 'ability') return null;
+    if (line.timing === 'static') return 'static';
+    if (!line.timing || !line.effects.length) return 'manual';
+    if (!line.conditional && line.effects.every((e) => SIMPLE.has(e.type))) return 'simple';
+    return 'partial';
+  }
+
+  root.DMEffects = { classifyLine, classifyCard, automation, TIMINGS, TIMING_LABEL, EFFECTS, SIMPLE };
+})(typeof window !== 'undefined' ? window : globalThis);
