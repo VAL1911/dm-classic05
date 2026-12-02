@@ -3440,11 +3440,11 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     return plans.length > 0 && plans.every((p) => p && p.auto);
   }
   const immediateOn = () => localStorage.getItem('dm-auto-immediate') !== 'off';
-  /** 処理待ちが1件だけで、選ぶもののない効果なら、そのまま処理する（同時に複数あるときは順番を選べるように残す） */
+  /** 処理待ちがすべて選ぶもののない効果なら、積んだ順（同じカードはテキスト順）にそのまま処理する。1つでも選ぶものがあれば、順番を選べるように残す */
   async function runImmediate() {
     if (!immediateOn() || !autoOn() || bt.effBusy || bt.immediateBusy) return;
     const q = bt.effQueue || [];
-    if (q.length !== 1 || !isImmediate(q[0])) return;
+    if (!q.length || !q.every(isImmediate)) return;
     const item = q[0], c = card(item.cardId);
     bt.immediateBusy = true;
     try {
