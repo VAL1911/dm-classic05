@@ -45,13 +45,19 @@ function serve() {
     await A.click('#tabs button:has-text("所持リスト")');
     check(await A.locator('.cards .card').count() >= 47, '所持リストに開封分とパック以外が並ぶ');
     await A.click('#tabs button:has-text("デッキ")');
+    check(await A.locator('.deck-item .chip.starter').count() === 4, '構築済みデッキ4つが最初から入っている');
+    await A.click('.deck-item:has-text("DMC-08") button:has-text("削除")'); await A.click('#modal button:has-text("削除する")'); await A.reload(); await A.click('#tabs button:has-text("デッキ")');
+    check(await A.locator('.deck-item .chip.starter').count() === 3, '構築済みデッキを削除でき、開き直しても戻らない');
+    await A.click('#tabs button:has-text("集計・データ")'); await A.click('button:has-text("所持・履歴・集計をリセット")'); await A.click('#modal button:has-text("リセットする")');
+    await A.click('#tabs button:has-text("デッキ")');
+    check(await A.locator('.deck-item .chip.starter').count() === 4, 'リセットすると構築済みデッキがまた入る');
     await A.click('button:has-text("新しいデッキを作る")');
     const tiles = A.locator('.deck-edit .cards .card');
     for (let i = 0; i < 10; i++) for (let k = 0; k < 4; k++) await tiles.nth(i).click();
     await A.fill('input[data-keep=deckname]', 'テスト'); await A.click('.deck-side .save-btn'); await A.waitForTimeout(200);
     if (await A.isVisible('#modal.on')) await A.click('#modal button:has-text("このまま保存")');
     await A.waitForTimeout(200);
-    check(await A.locator('.deck-item').count() === 1, 'デッキを保存できる');
+    check(await A.locator('.deck-item').count() === 5, 'デッキを保存できる（構築済み4つ＋作ったデッキ）');
     await A.click('.seg button:has-text("デッキレシピ")');
     check(await A.locator('.deck-item').count() === 1, 'デッキ保存時にレシピにも登録される');
 

@@ -8,7 +8,8 @@
  *   collection: { [cardId]: 枚数 },
  *   stats: { packs, boxes, cards },
  *   history: [ { id, at(ISO), set, mode: "single"|"loose"|"box", packs: [[cardId,...], ...] } ]  … 新しい順・最大 HISTORY_MAX 件
- *   decks: [ { id, name, cards: { [初収録カードId]: 枚数 }, recipeId?, createdAt, updatedAt } ]
+ *   decks: [ { id, name, cards: { [初収録カードId]: 枚数 }, recipeId?, starter?: 構築済みの番号, createdAt, updatedAt } ]
+ *   starterSeeded: 初期デッキを入れたら true（ないときは開いたときに入れる）
  * }
  *
  * デッキレシピは所持データとは別に保存する（リセットや所持データのJSON読み込みでは消えない）
@@ -33,6 +34,7 @@
     e.stats = Object.assign(e.stats, d.stats || {});
     e.history = Array.isArray(d.history) ? d.history.slice(0, HISTORY_MAX) : [];
     e.decks = Array.isArray(d.decks) ? d.decks.filter((x) => x && x.id && x.cards && typeof x.cards === 'object') : [];
+    if (d.starterSeeded) e.starterSeeded = true; // 初期デッキ（構築済み）を入れたか。リセットすると消えて、また入る
     return e;
   }
 
@@ -74,7 +76,7 @@
       save(d) {
         // 同じドキュメントへの書き込みは1つずつ
         chain = chain.then(async () => {
-          await colDoc.set({ format: d.format, version: d.version, collection: d.collection, stats: d.stats, decks: d.decks });
+          await colDoc.set({ format: d.format, version: d.version, collection: d.collection, stats: d.stats, decks: d.decks, starterSeeded: !!d.starterSeeded });
           await histDoc.set({ items: d.history });
         });
         return chain;

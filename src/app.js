@@ -3,6 +3,18 @@
   'use strict';
   const CARDS = JSON.parse(document.getElementById('data-cards').textContent);
   const SETS = JSON.parse(document.getElementById('data-sets').textContent);
+  const STARTER = JSON.parse(document.getElementById('data-starter').textContent).decks;
+  /**
+   * 初期デッキ（構築済みデッキ DMC-05〜08）を入れる。まだ入れていないデータ（初回・リセット後）のときだけ。
+   * 削除したデッキは、リセットするまで戻らない
+   */
+  function seedStarterDecks() {
+    if (data.starterSeeded) return false;
+    const now = Date.now();
+    for (const d of STARTER) if (!data.decks.some((x) => x.id === d.id)) data.decks.push({ id: d.id, name: d.name, cards: { ...d.cards }, starter: d.code, createdAt: now, updatedAt: now });
+    data.starterSeeded = true;
+    return true;
+  }
   const engine = DMEngine.createEngine(CARDS, SETS);
   const RAR_ORDER = ['SR', 'VR', 'R', 'UC', 'C']; // パックの封入レアリティ
   const CARD_RAR_ORDER = [...RAR_ORDER, 'P'];   // 表示・並べ替え用（P = プロモ）
@@ -38,6 +50,7 @@
   let store = DMStorage.localStore();
   let data = await store.load();
   let recipes = await store.loadRecipes(); // デッキレシピ（所持データとは別保存）
+  if (seedStarterDecks()) await store.save(data);
   const ui = {
     tab: 'open', set: SETS.sets[0].id, mode: 'single', looseN: 5,
     current: null, revealed: 0, // 開封中の結果
@@ -56,7 +69,8 @@
     if (!cloud.stats.cards && data.stats.cards) { await s.save(data); } else data = cloud;
     const cr = await s.loadRecipes();
     if (!cr.length && recipes.length) await s.saveRecipes(recipes); else recipes = cr;
-    store = s; setSaveState('保存先: アカウント（どの端末でも同じ所持リスト）'); render();
+    store = s; if (seedStarterDecks()) persist();
+    setSaveState('保存先: アカウント（どの端末でも同じ所持リスト）'); render();
   });
   async function persistRecipes() {
     try { await store.saveRecipes(recipes); } catch (e) { toast('レシピの保存に失敗しました'); console.error(e); }
@@ -411,7 +425,7 @@
       const d = JSON.parse(t);
       if (d.format !== 'dm-pack-sim') throw new Error('format');
       if (!(await askConfirm('今の所持リスト・履歴・デッキを、読み込んだファイルの内容で置き換えます（デッキレシピはそのまま残ります）。', '置き換える'))) return;
-      data = DMStorage.normalize(d); persist(); render(); toast('読み込みました');
+      data = DMStorage.normalize(d); seedStarterDecks(); persist(); render(); toast('読み込みました');
     }).catch(() => toast('このファイルは読み込めません')).finally(() => { e.target.value = ''; });
   }
   async function resetAll(withRecipes) {
@@ -419,7 +433,7 @@
       ? `所持リスト・履歴・集計・デッキに加えて、デッキレシピ（${recipes.length}個）もすべて消します。元に戻せません。`
       : '所持リスト・履歴・集計・デッキを消します。デッキレシピは残るので、あとからデッキを作り直せます。元に戻せません。';
     if (!(await askConfirm(msg, withRecipes ? 'すべて消す' : 'リセットする'))) return;
-    data = DMStorage.emptyData(); ui.current = null; ui.deck = null; persist();
+    data = DMStorage.emptyData(); seedStarterDecks(); ui.current = null; ui.deck = null; persist();
     if (withRecipes) { recipes = []; persistRecipes(); }
     render(); toast('リセットしました');
   }
@@ -554,7 +568,7 @@
 
   function renderDeckList() {
     const del = async (d) => {
-      if (!(await askConfirm(`デッキ「${d.name}」を削除します。元に戻せません（デッキレシピは残ります）。`, '削除する'))) return;
+      if (!(await askConfirm(`デッキ「${d.name}」を削除します。元に戻せません（デッキレシピは残ります）。` + (d.starter ? '\n構築済みデッキは、「集計・データ」タブでリセットするとまた入ります。' : ''), '削除する'))) return;
       data.decks = data.decks.filter((x) => x.id !== d.id); persist(); render(); toast('削除しました');
     };
     return h('div.panel', null,
@@ -566,7 +580,8 @@
         return h('div.deck-item', null,
           h('div', null,
             h('b', null, d.name || '（名前なし）'),
-            h('div.row', { style: 'gap:6px;margin-top:4px' }, countChip(d), unownedBadge(d), civChips(d),
+            h('div.row', { style: 'gap:6px;margin-top:4px' }, d.starter ? h('span.chip.starter', { title: '最初から入っている構築済みデッキ。削除しても、リセットするとまた入ります' }, '構築済みデッキ') : null,
+              countChip(d), unownedBadge(d), civChips(d),
               r ? h('span.chip', { title: 'このデッキがつながっているデッキレシピ' }, '📄 ' + r.name) : null)),
           h('div.row', { style: 'gap:6px' },
             h('button.btn', { onclick: () => openEditor('deck', d) }, '編集'), h('button.btn', { onclick: () => openEditor('deck', d, true) }, '複製'),
@@ -631,7 +646,7 @@
       }
       const now = Date.now();
       const x = d.id && data.decks.find((y) => y.id === d.id);
-      if (x) Object.assign(x, { name, cards: cleanCards(d.cards), recipeId, updatedAt: now });
+      if (x) { Object.assign(x, { name, cards: cleanCards(d.cards), recipeId, updatedAt: now }); delete x.starter; } // 編集したら構築済みの印は外す
       else data.decks.push({ id: newId('d'), name, cards: cleanCards(d.cards), recipeId, createdAt: now, updatedAt: now });
       persist();
       finish('decks', (total === DECK_SIZE ? '保存しました' : `保存しました（${total}/${DECK_SIZE}枚）`) + (d.toRecipe ? '（デッキレシピにも保存）' : ''));
