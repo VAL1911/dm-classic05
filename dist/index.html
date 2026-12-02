@@ -629,7 +629,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     filter: { set: '', civ: '', rarity: '', type: '', cost: '', q: '', owned: 'owned', sort: 'no' },
     deck: null, // 編集中のデッキ／レシピの下書き（保存するまで反映しない）
     deckView: 'decks', // デッキタブの表示: decks | recipes
-    deckFilter: { civ: '', cost: '', type: '', q: '', owned: '' },
+    deckFilter: { civ: '', cost: '', type: '', q: '', owned: '', sort: 'no' },
   };
   if (new URLSearchParams(location.search).get('room')) ui.tab = 'battle';
   function setSaveState(t) { $('#save-state').textContent = t; }
@@ -743,6 +743,19 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   for (const k in PRINTS) PRINTS[k].sort((a, b) => (a.id < b.id ? -1 : 1));
   const printsOf = (c) => PRINTS[rootOf(c)];
   const ORIGINALS = CARDS.cards.filter((c) => !c.reprintOf);
+  /** 並び順。どれもカード番号を第2キーにする（初期はカード番号順） */
+  const byNo = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const powerOf = (c) => parseInt(c.power || '-1', 10); // パワーなし（呪文など）は最後
+  /** 文明順：光→水→闇→火→自然の単色、そのあと多色（1色目→2色目の順） */
+  const civKey = (c) => (c.civ.length > 1 ? 100 : 0) + c.civ.reduce((k, cv) => k * 10 + CIVS.indexOf(cv), 0);
+  const CARD_SORTS = {
+    no: () => 0,
+    cost: (a, b) => a.cost - b.cost,
+    civ: (a, b) => civKey(a) - civKey(b),
+    power: (a, b) => powerOf(b) - powerOf(a),
+  };
+  const SORT_OPTIONS = [['no', 'カード番号'], ['cost', 'コスト順'], ['civ', '文明順'], ['power', 'パワー順']];
+  const cardSorter = (key) => { const f = CARD_SORTS[key] || CARD_SORTS.no; return (a, b) => f(a, b) || byNo(a, b); };
   /** 所持枚数（再録は初収録・再録をまとめた累計） */
   const groupCount = (c) => printsOf(c).reduce((a, p) => a + ownedCount(p), 0);
   const sortPack = (ids) => ids.slice().sort((a, b) => RAR_ORDER.indexOf(card(b).rarity) - RAR_ORDER.indexOf(card(a).rarity));
@@ -861,7 +874,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       sel('type', 'タイプ', [['', 'すべて'], ...[...new Set(CARDS.cards.map((c) => c.type))].map((t) => [t, t])]),
       sel('cost', 'コスト', [['', 'すべて'], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)]), ['8+', '8以上']]),
       sel('owned', '表示', [['owned', '所持カードのみ'], ['all', '未所持も表示'], ['missing', '未所持のみ'], ['dupes', '2枚以上']]),
-      sel('sort', '並び順', [['no', 'カード番号'], ['cost', 'コスト'], ['power', 'パワー'], ['rarity', 'レアリティ'], ['count', '所持数'], ['name', '名前']]),
+      sel('sort', '並び順', [...SORT_OPTIONS, ['rarity', 'レアリティ順'], ['count', '所持数順'], ['name', '名前順']]),
       h('div', null, h('div.label', null, '検索（名前・種族・効果）'),
         h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー', oninput: (e) => { f.q = e.target.value; clearTimeout(renderCollection.t); renderCollection.t = setTimeout(() => { render(); const i = $('input[type=search]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); } })),
     ));
@@ -883,13 +896,12 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       if (q && !(c.name + c.races.join() + c.text.join()).includes(q)) return false;
       return true;
     });
-    const pw = (c) => parseInt(c.power || '-1', 10);
     const cmp = {
-      no: () => 0, cost: (a, b) => a.cost - b.cost, power: (a, b) => pw(b) - pw(a),
+      ...CARD_SORTS,
       rarity: (a, b) => CARD_RAR_ORDER.indexOf(a.rarity) - CARD_RAR_ORDER.indexOf(b.rarity),
       count: (a, b) => groupCount(b) - groupCount(a), name: (a, b) => a.name.localeCompare(b.name, 'ja'),
     }[f.sort];
-    list = list.slice().sort((a, b) => cmp(a, b) || (a.id < b.id ? -1 : 1));
+    list = list.slice().sort((a, b) => cmp(a, b) || byNo(a, b));
     const ownedKinds = ORIGINALS.filter((c) => groupCount(c)).length;
     const ownedTotal = CARDS.cards.reduce((a, c) => a + ownedCount(c), 0);
     return [filters, h('div.panel', null,
@@ -1000,7 +1012,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   const deckTotal = (d) => Object.values(d.cards).reduce((a, n) => a + n, 0);
   /** デッキ（またはレシピ）の中身（初収録カードと枚数）。コスト→番号順 */
   const deckEntries = (d) => Object.entries(d.cards).filter(([id, n]) => n > 0 && card(id))
-    .map(([id, n]) => ({ c: card(id), n })).sort((a, b) => a.c.cost - b.c.cost || (a.c.id < b.c.id ? -1 : 1));
+    .map(([id, n]) => ({ c: card(id), n })).sort((a, b) => byNo(a.c, b.c));
   /** 所持枚数が足りないカード。所持は初収録・再録の合計で数える */
   const deckShortage = (d) => deckEntries(d).filter(({ c, n }) => n > groupCount(c)).map(({ c, n }) => ({ c, n, own: groupCount(c), lack: n - groupCount(c) }));
   const deckLack = (d) => deckShortage(d).reduce((a, x) => a + x.lack, 0);
@@ -1230,7 +1242,8 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       if (f.cost && (f.cost === '8+' ? c.cost < 8 : c.cost !== +f.cost)) return false;
       if (q && !(c.name + c.races.join() + c.text.join()).includes(q)) return false;
       return true;
-    }).sort((a, b) => a.cost - b.cost || (a.id < b.id ? -1 : 1));
+    }).sort(cardSorter(f.sort));
+    const sortEntries = (es) => { const cmp = cardSorter(f.sort); return es.slice().sort((a, b) => cmp(a.c, b.c)); };
     const SHOW = 240;
     const lackOf = Object.fromEntries(deckShortage(d).map((x) => [x.c.id, x]));
     const curve = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => deckEntries(d).filter(({ c }) => (n === 8 ? c.cost >= 8 : c.cost === n)).reduce((a, x) => a + x.n, 0));
@@ -1249,7 +1262,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       h('div.row', { style: 'justify-content:space-between;margin:10px 0 6px' },
         h('b', { class: total === DECK_SIZE ? 'ok-text' : 'warn-text' }, `${total} / ${DECK_SIZE}枚`), unownedBadge(d)),
       h('div.curve', null, curve.map((n, i) => h('div', null, h('i', { style: `height:${Math.round(n / curveMax * 36)}px` }), h('span', null, n), h('small', null, i === 7 ? '8+' : i + 1)))),
-      h('div.deck-rows', null, deckEntries(d).length ? deckEntries(d).map(({ c, n }) => h('div.deck-row', { class: lackOf[c.id] ? 'lack' : '', style: civStyle(c) },
+      h('div.deck-rows', null, deckEntries(d).length ? sortEntries(deckEntries(d)).map(({ c, n }) => h('div.deck-row', { class: lackOf[c.id] ? 'lack' : '', style: civStyle(c) },
         h('span.cost', null, c.cost),
         h('button.link', { onclick: () => showCard(c), title: 'カードの詳細' }, c.name),
         lackOf[c.id] ? h('span.lack-note', { title: '所持枚数が足りません' }, `未所持${lackOf[c.id].lack}`) : null,
@@ -1267,6 +1280,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       sel('civ', '文明', [['', 'すべて'], ...CIVS.map((c) => [c, c + '（多色含む）']), ['multi', '多色のみ']]),
       sel('type', 'タイプ', [['', 'すべて'], ...[...new Set(CARDS.cards.map((c) => c.type))].map((t) => [t, t])]),
       sel('cost', 'コスト', [['', 'すべて'], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)]), ['8+', '8以上']]),
+      sel('sort', '並び順', SORT_OPTIONS),
       h('div', null, h('div.label', null, '検索（名前・種族・効果）'),
         h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー', 'data-keep': 'decksearch', oninput: (e) => { f.q = e.target.value; clearTimeout(renderDeckEditor.t); renderDeckEditor.t = setTimeout(render, 250); } })));
     const pool = h('div.panel', null, filters,
