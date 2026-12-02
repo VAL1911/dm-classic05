@@ -116,10 +116,13 @@
     const pm = t.match(/^(TT|SS|WS|MM|SV|AC|TR)\s*[−\-ー]/);
     const prefix = pm ? pm[1] : null;
     const body = pm ? t.slice(pm[0].length) : t;
-    let timing = null;
-    for (const [k, re] of TIMINGS) if (re.test(body)) { timing = k; break; }
-    if (!timing && prefix === 'TT') timing = 'tapAbility';
-    if (!timing && prefix === 'SS') timing = 'silentSkill';
+    let timing = null, at = -1;
+    for (const [k, re] of TIMINGS) { const m = body.match(re); if (m) { timing = k; at = m.index; break; } }
+    // TT・SS の能力は、文中に「〜時」があっても、使った時に処理する
+    if (prefix === 'TT') timing = 'tapAbility';
+    if (prefix === 'SS') timing = 'silentSkill';
+    // 呪文は、文の途中の「〜時」（このターン、〜する時）ではなく唱えた時に処理する
+    if (info && info.type === '呪文' && timing && at > 0 && !/^この呪文/.test(body)) timing = 'spell';
     if (!timing && info && info.type === '呪文') timing = 'spell';
     if (!timing && info && info.type === 'クロスギア' && /^これをクロスした/.test(body)) timing = 'static';
     const effects = [];

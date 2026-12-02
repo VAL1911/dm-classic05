@@ -400,3 +400,33 @@ test('可能であれば攻撃する・攻撃先の強制・可能であれば�
   assert.strictEqual(B.rules.mustBlock(s, card(le)), true);
   assert.strictEqual(B.rules.mustBlock(s, card(ab)), false);
 });
+
+test('種族を選ぶ効果：ペトローバの種族・ターンをまたぐ一時効果・パワー以下にブロックされない・破壊時に手札へ', () => {
+  const names = ['光器ペトローバ', ...DECK.filter((n) => n !== 'アクア・ガード')];
+  const r = room(names);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm) => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  const card = (k) => B.find(s, k).card;
+  const pt = put(P, '光器ペトローバ'), bol = put(P, 'ボルシャック・ドラゴン'), br = put(O, '青銅の鎧');
+  const base = B.rules.power(s, card(bol));
+  s = r.add(P, 'chooseRace', { k: pt, race: 'アーマード・ドラゴン' });
+  assert.strictEqual(B.rules.power(s, card(bol)), base + 4000, '選んだ種族は+4000');
+  // センチネル・ガードのような「次の自分のターンが始まるまで」
+  s = r.add(P, 'buff', { k: br, kws: ['ブロッカー'], until: s.turn + 1 });
+  assert.strictEqual(B.rules.blocker(s, card(br)), true);
+  s = r.add(P, 'end');
+  assert.strictEqual(B.rules.blocker(s, card(br)), true, '相手のターンも続く');
+  s = r.add(O, 'end');
+  assert.strictEqual(B.rules.blocker(s, card(br)), false, '次の自分のターンには消える');
+  // 夢蒼の剛剣・フル・コマンド
+  s = r.add(P, 'buff', { k: bol, ub: 3000 });
+  assert.strictEqual(B.rules.unblockable(s, card(bol)), 3000);
+  s = r.add(P, 'buff', { k: bol, ubCreature: true });
+  assert.strictEqual(B.rules.unblockable(s, card(bol), card(br)), true, 'クリーチャーを攻撃する時はブロックされない');
+  assert.strictEqual(B.rules.unblockable(s, card(bol), 'player'), 3000);
+  // ポキラ：破壊される時、手札へ
+  s = r.add(P, 'buff', { k: bol, toHand: 'ポキラ' });
+  s = r.add(P, 'move', { k: bol, to: 'grave', as: 'destroy' });
+  assert.strictEqual(B.find(s, bol).zone, 'hand');
+});

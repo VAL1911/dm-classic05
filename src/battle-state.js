@@ -182,7 +182,16 @@
    *   { turn, power, atk(攻撃中の増減), kws:[キーワード], ub(ブロックされない), untapAtk(タップされていないクリーチャーを攻撃できる),
    *     attackable(タップされていなくても攻撃される), anyPlayer(1:攻撃できない効果を無視して相手プレイヤーを攻撃できる 2:召喚酔いも無視), notes:[] }
    */
-  const tmpOf = (s, c) => (c && c.tmp && c.tmp.turn === s.turn ? c.tmp : null);
+  const tmpOf = (s, c) => {
+    const a = c && c.tmp && c.tmp.turn === s.turn ? c.tmp : null;
+    // 「次の自分のターンが始まるまで」のような、ターンをまたぐ一時効果（until のターンまで）
+    const b = c && c.tmpLong && s.turn <= c.tmpLong.until ? c.tmpLong : null;
+    if (!b) return a;
+    if (!a) return b;
+    const out = { ...a, kws: [...a.kws, ...b.kws], notes: [...(a.notes || []), ...(b.notes || [])], power: (a.power || 0) + (b.power || 0), atk: (a.atk || 0) + (b.atk || 0) };
+    for (const f of ['ub', 'untapAtk', 'attackable', 'anyPlayer', 'ubCreature', 'toHand']) out[f] = a[f] || b[f];
+    return out;
+  };
   const tmpKw = (s, c, kwName) => { const t = tmpOf(s, c); return !!t && (t.kws || []).some((k) => k === kwName || k.startsWith(kwName + '+')); };
   /** 「ドラゴン」「火のクリーチャー」「水または闇のクリーチャー」「種族にドラゴンとあるクリーチャー」に vs が合うか */
   function vsMatch(s, spec, vs) {
@@ -232,6 +241,9 @@
       for (const t of info.text) {
         const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
         if (pfx === 'SV' || !prefixActive(s, pfx, u, srcCard)) continue;
+        // 光器ペトローバ：出た時に選んだ種族（srcCard.race）のクリーチャーすべてのパワー+N
+        const rm = body.match(/種族を1つ選ぶ。その種族のクリーチャーすべてのパワーを\+([0-9]+)する/);
+        if (rm) { if (srcCard.race && s.infoOf(c.id) && s.infoOf(c.id).races.includes(srcCard.race)) add += +rm[1]; continue; }
         if (TEMPORARY.test(body) || /^これをクロスしたクリーチャーのパワー/.test(body)) continue;
         const m = body.match(/^(?:(このクリーチャーがタップされている時|このクリーチャーがバトルゾーンにある間|相手のターン中|自分のターン中)、)?(攻撃中、)?(?:バトルゾーンにある、?)?(.+?)(?:すべて|全て)?の?パワー(?:は|を)(?:それぞれ)?\+([0-9]+)/);
         if (!m || /このクリーチャー/.test(m[3])) continue;
@@ -411,11 +423,12 @@
     cantAttackPlayer: (info) => has(info, /^このクリーチャーは、?相手プレイヤーを攻撃できない。$/),
     cantAttackCreature: (info) => has(info, /^このクリーチャーは、クリーチャーを攻撃できない。$/),
     /** ブロックされない：true、パワーN以下にブロックされない：N、なし：0 */
-    unblockable(s, c) {
-      const info = s.infoOf(c.id);
-      if (has(info, /^このクリーチャーはブロックされない。$/) || gearInfos(s, c).some((g) => has(g, /ブロックされない/)) || (tmpOf(s, c) || {}).ub) return true;
+    unblockable(s, c, target) {
+      const info = s.infoOf(c.id), tm = tmpOf(s, c) || {};
+      if (has(info, /^このクリーチャーはブロックされない。$/) || gearInfos(s, c).some((g) => has(g, /ブロックされない/)) || tm.ub === true) return true;
+      if (tm.ubCreature && target && target !== 'player') return true; // クリーチャーを攻撃する時ブロックされない
       const m = info && info.text.map((t) => t.match(/^このクリーチャーは、パワー(\d+)以下のクリーチャーにブロックされない。$/)).find(Boolean);
-      return m ? +m[1] : 0;
+      return Math.max(m ? +m[1] : 0, typeof tm.ub === 'number' ? tm.ub : 0);
     },
     breakers(s, c) {
       const info = s.infoOf(c.id);
@@ -549,6 +562,8 @@
    */
   const REPLACE_TO = [[/^(?:自分の)?手札に戻す/, 'hand'], [/^(?:自分の)?マナゾーンに置く/, 'mana'], [/^裏向きにして自分のシールドに加える/, 'shield'], [/^自分の山札に戻す。その後、山札をシャッフルする/, 'deck']];
   function destroyReplace(s, c, uid, destroy) {
+    const tm = tmpOf(s, c);
+    if (destroy && tm && tm.toHand) return { to: 'hand', shuffle: false, by: tm.toHand };
     const srcs = [[c, /^このクリーチャーが(破壊される|バトルゾーンから自分の墓地に置かれる)(?:時|とき)、墓地に置くかわりに(.+)$/], ...c.gears.map((g) => [g, /^これをクロスしたクリーチャーが(破壊される)(?:時|とき)、墓地に置くかわりに(.+)$/])];
     for (const [src, re] of srcs) {
       const info = s.infoOf(src.id);
@@ -926,7 +941,7 @@
         if (t) (s.attackedThisTurn ||= []).push(t.card.k);
         const oppUid = s.order.find((u) => u !== a.by);
         // ブロックできるクリーチャーがいるか（アンタップのブロッカー。「ブロックされない」も考える）
-        const ub = rules.unblockable(s, c);
+        const ub = rules.unblockable(s, c, t ? t.card : 'player');
         const canBlock = ub === true ? [] : opp.battle.filter((b) => !b.tapped && rules.blocker(s, b) && !(ub && rules.power(s, b) <= ub) && (!t || b.k !== t.card.k));
         const breaks = !t && Array.isArray(a.breaks) ? a.breaks.slice(0, 10) : null;
         s.pending = { by: a.by, def: oppUid, k: c.k, target: a.target, stage: canBlock.length ? 'block' : 'resolve', blocker: null, broken: [], breaks };
@@ -975,6 +990,11 @@
         f.list.splice(f.idx, 1); s.players[f.p].battle.push(fresh(c));
         log(`${p.name} が${cn}のクロスを外した`); return true;
       }
+      case 'chooseRace': {
+        if (f.zone !== 'battle' || f.parent) return false;
+        c.race = String(a.race || '').slice(0, 40);
+        log(`${p.name} が${cn}の種族に「${c.race}」を選んだ`); return true;
+      }
       case 'buff': {
         // 「このターン」の一時効果を付ける（a.clear なら外す）
         if (f.zone !== 'battle' || f.parent) return false;
@@ -984,20 +1004,26 @@
           const d = find(s, k);
           if (!d || d.zone !== 'battle' || d.parent) continue;
           const x = d.card;
-          if (a.clear) { delete x.tmp; got.push(d); continue; }
-          const t = tmpOf(s, x) || { turn: s.turn, power: 0, atk: 0, kws: [], notes: [] };
+          if (a.clear) { delete x.tmp; delete x.tmpLong; got.push(d); continue; }
+          const long = a.until > s.turn;
+          const cur = long ? x.tmpLong && s.turn <= x.tmpLong.until && x.tmpLong : x.tmp && x.tmp.turn === s.turn && x.tmp;
+          const t = cur || { turn: s.turn, power: 0, atk: 0, kws: [], notes: [] };
+          if (long) t.until = Math.max(t.until || 0, a.until | 0);
           t.power += a.power | 0; t.atk += a.atk | 0;
           for (const kk of Array.isArray(a.kws) ? a.kws.slice(0, 8) : []) if (typeof kk === 'string' && !t.kws.includes(kk)) t.kws.push(kk.slice(0, 30));
-          if (a.ub) t.ub = true;
+          if (a.ub) t.ub = a.ub === true || t.ub === true ? true : Math.max(t.ub || 0, a.ub | 0);
+          if (a.ubCreature) t.ubCreature = true;
+          if (a.toHand) t.toHand = String(a.toHand).slice(0, 40);
           if (a.untapAtk) t.untapAtk = true;
           if (a.attackable) t.attackable = true;
           if (a.anyPlayer) t.anyPlayer = Math.max(t.anyPlayer || 0, a.anyPlayer | 0);
           if (a.note) t.notes.push(String(a.note).slice(0, 80));
-          x.tmp = t; got.push(d);
+          if (long) x.tmpLong = t; else x.tmp = t;
+          got.push(d);
         }
         if (!got.length) return false;
         const desc = a.clear ? '一時効果を外した' : [a.power ? `パワー${a.power > 0 ? '+' : ''}${a.power}` : '', a.atk ? `攻撃中パワー+${a.atk}` : '', ...(a.kws || []).map((k) => `「${k}」`),
-          a.ub ? 'ブロックされない' : '', a.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', a.attackable ? 'タップされていなくても攻撃される' : '', a.anyPlayer ? '相手プレイヤーを攻撃できる' : '', a.note || ''].filter(Boolean).join('・') + '（このターン）';
+          a.ub ? (a.ub === true ? 'ブロックされない' : `パワー${a.ub}以下のクリーチャーにブロックされない`) : '', a.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', a.toHand ? '破壊される時、墓地に置くかわりに手札に戻す' : '', a.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', a.attackable ? 'タップされていなくても攻撃される' : '', a.anyPlayer ? '相手プレイヤーを攻撃できる' : '', a.note || ''].filter(Boolean).join('・') + (a.until > s.turn ? '（次の自分のターンが始まるまで）' : '（このターン）');
         log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${got.map((d) => whose(d.p) + '「' + name(d.card.id) + '」').join('、')}に ${desc}`);
         // パワー0以下になったクリーチャーは破壊される
         for (const d of got) {

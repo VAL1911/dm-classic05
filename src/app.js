@@ -885,6 +885,7 @@
     },
       h('div.bc-top', null, h('span.cost', null, c.cost), opts.active && opts.active.length ? h('span.pfx-on', { title: opts.active.map((p) => ({ WS: 'ウェーブストライカー', MM: 'メタモーフ', AC: 'アクセル', TR: 'ターボラッシュ' }[p])).join('・') + 'の能力が有効' }, opts.active.join(' ')) : null, opts.must ? h('span.must-on', { title: '可能であれば攻撃しなければならない' }, '⚔') : null, opts.tmp ? h('span.tmp-on', { title: 'このターンの一時効果：' + tmpText(opts.tmp) }, '⏳') : null, bc.tapped ? h('span.tap', null, 'タップ') : null),
       h('div.bc-name', null, c.name),
+      bc.race ? h('div.note', { style: 'font-size:9px;line-height:1.1' }, `選んだ種族：${bc.race}`) : null,
       h('div.bc-bottom', null, opts.power != null && String(opts.power) !== String(parseInt(c.power || '0', 10))
         ? h('span.pw-mod', { title: `元のパワー ${c.power}（常在の能力・クロスギア・一時効果で変化）` }, String(opts.power), h('small', null, opts.power > parseInt(c.power || '0', 10) ? ' ▲' : ' ▼'))
         : h('span', null, c.power || (c.type === '呪文' ? '呪文' : c.type === 'クロスギア' ? 'ギア' : '')),
@@ -1065,7 +1066,7 @@
     let body;
     if (pd.stage === 'block') {
       if (me === pd.def) {
-        const ub = R.unblockable(s, atk.card);
+        const ub = R.unblockable(s, atk.card, tgt ? tgt.card : 'player');
         const all = dp.battle.filter((b) => !b.tapped && R.blocker(s, b) && !(ub && R.power(s, b) <= ub) && (!tgt || b.k !== tgt.card.k));
         // 「可能であればブロックする」クリーチャーがいれば、そのどれかでブロックする
         const must = all.filter((b) => R.mustBlock(s, b));
@@ -1355,7 +1356,8 @@
     });
   }
   function buffDesc(mod) {
-    return [mod.power ? `パワー${mod.power > 0 ? '+' : ''}${mod.power}` : '', mod.atk ? `攻撃中パワー+${mod.atk}` : '', ...(mod.kws || []).map((k) => `「${k}」`), mod.ub ? 'ブロックされない' : '',
+    return [mod.power ? `パワー${mod.power > 0 ? '+' : ''}${mod.power}` : '', mod.atk ? `攻撃中パワー+${mod.atk}` : '', ...(mod.kws || []).map((k) => `「${k}」`),
+      mod.ub ? (mod.ub === true ? 'ブロックされない' : `パワー${mod.ub}以下にブロックされない`) : '', mod.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', mod.toHand ? '破壊される時、かわりに手札へ' : '',
       mod.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', mod.attackable ? 'タップされていなくても攻撃できる' : '', mod.anyPlayer ? '相手プレイヤーを攻撃できる' : '', mod.note ? `「${mod.note}」` : ''].filter(Boolean).join('・');
   }
   function buffPlan(text, src) {
@@ -1406,6 +1408,88 @@
   }
   function tmpText(t) {
     return buffDesc({ ...t, anyPlayer: t.anyPlayer, note: (t.notes || []).join('・') || null });
+  }
+
+  // ---------- 種族を1つ選ぶ ----------
+  /** 種族を選ぶ画面。races：候補（盤面などにあるもの）。選んだ種族、やめたら null */
+  function askRace(msg, races) {
+    return new Promise((resolve) => {
+      const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
+      const input = h('input.text', { placeholder: '一覧にない種族を入力', style: 'flex:1' });
+      const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+        h('p', { style: 'margin-top:0' }, msg),
+        races.length ? h('div.row', { style: 'flex-wrap:wrap;gap:6px' }, races.map(([r, n]) => h('button.btn', { onclick: () => done(r) }, `${r}（${n}）`))) : h('div.note', null, '候補になるクリーチャーがいません'),
+        h('div.row', { style: 'gap:6px;margin-top:10px' }, input, h('button.btn', { onclick: () => { const v = input.value.trim(); if (v) done(v); } }, 'この種族にする')),
+        h('div.row', { style: 'justify-content:flex-end;margin-top:12px' }, h('button.btn', { onclick: () => done(null) }, 'やめる')));
+      $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+      pendingModal = () => resolve(null);
+    });
+  }
+  /** cards（{id}の配列）にいる種族と数。exclude の種族は除く */
+  function racesIn(cards, exclude) {
+    const m = new Map();
+    for (const c of cards) for (const r of (card(c.id) || { races: [] }).races) if (r !== exclude) m.set(r, (m.get(r) || 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ja'));
+  }
+  const hasRace = (c, r) => (card(c.id) || { races: [] }).races.includes(r);
+  /** 「種族を1つ選ぶ」の行をまとめて処理する方法。読み取れなければ null */
+  function racePlan(text, src) {
+    if (!/種族を1つ選/.test(text)) return null;
+    const s = bt.state, me = bt.net.uid;
+    const creatures = () => s.order.flatMap((u) => bt.state.players[u].battle).filter((c) => card(c.id).type !== 'クロスギア');
+    const srcCard = () => { const f = src.k && DMBattle.find(bt.state, src.k); return f && f.zone === 'battle' ? f.card : null; };
+    let m;
+    // 光器ペトローバ：選んだ種族をカードに記録（バトルゾーンにある間ずっと+N）
+    if ((m = text.match(/(?:(.+?)以外の)?種族を1つ選ぶ。その種族のクリーチャーすべてのパワーを\+([0-9]+)する/))) {
+      const ex = m[1] && m[1].replace(/^.*、/, '');
+      return { desc: `種族を選ぶ（その種族のクリーチャーすべてのパワー+${m[2]}）`, run: async () => {
+        const sc = srcCard(); if (!sc) { toast('このカードがバトルゾーンにありません'); return false; }
+        const r = await askRace(`パワーを+${m[2]}する種族を選んでください${ex ? `（${ex}以外）` : ''}`, racesIn(creatures(), ex)); if (!r) return false;
+        send({ t: 'chooseRace', k: sc.k, race: r }); return true; } };
+    }
+    // ゾンビ・カーニバル：墓地から N 体まで手札へ
+    if ((m = text.match(/自分の墓地から、その種族のクリーチャーを([0-9]+)体まで選び、自分の手札に加える/))) {
+      const n = +m[1];
+      return { desc: `種族を選び、墓地からその種族のクリーチャーを${n}体まで手札へ`, run: async () => {
+        const grave = bt.state.players[me].grave.filter((c) => card(c.id).type.includes('クリーチャー'));
+        const r = await askRace('種族を選んでください（墓地のクリーチャー）', racesIn(grave)); if (!r) return false;
+        const cs = grave.filter((c) => hasRace(c, r)).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'grave' }));
+        if (!cs.length) { toast('その種族のクリーチャーが墓地にありません'); return true; }
+        const ks = await askPick(`手札に加えるクリーチャーを選んでください（${n}体まで）`, cs, 0, Math.min(n, cs.length)); if (!ks) return false;
+        for (const k of ks) mv(k, 'hand'); return true; } };
+    }
+    // 強欲の開拓：手札から好きな枚数をマナへ
+    if (/その種族のクリーチャーを自分の手札から好きな枚数選び、自分のマナゾーンに置/.test(text)) {
+      return { desc: '種族を選び、手札からその種族のクリーチャーを好きな枚数マナゾーンへ', run: async () => {
+        const hand = bt.state.players[me].hand.filter((c) => card(c.id).type.includes('クリーチャー'));
+        const r = await askRace('種族を選んでください（手札のクリーチャー）', racesIn(hand)); if (!r) return false;
+        const cs = hand.filter((c) => hasRace(c, r)).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'hand' }));
+        if (!cs.length) { toast('その種族のクリーチャーが手札にありません'); return true; }
+        const ks = await askPick('マナゾーンに置くクリーチャーを選んでください（好きな枚数）', cs, 0, cs.length); if (!ks) return false;
+        for (const k of ks) mv(k, 'mana'); return true; } };
+    }
+    // バトルゾーンのその種族のクリーチャーすべてに一時効果
+    const mod = {};
+    if (/「スレイヤー」を得る/.test(text)) mod.kws = ['スレイヤー'];
+    if ((m = text.match(/「パワーアタッカー\+([0-9]+)」を得る/))) mod.kws = [...(mod.kws || []), `パワーアタッカー+${m[1]}`];
+    if (/[｢「]ブロッカー[｣」]を得る/.test(text)) mod.kws = [...(mod.kws || []), 'ブロッカー'];
+    if ((m = text.match(/パワー([0-9]+)以下のクリーチャーにブロックされない/))) mod.ub = +m[1];
+    else if (/クリーチャーを攻撃する時ブロックされない/.test(text)) mod.ubCreature = true;
+    else if (/ブロックされない/.test(text)) mod.ub = true;
+    if (/アンタップされているクリーチャーを攻撃することができ/.test(text)) mod.untapAtk = true;
+    if (/破壊される時、墓地に置くかわりに自分の手札に戻す/.test(text)) mod.toHand = card((srcCard() || { id: '' }).id) ? card(srcCard().id).name : '種族を選ぶ効果';
+    const must = /可能であれば攻撃/.test(text);
+    if (!Object.keys(mod).length && !must) return null;
+    if (/このターンの終わりに/.test(text)) return null; // アール・ノアール（ターンの終わりにアンタップ）は手動
+    const long = /次の自分のターンが始まるまで/.test(text);
+    return { desc: `種族を選び、バトルゾーンのその種族のクリーチャーすべてに ${buffDesc(mod)}${must ? '・可能であれば攻撃する' : ''}（${long ? '次の自分のターンが始まるまで' : 'このターン'}）`, run: async () => {
+      const r = await askRace('種族を選んでください（バトルゾーンのクリーチャー）', racesIn(creatures())); if (!r) return false;
+      const ks = creatures().filter((c) => hasRace(c, r)).map((c) => c.k);
+      if (!ks.length) { toast(`バトルゾーンに${r}はいません`); return true; }
+      const f0 = src.k && DMBattle.find(bt.state, src.k);
+      if (Object.keys(mod).length) send({ t: 'buff', k: ks[0], more: ks.slice(1), src: f0 ? f0.card.id : undefined, ...mod, ...(long ? { until: bt.state.turn + 1 } : {}) });
+      if (must) for (const k of ks) send({ t: 'force', k, turn: bt.state.turn, src: f0 ? f0.card.id : undefined });
+      return true; } };
   }
 
   // ---------- 条件付きの能力 ----------
@@ -1480,6 +1564,12 @@
   }
   function effectPlan0(e, text, src) {
     const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
+    // 「種族を1つ選ぶ」は、行の中の最初の効果でまとめて処理する
+    if (/種族を1つ選/.test(text)) {
+      const rp = racePlan(text, src);
+      if (!rp) return null;
+      return e.type === 'chooseRace' ? rp : { desc: '（上の種族の効果に含む）', run: async () => true };
+    }
     // 「このターン」の一時効果は、行の中の最初の該当する効果でまとめて処理する
     if (BUFF_TYPES.has(e.type) && parseBuff(text)) {
       const first = DMEffects.classifyLine(text).effects.find((x) => BUFF_TYPES.has(x.type));
@@ -1619,12 +1709,14 @@
     // コストは「手札を捨てる」「マナを墓地に置く」、効果はこのクリーチャーの一時効果（フレムトロプス、アトミック・ギガント）
     const costLine = (l) => l.optional && isCostLine(l.text) && ['selfDiscard', 'manaToGrave'].includes((l.effects[0] || {}).type) && l.effects.slice(1).every((e) => BUFF_TYPES.has(e.type)) && plannable(l) && (parseBuff(l.text) || {}).who === 'self';
     const revealLine = (l) => !!parseReveal(l.text) && plannable(l);
+    const raceLine = (l) => /種族を1つ選/.test(l.text) && !!racePlan(l.text, { k: srcK });
     const forceLine = (l) => l.effects.length > 0 && l.effects.every((e) => e.type === 'mustAttack') && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
-    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && ((DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l))) : [];
+    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text) && ((DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l))) : [];
     for (const l0 of auto) {
       // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
-      const l = buffLine(l0) && !l0.effects.some((e) => BUFF_TYPES.has(e.type)) ? { ...l0, effects: [{ type: 'grantKeyword' }, ...l0.effects] } : l0;
+      const l = raceLine(l0) ? { ...l0, effects: [{ type: 'chooseRace' }, ...l0.effects] }
+        : buffLine(l0) && !l0.effects.some((e) => BUFF_TYPES.has(e.type)) ? { ...l0, effects: [{ type: 'grantKeyword' }, ...l0.effects] } : l0;
       bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: l, step: 0, asked: false });
     }
     return lines.filter((l) => !auto.includes(l)).map((l) => (l.unmet ? notes.find((n) => n.l.text === l.text).text : l.orig || l.text));
