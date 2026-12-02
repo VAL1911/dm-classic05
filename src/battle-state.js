@@ -351,6 +351,58 @@
     return best;
   }
 
+  const MUST_ATK = /^このクリーチャーは、?可能(?:であれば|なら)毎ターン攻撃する/;
+  /** 「可能であれば攻撃する」が今かかっているか */
+  function mustAttack(s, c) {
+    const uid = ownerOf(s, c.k), info = s.infoOf(c.id);
+    if (!uid || !info) return false;
+    if (info.text.some((t) => MUST_ATK.test(t))) return true;
+    if ((s.forced || []).some((e) => e.turn === s.turn && (e.k ? e.k === c.k : e.uid === uid))) return true;
+    for (const u of s.order) for (const src of s.players[u].battle) {
+      const si = s.infoOf(src.id);
+      if (!si) continue;
+      for (const t of si.text) {
+        const m = t.match(/^(相手のターン中、このクリーチャーがタップされていたら、)?(?:このクリーチャーがバトルゾーンにある間、)?(相手の|すべての)クリーチャー(?:はすべて|は)、可能(?:であれば|なら)(?:毎ターン)?攻撃する/);
+        if (!m) continue;
+        if (m[2] === '相手の' && uid === u) continue;
+        if (m[1] && !(src.tapped && s.active !== u)) continue;
+        return true;
+      }
+    }
+    return false;
+  }
+  /** attacker が target（クリーチャー）を攻撃できるか */
+  function canAttackCreature(s, attacker, target) {
+    const ti = s.infoOf(target.id), ai = s.infoOf(attacker.id);
+    if (!ti || !ai || ti.type === 'クロスギア' || ownerOf(s, target.k) === ownerOf(s, attacker.k)) return false;
+    if (has(ai, /^このクリーチャーは、クリーチャーを攻撃できない。$/)) return false;
+    if (cantBeAttacked(s, target, attacker)) return false;
+    return !!target.tapped || canAttackUntapped(s, attacker, target);
+  }
+  /** 攻撃しなければならないクリーチャー（アバス・ノナリス、不落の超人、戦いの化身）。攻撃できるものだけ。なければ [] */
+  function forcedTargets(s, attacker) {
+    const au = ownerOf(s, attacker.k), out = [];
+    for (const u of s.order) {
+      if (u === au) continue;
+      for (const t of s.players[u].battle) {
+        const ti = s.infoOf(t.id);
+        if (!ti) continue;
+        for (const x of ti.text) {
+          let ks = [];
+          if (/^相手のクリーチャーは、可能であればこのクリーチャーを攻撃する/.test(x)) ks = [t.k];
+          else if (/^相手のターン中、このクリーチャーがタップされていて、そのターンにまだ攻撃を受けていない場合、相手のクリーチャーは可能ならこのクリーチャーを攻撃する/.test(x)) {
+            if (t.tapped && s.active !== u && !(s.attackedThisTurn || []).includes(t.k)) ks = [t.k];
+          } else {
+            const m = x.match(/^このクリーチャーがバトルゾーンにある間、相手の攻撃クリーチャーは、可能であれば(.+?)を攻撃する/);
+            if (m) ks = s.players[u].battle.filter((b) => (s.infoOf(b.id) || { races: [] }).races.includes(m[1])).map((b) => b.k);
+          }
+          for (const k of ks) { const d = find(s, k); if (d && !out.includes(k) && canAttackCreature(s, attacker, d.card)) out.push(k); }
+        }
+      }
+    }
+    return out;
+  }
+
   const rules = {
     speedAttacker: (info) => has(info, kw('スピードアタッカー')),
     blocker: (s, c) => has(s.infoOf(c.id), kw('ブロッカー')) || gearInfos(s, c).some((g) => has(g, /「ブロッカー」を得る/)) || staticKeyword(s, c, 'ブロッカー'),
@@ -408,6 +460,9 @@
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
+    mustAttack, canAttackCreature, forcedTargets,
+    /** 「相手のクリーチャーが攻撃する時、このクリーチャーは可能であればブロックする」 */
+    mustBlock: (s, c) => has(s.infoOf(c.id), /^相手のクリーチャーが攻撃する時、このクリーチャーは可能(?:であれば|なら)ブロックする/),
     /** 「このクリーチャーはすべてのバトルに勝つ」 */
     winsAll: (s, c) => has(s.infoOf(c.id), /^このクリーチャーはすべてのバトルに勝つ/),
     /** 前置き（WS・MM・AC・TR）の能力が今使えるか */
@@ -445,7 +500,7 @@
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, attackedThisTurn: [], forced: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
       game: 1, results: [], rematch: [] };
   }
 
@@ -597,7 +652,7 @@
     s.results.push({ game: s.game, winner: w ? w.name : '?', winnerUid: s.winner });
     s.seed = (s.seed ^ strHash(a.id)) >>> 0;
     s.game++;
-    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, exReady: null, rematch: [] });
+    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], forced: [], exReady: null, rematch: [] });
     s.log.push({ at: a.at, text: `── 第${s.game}戦 ──　2人ともデッキを選んで着席してください`, game: s.game, turn: 0, sep: true });
   }
   function applyAction(s, a) {
@@ -655,7 +710,7 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
-        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {};
+        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = [];
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift());
@@ -665,7 +720,7 @@
       }
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
-        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {};
+        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = [];
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
@@ -676,6 +731,22 @@
         }
         np.hand.push(np.deck.shift());
         log(`${p.name} がターン終了 → ターン${s.turn}（${np.name}）：アンタップ・ドロー`); return true;
+      }
+      case 'force': {
+        // 「可能であれば攻撃する」を付ける：k のクリーチャー、または target のプレイヤーのクリーチャーすべて。turn のターンの間
+        const turn = a.turn | 0 || s.turn + 1;
+        if (a.k) {
+          const d = find(s, a.k);
+          if (!d || d.zone !== 'battle' || d.parent) return false;
+          (s.forced ||= []).push({ k: a.k, turn });
+          log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${s.players[d.p].name}の「${name(d.card.id)}」は次のターン、可能であれば攻撃する`);
+          return true;
+        }
+        const tp = s.players[a.target];
+        if (!tp) return false;
+        (s.forced ||= []).push({ uid: a.target, turn });
+        log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${tp.name}のクリーチャーはすべて、次のターン可能であれば攻撃する`);
+        return true;
       }
       case 'draw': {
         const n = Math.max(1, Math.min(10, a.n | 0 || 1));
@@ -852,6 +923,7 @@
           if (!t || t.zone !== 'battle' || t.parent) return warn('攻撃先のクリーチャーが見つかりません');
         }
         c.tapped = true;
+        if (t) (s.attackedThisTurn ||= []).push(t.card.k);
         const oppUid = s.order.find((u) => u !== a.by);
         // ブロックできるクリーチャーがいるか（アンタップのブロッカー。「ブロックされない」も考える）
         const ub = rules.unblockable(s, c);

@@ -883,7 +883,7 @@
       class: [c.civ.length > 1 ? 'multi' : '', bc.tapped ? 'tapped' : '', opts.cls || ''].join(' '),
       style: civStyle(c), 'data-cid': c.id, onclick: opts.onclick,
     },
-      h('div.bc-top', null, h('span.cost', null, c.cost), opts.active && opts.active.length ? h('span.pfx-on', { title: opts.active.map((p) => ({ WS: 'ウェーブストライカー', MM: 'メタモーフ', AC: 'アクセル', TR: 'ターボラッシュ' }[p])).join('・') + 'の能力が有効' }, opts.active.join(' ')) : null, opts.tmp ? h('span.tmp-on', { title: 'このターンの一時効果：' + tmpText(opts.tmp) }, '⏳') : null, bc.tapped ? h('span.tap', null, 'タップ') : null),
+      h('div.bc-top', null, h('span.cost', null, c.cost), opts.active && opts.active.length ? h('span.pfx-on', { title: opts.active.map((p) => ({ WS: 'ウェーブストライカー', MM: 'メタモーフ', AC: 'アクセル', TR: 'ターボラッシュ' }[p])).join('・') + 'の能力が有効' }, opts.active.join(' ')) : null, opts.must ? h('span.must-on', { title: '可能であれば攻撃しなければならない' }, '⚔') : null, opts.tmp ? h('span.tmp-on', { title: 'このターンの一時効果：' + tmpText(opts.tmp) }, '⏳') : null, bc.tapped ? h('span.tap', null, 'タップ') : null),
       h('div.bc-name', null, c.name),
       h('div.bc-bottom', null, opts.power != null && String(opts.power) !== String(parseInt(c.power || '0', 10))
         ? h('span.pw-mod', { title: `元のパワー ${c.power}（常在の能力・クロスギア・一時効果で変化）` }, String(opts.power), h('small', null, opts.power > parseInt(c.power || '0', 10) ? ' ▲' : ' ▼'))
@@ -943,8 +943,9 @@
     const a = pick && pick.kind === 'attack' && DMBattle.find(s, pick.k);
     if (!a) return null;
     const opp = s.players[s.order.find((u) => u !== bt.net.uid)];
-    const canPlayer = !R.cantAttackPlayer(card(a.card.id)) || R.anyPlayer(s, a.card) > 0;
-    return { canPlayer, need: Math.min(R.breakers(s, a.card), opp.shield.length), breakers: R.breakers(s, a.card), opp };
+    const forced = R.forcedTargets(s, a.card);
+    const canPlayer = (!R.cantAttackPlayer(card(a.card.id)) || R.anyPlayer(s, a.card) > 0) && !forced.length;
+    return { canPlayer, forced, need: Math.min(R.breakers(s, a.card), opp.shield.length), breakers: R.breakers(s, a.card), opp };
   }
   /** 攻撃先のシールドを選ぶ／外す（ブレイク数を超えたら古い選択から外す） */
   function toggleShield(k) {
@@ -1033,6 +1034,23 @@
     return null;
   }
 
+  /** 「可能であれば攻撃する」クリーチャーで、まだ攻撃できるもの */
+  function mustAttackLeft() {
+    const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
+    return s.players[me].battle.filter((c) => {
+      if (card(c.id).type === 'クロスギア' || !R.mustAttack(s, c) || cantAttackReason(c)) return false;
+      const canPlayer = !R.cantAttackPlayer(card(c.id)) || R.anyPlayer(s, c) > 0;
+      if (R.cantAttack(s, c) || R.sick(s, c)) return canPlayer; // 一時効果で無視しているとき
+      return canPlayer || s.players[opp].battle.some((t) => R.canAttackCreature(s, c, t));
+    });
+  }
+  /** ターン終了の前に確認する。終了してよければ true */
+  async function mustAttackOK() {
+    const left = mustAttackLeft();
+    if (!left.length) return true;
+    return askConfirm(`次のクリーチャーは「可能であれば攻撃する」ので、攻撃しなければなりません。\n${left.map((c) => '「' + card(c.id).name + '」').join('、')}\nこのままターンを終了しますか？`, 'ターンを終了する', '戻って攻撃する');
+  }
+
   /** 攻撃の処理（ブロック → バトル／ブレイク → S・トリガー）のパネル */
   function pendingPanel() {
     const s = bt.state, pd = s.pending, me = bt.net.uid;
@@ -1048,10 +1066,13 @@
     if (pd.stage === 'block') {
       if (me === pd.def) {
         const ub = R.unblockable(s, atk.card);
-        const blockers = dp.battle.filter((b) => !b.tapped && R.blocker(s, b) && !(ub && R.power(s, b) <= ub) && (!tgt || b.k !== tgt.card.k));
-        body = [h('div', null, 'ブロックしますか？'),
+        const all = dp.battle.filter((b) => !b.tapped && R.blocker(s, b) && !(ub && R.power(s, b) <= ub) && (!tgt || b.k !== tgt.card.k));
+        // 「可能であればブロックする」クリーチャーがいれば、そのどれかでブロックする
+        const must = all.filter((b) => R.mustBlock(s, b));
+        const blockers = must.length ? must : all;
+        body = [h('div', null, must.length ? '「可能であればブロックする」クリーチャーがいるので、ブロックしなければなりません。' : 'ブロックしますか？'),
           h('div.row', { style: 'gap:6px;margin-top:6px' }, blockers.map((b) => h('button.btn', { 'data-cid': b.id, onclick: () => send({ t: 'block', k: b.k }) }, `「${card(b.id).name}」でブロック（${R.power(s, b)}）`)),
-            h('button.btn.primary', { onclick: () => send({ t: 'block', k: null }) }, 'ブロックしない'))];
+            must.length ? null : h('button.btn.primary', { onclick: () => send({ t: 'block', k: null }) }, 'ブロックしない'))];
       } else body = h('div.note', null, `${dp.name} がブロックするか選んでいます…`);
     } else if (pd.stage === 'resolve') {
       const blocker = pd.blocker ? DMBattle.find(s, pd.blocker) : null;
@@ -1532,6 +1553,15 @@
       case 'shieldToGrave': return pickAnd(['shield'], 'シールドを墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToHand': return pickAnd(['shield'], 'シールドを手札に加える', (k) => mv(k, 'hand'));
       case 'toShieldNew': return /マナゾーンのカード/.test(text) ? pickAnd(['mana'], 'マナゾーンからシールドに加える', (k) => mv(k, 'shield')) : /山札の上から/.test(text) && /deckToShield|シールドに加える/.test(text) && !/手札/.test(text) ? { desc: '（山札の上からシールドへ）', run: async () => true } : /手札/.test(text) ? pickAnd(['hand'], '手札をシールドに加える', (k) => mv(k, 'shield')) : /山札/.test(text) || !/このクリーチャー|このカード|この呪文/.test(text) ? null : { desc: 'このカードをシールドに加える', run: async () => { mv(src.k, 'shield'); return true; } };
+      case 'mustAttack': {
+        // 強制突撃・ファントム・ベール（相手のクリーチャーすべて）、魂縛（相手のクリーチャー1体）
+        const turn = s.turn + 1;
+        const srcId = (() => { const f = src.k && DMBattle.find(s, src.k); return f ? f.card.id : undefined; })();
+        if (/種族|このターン|このクリーチャー(?:は|の攻撃)/.test(text.replace(/[｢「]このクリーチャーは可能であれば攻撃する[｣」]/, ''))) return null;
+        if (/相手のクリーチャーを1体選/.test(text)) return { ...pickAnd(['battle'], '次のターン攻撃させる', (k) => send({ t: 'force', k, turn, src: srcId })), desc: '相手のクリーチャー1体を、次のターン「可能であれば攻撃する」にする' };
+        if (/相手のクリーチャー(?:はすべて|は)/.test(text)) return { desc: '相手のクリーチャーすべてを、次のターン「可能であれば攻撃する」にする', auto: true, run: async () => { send({ t: 'force', target: opp, turn, src: srcId }); return true; } };
+        return null;
+      }
       case 'shieldPeek': return { desc: 'シールドを見る（相手のシールドを押して「見る」）', run: async () => true };
       default: return null;
     }
@@ -1589,8 +1619,9 @@
     // コストは「手札を捨てる」「マナを墓地に置く」、効果はこのクリーチャーの一時効果（フレムトロプス、アトミック・ギガント）
     const costLine = (l) => l.optional && isCostLine(l.text) && ['selfDiscard', 'manaToGrave'].includes((l.effects[0] || {}).type) && l.effects.slice(1).every((e) => BUFF_TYPES.has(e.type)) && plannable(l) && (parseBuff(l.text) || {}).who === 'self';
     const revealLine = (l) => !!parseReveal(l.text) && plannable(l);
+    const forceLine = (l) => l.effects.length > 0 && l.effects.every((e) => e.type === 'mustAttack') && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
-    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && ((DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l))) : [];
+    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && ((DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l))) : [];
     for (const l0 of auto) {
       // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
       const l = buffLine(l0) && !l0.effects.some((e) => BUFF_TYPES.has(e.type)) ? { ...l0, effects: [{ type: 'grantKeyword' }, ...l0.effects] } : l0;
@@ -1938,8 +1969,9 @@
         if (mine || card(c.id).type === 'クロスギア' || !a || R.cantAttackCreature(card(a.card.id))) return false;
         // 「攻撃できない」や召喚酔いを一時効果で無視しているときは、相手プレイヤーだけ
         if (R.cantAttack(s, a.card) || R.sick(s, a.card)) return false;
-        if (R.cantBeAttacked(s, c, a.card)) return false;
-        return c.tapped || R.canAttackUntapped(s, a.card, c);
+        const forced = R.forcedTargets(s, a.card);
+        if (forced.length) return forced.includes(c.k); // 攻撃しなければならないクリーチャーがいる
+        return R.canAttackCreature(s, a.card, c);
       }
       if (pick.kind === 'evolve' || pick.kind === 'cross') return mine && c.k !== pick.k && card(c.id).type !== 'クロスギア';
       return false;
@@ -1949,6 +1981,7 @@
         power: card(c.id).type !== 'クロスギア' ? R.power(s, c) : null,
         active: ['WS', 'MM', 'AC', 'TR'].filter((p) => card(c.id).text.some((t) => t.startsWith(p)) && R.prefixActive(s, p, c)),
         tmp: R.tmp(s, c),
+        must: card(c.id).type !== 'クロスギア' && R.mustAttack(s, c),
         cls: pickable(c) ? 'target' : (pick && pick.k === c.k ? 'picking' : '') + (s.pending && s.pending.k === c.k ? ' attacking' : '') + (s.pending && (s.pending.target === c.k || s.pending.blocker === c.k) ? ' attacked' : ''),
         onclick: (e) => (pickable(c) ? pickTarget(c.k) : pick ? null : menuBattle(e, c, mine)),
         onGear: (e, g) => menuGear(e, g),
@@ -2048,9 +2081,9 @@
     const started = s.order.length === 2;
     const myTurn = s.active === me && !s.winner;
     const controls = started && seated ? h('div.controls', null,
-      h('button.btn.primary', { disabled: !myTurn, onclick: () => send({ t: 'end' }), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
+      h('button.btn.primary', { disabled: !myTurn, onclick: async () => { if (await mustAttackOK()) send({ t: 'end' }); }, title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
       s.exReady && s.exReady.uid === me && myTurn ? h('button.btn.ex', {
-        onclick: async () => { if (await askConfirm(`このターンを終えて、EXターン（追加ターン）を始めます。\n自分のカードをすべてアンタップして1枚ドローします（「${s.exReady.name}」）。`, 'EXターン開始')) send({ t: 'extraTurn' }); },
+        onclick: async () => { if (!(await mustAttackOK())) return; if (await askConfirm(`このターンを終えて、EXターン（追加ターン）を始めます。\n自分のカードをすべてアンタップして1枚ドローします（「${s.exReady.name}」）。`, 'EXターン開始')) send({ t: 'extraTurn' }); },
         title: `「${s.exReady.name}」の効果で、このターンの後に自分のターンを追加します`,
       }, 'EXターン開始') : null,
       h('button.btn', { onclick: () => send({ t: 'draw', n: 1 }), disabled: !!s.winner }, 'ドロー'),
@@ -2070,7 +2103,8 @@
         h('button.btn', { onclick: leaveRoom }, '退出')) : null) : null;
     const pickBar = bt.pick ? h('div.pick-bar', null,
       h('span', null, bt.pick.kind === 'attack'
-        ? (ai && ai.canPlayer
+        ? (ai && ai.forced.length ? `可能であれば攻撃しなければならないクリーチャーがいます：${ai.forced.map((k) => '「' + card(DMBattle.find(s, k).card.id).name + '」').join('・')}を押してください`
+          : ai && ai.canPlayer
           ? (ai.need ? `攻撃先を選んでください：ブレイクするシールドを${ai.need}枚選ぶ（${ai.breakers >= 2 ? ['', '', 'W・ブレイカー', 'T・ブレイカー'][ai.breakers] || ai.breakers + '枚ブレイク' : '1枚ブレイク'}）か、相手のタップされているクリーチャーを押す` : '相手のシールドはありません：ダイレクトアタックするか、相手のタップされているクリーチャーを押す')
           : 'このクリーチャーはプレイヤーを攻撃できません：相手のタップされているクリーチャーを押してください')
         : { evolve: '進化元にするクリーチャーを選んでください', cross: 'クロスするクリーチャーを選んでください' }[bt.pick.kind]),

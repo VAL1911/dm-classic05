@@ -369,3 +369,34 @@ test('「破壊される時、墓地に置くかわりに」の置き換えと�
   assert.strictEqual(B.rules.cond(s, 'バトルゾーンに相手の自然のクリーチャーが1体でもあれば', P), false);
   assert.strictEqual(B.rules.cond(s, 'よくわからない条件', P), null);
 });
+
+test('可能であれば攻撃する・攻撃先の強制・可能であればブロックする', () => {
+  const names = ['ドラグライド', '超神龍アバス・ノナリス', 'ルナ・イーグル', 'ボルシャック・ドラゴン', '青銅の鎧', ...DECK.filter((n) => !['ボルシャック・ドラゴン', '青銅の鎧', 'アクア・ガード'].includes(n)).slice(0, 5)];
+  const r = room(names);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm) => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  const card = (k) => B.find(s, k).card;
+  const dg = put(P, 'ドラグライド'), br = put(P, '青銅の鎧');
+  assert.strictEqual(B.rules.mustAttack(s, card(dg)), true, 'ドラグライドは毎ターン攻撃する');
+  assert.strictEqual(B.rules.mustAttack(s, card(br)), false);
+  // 強制突撃のような効果：相手のクリーチャーすべてを次のターン
+  s = r.add(P, 'force', { target: O, turn: s.turn + 1 });
+  const ob = put(O, '青銅の鎧');
+  assert.strictEqual(B.rules.mustAttack(s, card(ob)), false, 'まだ自分のターン');
+  s = r.add(P, 'end');
+  assert.strictEqual(B.rules.mustAttack(s, card(ob)), true, '相手のターンにかかる');
+  s = r.add(O, 'end');
+  assert.strictEqual(B.rules.mustAttack(s, card(ob)), false, '次のターンには消える');
+  // アバス・ノナリス：タップされていなくても攻撃先になり、ほかは選べない
+  const ab = put(O, '超神龍アバス・ノナリス');
+  const ts = put(O, 'ボルシャック・ドラゴン');
+  s = r.add(O, 'tap', { k: ts, v: true });
+  assert.deepStrictEqual(B.rules.forcedTargets(s, card(dg)), [], 'アンタップのアバスは攻撃できないので強制なし');
+  s = r.add(O, 'tap', { k: ab, v: true });
+  assert.deepStrictEqual(B.rules.forcedTargets(s, card(dg)), [ab]);
+  // ルナ・イーグル
+  const le = put(O, 'ルナ・イーグル');
+  assert.strictEqual(B.rules.mustBlock(s, card(le)), true);
+  assert.strictEqual(B.rules.mustBlock(s, card(ab)), false);
+});

@@ -273,3 +273,4 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .bcard .pw-mod{color:#7fe0a0;font-weight:700}.bcard .pw-mod small{font-size:9px}
 .bcard .pfx-on{font-size:9px;font-weight:700;color:#1b1404;background:#9ff0c0;border-radius:3px;padding:0 3px}
 .bcard .tmp-on{font-size:10px;cursor:help}
+.bcard .must-on{font-size:10px;color:#ff8a65;cursor:help}
