@@ -10,6 +10,8 @@
  * 操作（action）の形: { id, t: 種類, by: uid, at: 時刻, ...中身 }
  *   sit       { name, deckName, cards: [カードId x40], unowned }
  *   start     {}                       ターン開始（旧版の部屋用。今は end で自動的に行う）
+ *   extraTurn {}                       今のターンを終えて、自分のEXターン（追加ターン）を始める（アンタップ・ドロー）。
+ *                                      このターン中に、追加ターンを得るカード（EX_TURN_CARDS）が自分のバトルゾーンにあったときだけ使える
  *   end       {}                       ターン終了。続けて相手のターン開始（相手のカードをすべてアンタップして1枚ドロー）を行う
  *   draw      { n }
  *   charge    { k }                    手札→マナ（1ターン1回まで）
@@ -40,11 +42,13 @@
 (function (root) {
   'use strict';
   const DECK_SIZE = 40, MAX_COPIES = 4;
+  /** 追加ターンを得るカード（クラシック05の範囲ではこの2枚）。値は EXターン開始時のログに添える注意 */
+  const EX_TURN_CARDS = { 聖剣炎獣バーレスク: '', 無双竜機ボルバルザーク: '※ボルバルザーク：このEXターンの終わりにゲームに負けます（手動で投了してください）' };
   const ZONES = ['deck', 'hand', 'mana', 'battle', 'shield', 'grave', 'reveal'];
   const ZONE_NAME = { deck: '山札', hand: '手札', mana: 'マナゾーン', battle: 'バトルゾーン', shield: 'シールド', grave: '墓地', reveal: '公開ゾーン' };
   const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
   /** 盤面を変える操作（1手戻すの対象） */
-  const GAME_ACTIONS = new Set(['start', 'end', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
+  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
     'revealTop', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
 
   function mulberry32(a) {
@@ -71,7 +75,7 @@
   }
 
   function initialState(meta, nameOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null };
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null };
   }
 
   /** カードを探す。{ p: 持ち主のuid, zone, list(入っている配列), idx, card, parent(進化元・クロスギアのときの親) } */
@@ -96,8 +100,20 @@
   }
   const fresh = (c) => ({ k: c.k, id: c.id, tapped: false, under: [], gears: [] });
 
+  /** 自分のターン中に、追加ターンを得るカードが自分のバトルゾーンにあったら覚えておく（ターンが変わると消える） */
+  function checkExTurn(s) {
+    if (!s.active || s.winner) return;
+    const p = s.players[s.active];
+    const c = p && p.battle.find((x) => s.nameOf(x.id) in EX_TURN_CARDS);
+    if (c && (!s.exReady || s.exReady.uid !== s.active)) s.exReady = { uid: s.active, name: s.nameOf(c.id) };
+  }
   /** 1件の操作を盤面に反映する（undo は replay 側で処理する） */
   function apply(s, a) {
+    const changed = applyAction(s, a);
+    checkExTurn(s);
+    return changed;
+  }
+  function applyAction(s, a) {
     const p = s.players[a.by];
     const name = (id) => s.nameOf(id) || '?';
     const log = (text, extra) => s.log.push(Object.assign({ at: a.at, by: a.by, text }, extra));
@@ -141,9 +157,21 @@
         }
         log(`${p.name} のターン開始：アンタップ${skipDraw ? '（先攻1ターン目はドローなし）' : '・ドロー'}`); return true;
       }
+      case 'extraTurn': {
+        if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
+        if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
+        const src = s.exReady.name;
+        p.charged = false; s.turn++; s.exReady = null;
+        for (const z of ['mana', 'battle']) for (const c of p[z]) { c.tapped = false; for (const g of c.gears) g.tapped = false; }
+        if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
+        p.hand.push(p.deck.shift());
+        log(`${p.name} がEXターンを開始（「${src}」）→ ターン${s.turn}（${p.name}）：アンタップ・ドロー`, { ex: true });
+        if (EX_TURN_CARDS[src]) log(EX_TURN_CARDS[src], { warn: true });
+        return true;
+      }
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
-        p.charged = false;
+        p.charged = false; s.exReady = null;
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
@@ -372,5 +400,5 @@
     return strHash(JSON.stringify([s.turn, s.active, s.winner, s.order.map((u) => { const p = s.players[u]; return [u, ...ZONES.map((z) => zone(p[z]))]; })])).toString(16).padStart(8, '0');
   }
 
-  root.DMBattle = { DECK_SIZE, MAX_COPIES, ZONES, ZONE_NAME, mulberry32, shuffled, checkDeck, initialState, apply, replay, find, digest };
+  root.DMBattle = { DECK_SIZE, MAX_COPIES, EX_TURN_CARDS, ZONES, ZONE_NAME, mulberry32, shuffled, checkDeck, initialState, apply, replay, find, digest };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1159,6 +1159,10 @@
     const myTurn = s.active === me && !s.winner;
     const controls = started && seated ? h('div.controls', null,
       h('button.btn.primary', { disabled: !myTurn, onclick: () => send({ t: 'end' }), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
+      s.exReady && s.exReady.uid === me && myTurn ? h('button.btn.ex', {
+        onclick: async () => { if (await askConfirm(`このターンを終えて、EXターン（追加ターン）を始めます。\n自分のカードをすべてアンタップして1枚ドローします（「${s.exReady.name}」）。`, 'EXターン開始')) send({ t: 'extraTurn' }); },
+        title: `「${s.exReady.name}」の効果で、このターンの後に自分のターンを追加します`,
+      }, 'EXターン開始') : null,
       h('button.btn', { onclick: () => send({ t: 'draw', n: 1 }), disabled: !!s.winner }, 'ドロー'),
       h('button.btn', { onclick: () => send({ t: 'untapAll' }), disabled: !!s.winner }, '全アンタップ'),
       h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
@@ -1173,7 +1177,7 @@
       (seated ? mineFirst : s.order.slice(0, 1)).map(sideView))
       : h('div.panel.note', null, '2人が着席すると対戦が始まります');
     const logPanel = h('div.panel.log-panel', null, chatIn,
-      h('div.battle-log', null, s.log.slice().reverse().map((l) => h('div', { class: l.warn ? 'warn-text' : l.chat ? 'chat' : l.attack ? 'attack' : l.undo ? 'undo' : '' }, l.text))));
+      h('div.battle-log', null, s.log.slice().reverse().map((l) => h('div', { class: l.warn ? 'warn-text' : l.chat ? 'chat' : l.attack ? 'attack' : l.undo ? 'undo' : l.ex ? 'ex' : '' }, l.text))));
     if (bt.modal) battleModal();
     return [header, seatPanel, pickBar, controls, h('div.table-wrap', null, board, logPanel)];
   }
