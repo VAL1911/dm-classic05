@@ -10,6 +10,7 @@
  * 操作（action）の形: { id, t: 種類, by: uid, at: 時刻, ...中身 }
  *   sit       { name, deckName, cards: [カードId x40], unowned }
  *   start     {}                       ターン開始（旧版の部屋用。今は end で自動的に行う）
+ *   silentSkill { k, use }             サイレントスキル：ターン開始時にタップされたままのSS持ちクリーチャーについて、SS能力を使う（タップのまま）か、アンタップするか
  *   extraTurn {}                       今のターンを終えて、自分のEXターン（追加ターン）を始める（アンタップ・ドロー）。
  *                                      このターン中に、追加ターンを得るカード（EX_TURN_CARDS）が自分のバトルゾーンにあったときだけ使える
  *   end       {}                       ターン終了。続けて相手のターン開始（相手のカードをすべてアンタップして1枚ドロー）を行う
@@ -55,7 +56,7 @@
   const ZONE_NAME = { deck: '山札', hand: '手札', mana: 'マナゾーン', battle: 'バトルゾーン', shield: 'シールド', grave: '墓地', reveal: '公開ゾーン' };
   const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
   /** 盤面を変える操作（1手戻すの対象） */
-  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'block', 'resolve', 'trigger', 'cancelAttack', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
+  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
     'revealTop', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
 
   function mulberry32(a) {
@@ -137,7 +138,7 @@
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
       game: 1, results: [], rematch: [] };
   }
 
@@ -164,17 +165,45 @@
   const fresh = (c) => ({ k: c.k, id: c.id, tapped: false, under: [], gears: [] });
   const isMulti = (s, id) => { const i = s.infoOf(id); return !!i && i.civ.length > 1; };
 
+  /** サイレントスキルを持つカードか */
+  const hasSilentSkill = (s, id) => { const i = s.infoOf(id); return !!i && i.text.some((t) => /^サイレントスキル/.test(t) || /^SS\s*[−\-ー]/.test(t)); };
+  /**
+   * ターン開始のアンタップ。タップされているサイレントスキル持ちのクリーチャーはアンタップせず、
+   * SS能力を使うかどうかの選択（ssPending）に回す
+   */
+  function untapForTurnStart(s, uid) {
+    const p = s.players[uid], ss = [];
+    for (const z of ['mana', 'battle']) for (const c of p[z]) {
+      if (z === 'battle' && c.tapped && hasSilentSkill(s, c.id)) ss.push(c.k);
+      else c.tapped = false;
+      for (const g of c.gears) g.tapped = false;
+    }
+    s.ssPending = ss.length ? { uid, ks: ss } : null;
+    if (ss.length) s.log.push({ by: uid, text: `（サイレントスキル：タップされている${ss.length}体は、アンタップするかSS能力を使うかを選びます）` });
+  }
+  /** 盤面の出来事を、きっかけになった操作IDごとに記録する（画面側で能力の自動処理に使う） */
+  const recordEvent = (s, aid, ev) => { if (aid) (s.events[aid] ||= []).push(ev); };
+
   /** シールドをブレイクして手札へ。S・トリガーがあれば攻撃された側に確認する段階へ */
-  function breakShields(s, pd, ks) {
+  function breakShields(s, pd, ks, aid) {
     const ap = s.players[pd.by], dp = s.players[pd.def];
+    // 「シールドをブレイクする時、相手はそのシールドを手札に加えるかわりに墓地に置く」（ボルメテウス・ホワイト・ドラゴンなど）
+    const atk = find(s, pd.k);
+    const toGrave = !!atk && has(s.infoOf(atk.card.id), /^このクリーチャーがシールドをブレイクする時、相手はそのシールドを手札に加えるかわりに(?:自身の)?墓地に置く/);
     const broken = [];
     for (const k of ks) {
       const i = dp.shield.findIndex((x) => x.k === k);
       if (i < 0) continue;
       const x = dp.shield.splice(i, 1)[0];
-      dp.hand.push(fresh(x)); broken.push(x.k);
+      (toGrave ? dp.grave : dp.hand).push(fresh(x)); broken.push(x.k);
     }
-    if (broken.length) s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク`, attack: true });
+    if (toGrave && broken.length) {
+      s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク（「${s.nameOf(atk.card.id)}」の効果で手札ではなく墓地へ：${broken.map((k) => '「' + s.nameOf(dp.grave.find((x) => x.k === k).id) + '」').join('')}）`, attack: true });
+      recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
+      s.pending = null;
+      return;
+    }
+    if (broken.length) { s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク`, attack: true }); recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length }); }
     const triggers = broken.filter((k) => rules.sTrigger(s.infoOf(dp.hand.find((x) => x.k === k).id)));
     s.pending = triggers.length ? { ...pd, stage: 'trigger', broken: triggers } : null;
   }
@@ -182,7 +211,7 @@
    * プレイヤーへの攻撃がブロックされなかったとき：攻撃時に選んだシールドがあればそのままブレイク、
    * シールドがなければダイレクトアタック。選んでいなければ攻撃した側が選ぶ段階（resolve）へ
    */
-  function unblockedToPlayer(s, pd) {
+  function unblockedToPlayer(s, pd, aid) {
     const ap = s.players[pd.by], dp = s.players[pd.def];
     if (!dp.shield.length) {
       s.pending = null; s.winner = pd.by;
@@ -195,7 +224,7 @@
     let ks = pd.breaks.filter((k) => dp.shield.some((x) => x.k === k)).slice(0, n);
     // 選んだシールドが減っていたら、残りから足す
     for (const x of dp.shield) { if (ks.length >= n) break; if (!ks.includes(x.k)) ks.push(x.k); }
-    breakShields(s, pd, ks);
+    breakShields(s, pd, ks, aid);
   }
 
   /** 自分のターン中に、追加ターンを得るカードが自分のバトルゾーンにあったら覚えておく（ターンが変わると消える） */
@@ -220,7 +249,7 @@
     s.results.push({ game: s.game, winner: w ? w.name : '?', winnerUid: s.winner });
     s.seed = (s.seed ^ strHash(a.id)) >>> 0;
     s.game++;
-    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, exReady: null, rematch: [] });
+    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, exReady: null, rematch: [] });
     s.log.push({ at: a.at, text: `── 第${s.game}戦 ──　2人ともデッキを選んで着席してください`, game: s.game, turn: 0, sep: true });
   }
   function applyAction(s, a) {
@@ -266,7 +295,7 @@
         s.pending = null; s.winner = s.order.find((u) => u !== a.by); log(`${p.name} が投了しました → ${s.players[s.winner].name} の勝ち`); return false;
       case 'start': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
-        for (const z of ['mana', 'battle']) for (const c of p[z]) { c.tapped = false; for (const g of c.gears) g.tapped = false; }
+        untapForTurnStart(s, a.by);
         const skipDraw = s.turn === 1 && a.by === s.firstPlayer;
         if (!skipDraw) {
           if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} の山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
@@ -279,7 +308,7 @@
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
         p.charged = false; s.turn++; s.exReady = null; s.pending = null;
-        for (const z of ['mana', 'battle']) for (const c of p[z]) { c.tapped = false; for (const g of c.gears) g.tapped = false; }
+        untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift());
         log(`${p.name} がEXターンを開始（「${src}」）→ ターン${s.turn}（${p.name}）：アンタップ・ドロー`, { ex: true });
@@ -292,7 +321,7 @@
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
-        for (const z of ['mana', 'battle']) for (const c of np[z]) { c.tapped = false; for (const g of c.gears) g.tapped = false; }
+        untapForTurnStart(s, s.active);
         if (!np.deck.length) {
           s.winner = a.by;
           log(`${p.name} がターン終了 → ターン${s.turn}（${np.name}）：${np.name} の山札が切れました → ${p.name} の勝ち`); return true;
@@ -313,7 +342,7 @@
         if (a.k != null) break; // カードを指定するブロックは下で処理
         if (!s.pending || s.pending.stage !== 'block' || s.pending.def !== a.by) return false;
         log(`${p.name} はブロックしない`);
-        if (s.pending.target === 'player') unblockedToPlayer(s, s.pending); else s.pending.stage = 'resolve';
+        if (s.pending.target === 'player') unblockedToPlayer(s, s.pending, a.id); else s.pending.stage = 'resolve';
         return true;
       case 'cancelAttack':
         if (!s.pending || (s.pending.by !== a.by && s.pending.def !== a.by)) return false;
@@ -338,7 +367,7 @@
           s.pending = null; s.winner = a.by;
           log(`${p.name} のダイレクトアタック！ → ${p.name} の勝ち`, { attack: true }); return true;
         }
-        breakShields(s, pd, Array.isArray(a.breaks) ? a.breaks : []);
+        breakShields(s, pd, Array.isArray(a.breaks) ? a.breaks : [], a.id);
         return true;
       }
       case 'look': {
@@ -419,6 +448,15 @@
     // 相手の手札・山札は、墓地に置かせる（discard）以外は操作できない
     if (f.p !== a.by && (f.zone === 'hand' || f.zone === 'deck') && a.t !== 'discard') return warn('相手の手札・山札は操作できません');
     switch (a.t) {
+      case 'silentSkill': {
+        const sp = s.ssPending;
+        if (!sp || sp.uid !== a.by || !sp.ks.includes(c.k)) return false;
+        sp.ks = sp.ks.filter((k) => k !== c.k);
+        if (!sp.ks.length) s.ssPending = null;
+        if (a.use) { log(`${p.name} が${cn}のサイレントスキルを使う（アンタップしない）`, { ex: true }); recordEvent(s, a.id, { t: 'silentSkill', by: a.by, k: c.k }); }
+        else { c.tapped = false; log(`${p.name} が${cn}をアンタップ`); }
+        return true;
+      }
       case 'trigger': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'trigger' || pd.def !== a.by || !pd.broken.includes(c.k) || f.zone !== 'hand') return false;
@@ -478,7 +516,7 @@
           : `${p.name} の${cn}が ${opp.name} を攻撃` + (breaks && breaks.length ? `（シールド${breaks.length}枚を狙う）` : !opp.shield.length ? '（シールドなし）' : ''), { attack: true });
         if (!canBlock.length) {
           log(ub === true ? '（このクリーチャーはブロックされない）' : `（${opp.name} はブロックできるクリーチャーがいません）`);
-          if (!t) unblockedToPlayer(s, s.pending);
+          if (!t) unblockedToPlayer(s, s.pending, a.id);
         }
         return true;
       }

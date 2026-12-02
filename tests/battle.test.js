@@ -214,3 +214,37 @@ test('効果の分類（src/effects.js）：代表的な行', () => {
   l = at('アクア・ガード');
   assert.strictEqual(l.timing, 'static'); assert.ok(l.effects.some((e) => e.type === 'cannotAttack'));
 });
+
+test('サイレントスキル：タップされたSS持ちはアンタップせず、使うか選ぶ', () => {
+  const names = ['災厄秘宝ゲジラ', ...DECK.slice(1)];
+  const r = room(names);
+  let s = r.R();
+  const g = r.get(s, r.P, '災厄秘宝ゲジラ');
+  s = r.add(r.P, 'move', { k: g.k, to: 'battle' });
+  s = r.add(r.P, 'tap', { k: g.k, v: true });
+  s = r.add(r.P, 'end'); s = r.add(r.O, 'end');
+  assert.ok(s.ssPending && s.ssPending.ks.includes(g.k), 'SSの選択待ちになる');
+  assert.ok(B.find(s, g.k).card.tapped, 'タップのまま');
+  s = r.add(r.P, 'silentSkill', { k: g.k, use: true });
+  assert.strictEqual(s.ssPending, null);
+  assert.ok(B.find(s, g.k).card.tapped);
+  assert.ok(Object.values(s.events).flat().some((e) => e.t === 'silentSkill'));
+  // 使わないならアンタップ
+  s = r.add(r.P, 'end'); s = r.add(r.O, 'end');
+  s = r.add(r.P, 'silentSkill', { k: g.k, use: false });
+  assert.ok(!B.find(s, g.k).card.tapped);
+});
+
+test('ブレイクの出来事を記録・ボルメテウス・ホワイト・ドラゴンは墓地へ', () => {
+  const names = ['ボルメテウス・ホワイト・ドラゴン', ...DECK.slice(1)];
+  const r = room(names);
+  let s = r.R();
+  const b = r.get(s, r.P, 'ボルメテウス・ホワイト・ドラゴン');
+  s = r.add(r.P, 'move', { k: b.k, to: 'battle' }); s = r.add(r.P, 'end'); s = r.add(r.O, 'end');
+  const h0 = s.players[r.O].hand.length;
+  s = r.add(r.P, 'attack', { k: b.k, target: 'player', breaks: s.players[r.O].shield.slice(0, 3).map((c) => c.k) });
+  if (s.pending && s.pending.stage === 'block') s = r.add(r.O, 'block', { k: null });
+  assert.strictEqual(s.players[r.O].hand.length, h0, '手札には加わらない');
+  assert.strictEqual(s.players[r.O].grave.length, 2, 'W・ブレイカーなので2枚');
+  assert.ok(Object.values(s.events).flat().some((e) => e.t === 'break' && e.n === 2));
+});

@@ -1126,7 +1126,7 @@
   function linesAt(c, timing) {
     const lines = DMEffects.classifyCard(c).lines.filter((l) => l.kind === 'ability');
     if (timing === 'spell') return lines.filter((l) => l.timing === 'spell' || !l.timing).map((l) => l.text);
-    if (timing === 'myTurnStart') return lines.filter((l) => l.timing === 'myTurnStart' || l.timing === 'silentSkill').map((l) => l.text);
+    if (timing === 'silentSkill') return lines.filter((l) => l.timing === 'silentSkill' || l.prefix === 'SS').map((l) => l.text);
     return lines.filter((l) => l.timing === timing).map((l) => l.text);
   }
 
@@ -1161,7 +1161,11 @@
       if (a.target && a.target !== 'player') addHint(idOf(a.target), 'attacked', ownerOf(a.target), a.target);
     }
     if (a.t === 'tap' && a.as === 'tt') addHint(idOf(a.k), 'tapAbility', a.by, a.k);
-    if (a.t === 'resolve' && bt.lastAttack && (a.breaks || []).length) addHint(idOf(bt.lastAttack.k), 'onShieldBreak', bt.lastAttack.by, bt.lastAttack.k);
+    // 盤面側で記録した出来事（シールドのブレイク・サイレントスキル）
+    for (const ev of (s.events && s.events[a.id]) || []) {
+      if (ev.t === 'break') addHint(idOf(ev.k), 'onShieldBreak', ev.by, ev.k);
+      if (ev.t === 'silentSkill') addHint(idOf(ev.k), 'silentSkill', ev.by, ev.k);
+    }
     if (a.t === 'block' && bt.lastAttack) {
       if (a.k) { addHint(idOf(a.k), 'block', a.by, a.k); addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); }
       else addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k);
@@ -1206,7 +1210,7 @@
   // ---------- 効果の自動処理（呪文・バトルゾーンに出た時） ----------
   // 自分のカードの能力のうち、src/effects.js で「自動化しやすい」と分類した行を処理待ちに積み、テキスト順に実行する。
   // 実行は既存の手動操作（move・draw・tap など）を送るだけなので、盤面の計算は変わらない。
-  const AUTO_TIMINGS = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked']);
+  const AUTO_TIMINGS = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
   const autoOn = () => localStorage.getItem('dm-auto-effects') !== 'off';
   const CIV_RE = /(光|水|闇|火|自然)の(?:クリーチャー|カード|呪文)/;
 
@@ -1359,7 +1363,7 @@
     if (owner !== bt.net.uid) return [];
     const c = card(cardId);
     if (!c) return [];
-    const lines = DMEffects.classifyCard(c).lines.filter((l) => l.kind === 'ability' && (timing === 'spell' ? l.timing === 'spell' || !l.timing : l.timing === timing));
+    const lines = DMEffects.classifyCard(c).lines.filter((l) => l.kind === 'ability' && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
     const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) : [];
     for (const l of auto) bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: l, step: 0, asked: false });
     return lines.filter((l) => !auto.includes(l)).map((l) => l.text);
@@ -1390,6 +1394,26 @@
     } finally { bt.effBusy = false; render(); }
   }
   function finishItem(item) { bt.effQueue = bt.effQueue.filter((x) => x !== item); }
+
+  /** サイレントスキル：ターン開始時、タップされたままのSS持ちクリーチャーごとに「使う／アンタップ」を選ぶ */
+  function silentSkillPanel() {
+    const s = bt.state, sp = s.ssPending;
+    if (!sp || s.winner) return null;
+    if (sp.uid !== bt.net.uid) return h('div.ss-panel', null, `${s.players[sp.uid].name} がサイレントスキルを使うか選んでいます…`);
+    return h('div.ss-panel', null,
+      h('b', null, '🌙 サイレントスキル'),
+      h('div.note', null, 'タップされているサイレントスキル持ちのクリーチャーは、アンタップするかわりにSS能力を使えます。'),
+      sp.ks.map((k) => {
+        const f = DMBattle.find(s, k); if (!f) return null;
+        const c = card(f.card.id);
+        return h('div.hint', { style: civStyle(c) },
+          h('b', { 'data-cid': c.id }, `「${c.name}」`),
+          linesAt(c, 'silentSkill').map((t) => h('div.hint-line', null, t)),
+          h('div.row', { style: 'gap:6px;margin-top:6px' },
+            h('button.btn.primary', { onclick: () => send({ t: 'silentSkill', k, use: true }) }, 'SS能力を使う（タップのまま）'),
+            h('button.btn', { onclick: () => send({ t: 'silentSkill', k, use: false }) }, 'アンタップする')));
+      }));
+  }
 
   function effectPanel() {
     const q = bt.effQueue || [];
@@ -1796,7 +1820,7 @@
       : h('div.panel.note', null, '2人が着席すると対戦が始まります');
     const logPanel = h('div.panel.log-panel', null, chatIn, h('div.battle-log', null, renderLog(s, me)));
     if (bt.modal) battleModal();
-    return [header, resultPanel, seatPanel, pickBar, controls, turnEndReminder(), pendingPanel(), effectPanel(), hintsPanel(), h('div.table-wrap', null, board, logPanel)];
+    return [header, resultPanel, seatPanel, pickBar, controls, turnEndReminder(), silentSkillPanel(), pendingPanel(), effectPanel(), hintsPanel(), h('div.table-wrap', null, board, logPanel)];
   }
 
   // ---------- 描画 ----------
