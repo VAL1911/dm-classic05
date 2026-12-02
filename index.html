@@ -2596,6 +2596,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       for (; bt.hintSeen < bt.actions.length; bt.hintSeen++) { try { hintsFromAction(bt.actions[bt.hintSeen]); } catch (e) { console.warn(e); } }
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
       if (ui.tab === 'battle') { closeMenu(); render(); }
+      if (bt.effQueue && bt.effQueue.length) setTimeout(runImmediate, 0);
     }, 16);
   }
   const myName = () => localStorage.getItem('dm-name') || '';
@@ -3147,6 +3148,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const who = b.who === 'self' ? 'このカード' : `${b.owner === 'opp' ? '相手の' : '自分の'}${b.other ? '他の' : ''}${b.spec.replace(/^バトルゾーンにある、?/, '')}クリーチャー${b.who === 'all' ? 'すべて' : `${b.n}体${b.upTo ? 'まで' : ''}`}`;
     return {
       desc: `このターン、${who}に ${buffDesc(b.mod)}`,
+      get auto() { if (b.who !== 'pick') return true; const n = buffCands(b, src.k).length; return n > 0 && !b.upTo && n <= b.n; },
       run: async () => {
         let ks;
         if (b.who === 'self') {
@@ -3156,7 +3158,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         } else {
           const cs = buffCands(b, src.k);
           if (!cs.length) { toast('対象になるクリーチャーがいません'); return true; }
-          ks = b.who === 'all' ? cs.map((c) => c.k) : await askPick(`一時効果（${buffDesc(b.mod)}）を与えるクリーチャーを選んでください（${b.upTo ? `${b.n}体まで` : `${b.n}体`}）`, cs, b.upTo ? 0 : Math.min(b.n, cs.length), Math.min(b.n, cs.length));
+          ks = b.who === 'all' || (!b.upTo && cs.length <= b.n) ? cs.map((c) => c.k) : await askPick(`一時効果（${buffDesc(b.mod)}）を与えるクリーチャーを選んでください（${b.upTo ? `${b.n}体まで` : `${b.n}体`}）`, cs, b.upTo ? 0 : Math.min(b.n, cs.length), Math.min(b.n, cs.length));
           if (!ks) return false;
           if (!ks.length) return true;
         }
@@ -3230,6 +3232,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const ZN = { hand: '手札', battle: 'バトルゾーン', grave: '墓地', mana: 'マナゾーン' };
     return {
       desc: `山札の上から${rv.n}枚を表向きにして、${rv.spec}は${ZN[rv.yes]}、それ以外は${ZN[rv.no]}へ`,
+      auto: true,
       run: async () => {
         const me = bt.net.uid, before = bt.state.players[me].reveal.length;
         if (!bt.state.players[me].deck.length) { toast('山札がありません'); return true; }
@@ -3252,7 +3255,14 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
    * 効果1つを実行する方法。{ desc: 説明, run: async () => 実行したか }
    * 対象を選ぶものは選択画面を出す。読み取れないものは null（手動で処理）
    */
+  /** 選ぶものがなく、そのまま実行できる効果の種類 */
+  const NO_CHOICE = new Set(['deckToMana', 'deckToShield', 'deckToGrave', 'randomDiscard', 'oppDiscardAll', 'revealTop', 'shuffle']);
   function effectPlan(e, text, src) {
+    const plan = effectPlan0(e, text, src);
+    if (plan && !('auto' in plan)) plan.auto = NO_CHOICE.has(e.type) || (e.type === 'draw' && !/まで/.test(text)) || /^このカード|^（/.test(plan.desc);
+    return plan;
+  }
+  function effectPlan0(e, text, src) {
     const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
     // 「このターン」の一時効果は、行の中の最初の該当する効果でまとめて処理する
     if (BUFF_TYPES.has(e.type) && parseBuff(text)) {
@@ -3286,10 +3296,12 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const N = e.n || tg.n || 1;
     const pickAnd = (zones, label, act) => ({
       desc: `${label}：${describeTarget(tg)}`,
+      // 選ぶものがない：「すべて」か、必ず選ぶ効果で候補が枚数以下
+      get auto() { const n = candidates(tg, zones, src.k).length; return n > 0 && (tg.all || (!tg.upTo && n <= N)); },
       run: async () => {
         const cs = candidates(tg, zones, src.k);
         if (!cs.length) { toast('対象になるカードがありません'); return false; }
-        const ks = tg.all ? cs.map((c) => c.k) : await askPick(`${label}するカードを選んでください（${tg.upTo ? `${N}枚まで` : `${N}枚`}）`, cs, tg.upTo ? 0 : Math.min(N, cs.length), Math.min(N, cs.length));
+        const ks = tg.all || (!tg.upTo && cs.length <= N) ? cs.map((c) => c.k) : await askPick(`${label}するカードを選んでください（${tg.upTo ? `${N}枚まで` : `${N}枚`}）`, cs, tg.upTo ? 0 : Math.min(N, cs.length), Math.min(N, cs.length));
         if (!ks) return false;
         for (const k of ks) await act(k);
         return ks.length ? true : 'none';
@@ -3324,7 +3336,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       case 'manaToGrave': return /各プレイヤー/.test(text) ? null : pickAnd(['mana'], 'マナゾーンから墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToGrave': return pickAnd(['shield'], 'シールドを墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToHand': return pickAnd(['shield'], 'シールドを手札に加える', (k) => mv(k, 'hand'));
-      case 'toShieldNew': return /山札の上から/.test(text) && /deckToShield|シールドに加える/.test(text) && !/手札/.test(text) ? { desc: '（山札の上からシールドへ）', run: async () => true } : /手札/.test(text) ? pickAnd(['hand'], '手札をシールドに加える', (k) => mv(k, 'shield')) : /山札/.test(text) ? null : { desc: 'このカードをシールドに加える', run: async () => { mv(src.k, 'shield'); return true; } };
+      case 'toShieldNew': return /マナゾーンのカード/.test(text) ? pickAnd(['mana'], 'マナゾーンからシールドに加える', (k) => mv(k, 'shield')) : /山札の上から/.test(text) && /deckToShield|シールドに加える/.test(text) && !/手札/.test(text) ? { desc: '（山札の上からシールドへ）', run: async () => true } : /手札/.test(text) ? pickAnd(['hand'], '手札をシールドに加える', (k) => mv(k, 'shield')) : /山札/.test(text) || !/このクリーチャー|このカード|この呪文/.test(text) ? null : { desc: 'このカードをシールドに加える', run: async () => { mv(src.k, 'shield'); return true; } };
       case 'shieldPeek': return { desc: 'シールドを見る（相手のシールドを押して「見る」）', run: async () => true };
       default: return null;
     }
@@ -3417,6 +3429,32 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       }
       finishItem(item);
     } finally { bt.effBusy = false; render(); }
+  }
+  /** 選ぶもののない効果か（「〜てもよい」でなく、手順がすべて選ぶものなしで実行できる） */
+  function isImmediate(item) {
+    const l = item.line;
+    if (l.optional || item.step > 0) return false;
+    // 相手が選ぶ・数を決める・「〜につき」などは確認してから
+    if (/相手は|相手が.*選|好きな数|につき|自分自身/.test(l.text)) return false;
+    const plans = l.effects.map((e) => effectPlan(e, l.text, { k: item.srcK }));
+    return plans.length > 0 && plans.every((p) => p && p.auto);
+  }
+  const immediateOn = () => localStorage.getItem('dm-auto-immediate') !== 'off';
+  /** 処理待ちが1件だけで、選ぶもののない効果なら、そのまま処理する（同時に複数あるときは順番を選べるように残す） */
+  async function runImmediate() {
+    if (!immediateOn() || !autoOn() || bt.effBusy || bt.immediateBusy) return;
+    const q = bt.effQueue || [];
+    if (q.length !== 1 || !isImmediate(q[0])) return;
+    const item = q[0], c = card(item.cardId);
+    bt.immediateBusy = true;
+    try {
+      for (let i = 0; i <= item.line.effects.length && bt.effQueue.includes(item); i++) {
+        await runStep(item);
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      if (!bt.effQueue.includes(item)) toast(`「${c.name}」の効果を処理しました`);
+    } finally { bt.immediateBusy = false; }
+    setTimeout(runImmediate, 50);
   }
   function finishItem(item) { bt.effQueue = bt.effQueue.filter((x) => x !== item); }
 
@@ -3823,7 +3861,9 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       h('button.btn', { onclick: () => send({ t: 'draw', n: 1 }), disabled: !!s.winner }, 'ドロー'),
       h('button.btn', { onclick: () => send({ t: 'untapAll' }), disabled: !!s.winner }, '全アンタップ'),
       h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
-      h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了')) : null;
+      h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了'),
+      h('label.check', { style: 'margin-left:auto', title: '召喚・呪文・S・トリガーなどで、対象を選ぶ必要がない効果（例：青銅の鎧）は「実行」を押さずにすぐ処理します' },
+        h('input', { type: 'checkbox', checked: immediateOn(), onchange: (e) => { localStorage.setItem('dm-auto-immediate', e.target.checked ? 'on' : 'off'); render(); if (e.target.checked) runImmediate(); } }), ' 選ぶもののない効果はすぐ処理')) : null;
     const ai = attackInfo();
     const resultPanel = s.winner ? h('div.panel.result-panel', null,
       h('div.result-title', null, s.winner === me ? '🏆 あなたの勝ち！' : seated ? '敗北…' : `勝者：${s.players[s.winner].name}`),

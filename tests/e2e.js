@@ -74,17 +74,21 @@ function serve() {
     await A.waitForSelector('.room-code'); const code = await A.textContent('.room-code');
     const B = await page();
     await B.goto(base + '?net=local&room=' + code); await B.waitForSelector('.room-code');
-    await A.click('button:has-text("着席する")'); await B.waitForTimeout(150); await B.click('button:has-text("着席する")'); await A.waitForTimeout(300);
+    // 2人とも DMC-06（青銅の鎧が入っている）で着席
+    const pickDeck = (pg) => pg.evaluate(() => { const sel = [...document.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.text.includes('DMC-06'))); const o = [...sel.options].find((o) => o.text.includes('DMC-06')); sel.value = o.value; sel.dispatchEvent(new Event('change')); });
+    await pickDeck(A); await A.click('button:has-text("着席する")'); await B.waitForTimeout(150); await pickDeck(B); await B.click('button:has-text("着席する")'); await A.waitForTimeout(300);
     const P = (await A.isEnabled('button:has-text("ターン終了")')) ? A : B, O = P === A ? B : A;
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '着席後、2人の盤面が一致');
     const menu = async (pg, sel, item) => { await pg.click(sel); await pg.waitForSelector('#bmenu'); await pg.click(`#bmenu button:has-text("${item}")`); await pg.waitForTimeout(150); };
     // 召喚（コストを支払わずに）→ 次のターンに攻撃してシールドを選ぶ
     await menu(P, '.side.me .pile >> nth=0', '山札をすべて見る');
     check(await P.locator('.pile-list .deck-row button').count() === 0, '山札の一覧には操作ボタンを並べない（カードを押して選ぶ）');
-    await P.click('.pile-list .deck-row >> nth=0'); await P.waitForSelector('#bmenu');
+    const mana0 = await P.locator('.side.me .mana-zone .bcard').count();
+    await P.click('.pile-list .deck-row:has-text("青銅の鎧") >> nth=0'); await P.waitForSelector('#bmenu');
     await P.click('#bmenu button:has-text("バトルへ")'); await P.waitForTimeout(150);
-    await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(150);
+    await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(600);
     check(await P.locator('.side.me .battle-zone .bcard').count() === 1, '山札からバトルゾーンへ出せる');
+    check(await P.locator('.side.me .mana-zone .bcard').count() === mana0 + 1 && !(await P.isVisible('.effect-panel')), '選ぶもののない効果（青銅の鎧）は出した時点ですぐ処理される');
     // 一時効果を手動で付ける（このターンだけ）
     const pw0 = await P.textContent('.side.me .battle-zone .bcard .bc-bottom');
     await menu(P, '.side.me .battle-zone .bcard >> nth=0', '一時効果を付ける');
