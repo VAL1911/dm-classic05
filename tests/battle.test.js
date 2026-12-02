@@ -346,3 +346,26 @@ test('「このターン」の一時効果とバトル相手で変わるパワ�
   assert.strictEqual(B.rules.breakers(s, card(br)), 1);
   assert.strictEqual(B.rules.tmp(s, card(br)), null);
 });
+
+test('「破壊される時、墓地に置くかわりに」の置き換えと条件の判定', () => {
+  const names = ['アクア・ソルジャー', ...DECK.filter((n) => n !== 'アクア・ソルジャー' && n !== 'アクア・ガード'), 'シャーマン・ブロッコリー'];
+  const r = room(names);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm) => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  const aq = put(P, 'アクア・ソルジャー');
+  s = r.add(P, 'move', { k: aq, to: 'grave', as: 'destroy' });
+  assert.strictEqual(B.find(s, aq).zone, 'hand', '破壊されると手札に戻る');
+  const sh = put(P, 'シャーマン・ブロッコリー');
+  s = r.add(P, 'move', { k: sh, to: 'grave' });
+  assert.strictEqual(B.find(s, sh).zone, 'grave', '破壊でなく墓地に置く効果なら置き換えない');
+  const sh2 = put(P, 'シャーマン・ブロッコリー');
+  s = r.add(P, 'buff', { k: sh2, power: -99000 });
+  assert.strictEqual(B.find(s, sh2).zone, 'mana', 'パワー0以下で破壊 → マナへ');
+  // 条件
+  assert.strictEqual(B.rules.cond(s, '自分のシールドが5枚以上あれば', P), true);
+  assert.strictEqual(B.rules.cond(s, '相手のシールドが3枚以下であれば', P), false);
+  assert.strictEqual(B.rules.cond(s, '自分の墓地に《シャーマン・ブロッコリー》が1枚でもあれば', P), true);
+  assert.strictEqual(B.rules.cond(s, 'バトルゾーンに相手の自然のクリーチャーが1体でもあれば', P), false);
+  assert.strictEqual(B.rules.cond(s, 'よくわからない条件', P), null);
+});

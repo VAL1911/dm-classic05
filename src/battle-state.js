@@ -165,6 +165,14 @@
     if (/バトルゾーンに他に自分のクリーチャーがなければ/.test(cond)) return battleCards(s, uid).every((c) => c.k === src.k);
     if (/このクリーチャーがタップされている時/.test(cond)) return !!src.tapped;
     if (/^(?:このクリーチャーが)?バトルゾーンにある間$/.test(cond)) return true;
+    const opp = s.order.find((u) => u !== uid), op = opp && s.players[opp];
+    if ((m = cond.match(/^(自分|相手)のシールドが([0-9]+)(?:枚|つ)(以上|以下)/))) { const n = (m[1] === '自分' ? p : op).shield.length; return m[3] === '以上' ? n >= +m[2] : n <= +m[2]; }
+    if ((m = cond.match(/^(自分|相手)のシールドが1枚でも/))) return (m[1] === '自分' ? p : op).shield.length > 0;
+    if (/^相手のシールドが自分のより多い/.test(cond)) return !!op && op.shield.length > p.shield.length;
+    if (/^相手のマナゾーンにあるカードの数が自分のより多い/.test(cond)) return !!op && op.mana.length > p.mana.length;
+    if ((m = cond.match(/^自分の墓地に《(.+?)》が1(?:枚|体)でも/))) return p.grave.some((c) => s.nameOf(c.id) === m[1]);
+    if ((m = cond.match(/^バトルゾーンに(自分|相手)の(.+?)が1体でも/))) return battleCards(s, m[1] === '自分' ? uid : opp).some((c) => (!src || c.k !== src.k) && (m[2] === '進化クリーチャー' ? s.infoOf(c.id).type.includes('進化') : specMatch(s, m[2], c, m[1] === '自分' ? uid : opp, src, m[1] === '自分' ? uid : opp)));
+    if (/^バトルゾーンに自分のクリーチャーが1体でも/.test(cond)) return battleCards(s, uid).some((c) => s.infoOf(c.id).type.includes('クリーチャー'));
     if (/^相手のターン中$/.test(cond)) return s.active !== uid;
     if (/^自分のターン中$/.test(cond)) return s.active === uid;
     return null;
@@ -396,6 +404,10 @@
     tmp: tmpOf,
     /** 相手プレイヤーを攻撃できない効果を無視できるか（1：「攻撃できない」も無視　2：召喚酔いも無視） */
     anyPlayer: (s, c) => (tmpOf(s, c) || {}).anyPlayer || 0,
+    /** 条件文（「自分のシールドが5枚以上あれば」など）を満たすか。読み取れなければ null */
+    cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
+    /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
+    destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
     /** 「このクリーチャーはすべてのバトルに勝つ」 */
     winsAll: (s, c) => has(s.infoOf(c.id), /^このクリーチャーはすべてのバトルに勝つ/),
     /** 前置き（WS・MM・AC・TR）の能力が今使えるか */
@@ -475,6 +487,40 @@
     }
     s.ssPending = ss.length ? { uid, ks: ss } : null;
     if (ss.length) s.log.push({ by: uid, text: `（サイレントスキル：タップされている${ss.length}体は、アンタップするかSS能力を使うかを選びます）` });
+  }
+  /**
+   * 「破壊される時、墓地に置くかわりに〜」の置き換え（任意でないもの）。{ to, shuffle, by } またはnull
+   *   destroy：破壊によって墓地に置かれるか（「墓地に置かれるとき」は破壊でなくても置き換える）
+   */
+  const REPLACE_TO = [[/^(?:自分の)?手札に戻す/, 'hand'], [/^(?:自分の)?マナゾーンに置く/, 'mana'], [/^裏向きにして自分のシールドに加える/, 'shield'], [/^自分の山札に戻す。その後、山札をシャッフルする/, 'deck']];
+  function destroyReplace(s, c, uid, destroy) {
+    const srcs = [[c, /^このクリーチャーが(破壊される|バトルゾーンから自分の墓地に置かれる)(?:時|とき)、墓地に置くかわりに(.+)$/], ...c.gears.map((g) => [g, /^これをクロスしたクリーチャーが(破壊される)(?:時|とき)、墓地に置くかわりに(.+)$/])];
+    for (const [src, re] of srcs) {
+      const info = s.infoOf(src.id);
+      if (!info) continue;
+      for (const t of info.text) {
+        const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
+        if (pm && !prefixActive(s, pm[1], uid, c)) continue;
+        const m = body.match(re);
+        if (!m || /てもよい|てよい|場合|あれば/.test(body)) continue;
+        if (m[1] === '破壊される' && !destroy) continue;
+        const d = REPLACE_TO.find(([r]) => r.test(m[2]));
+        if (d) return { to: d[1], shuffle: d[1] === 'deck', by: info.name };
+      }
+    }
+    return null;
+  }
+  /** バトルゾーンのクリーチャーを墓地へ（破壊）。置き換えがあればそちらへ。ログ用の文を返す */
+  function sendToGrave(s, d, destroy, seedId) {
+    const owner = s.players[d.p], c = d.card;
+    const r = destroyReplace(s, c, d.p, destroy);
+    d.list.splice(d.idx, 1);
+    const moving = [fresh(c), ...c.under.map(fresh)];
+    for (const g of c.gears) owner.battle.push(fresh(g));
+    const to = r ? r.to : 'grave';
+    if (to === 'deck') owner.deck.push(...moving); else owner[to].push(...moving);
+    if (r && r.shuffle) owner.deck = shuffled(owner.deck, (s.seed ^ strHash(String(seedId) + c.k)) >>> 0);
+    return r ? `（「${r.by}」の効果で墓地に置くかわりに${{ hand: '手札に戻した', mana: 'マナゾーンに置いた', shield: 'シールドに加えた', deck: '山札に戻してシャッフル' }[to]}）` : '';
   }
   /** このターンにシールドをブレイクしたクリーチャー（ターボラッシュの判定用。ターンが変わると消す） */
   const noteBreak = (s, pd) => { const b = (s.brokeThisTurn ||= {}); (b[pd.by] ||= []).push(pd.k); };
@@ -657,11 +703,9 @@
         for (const k of Array.isArray(a.destroy) ? a.destroy : []) {
           const d = find(s, k);
           if (!d || d.zone !== 'battle' || d.parent) continue;
-          const owner = s.players[d.p];
-          d.list.splice(d.idx, 1);
-          owner.grave.push(fresh(d.card), ...d.card.under.map(fresh));
-          for (const g of d.card.gears) owner.battle.push(fresh(g));
-          destroyed.push(`${owner.name}の「${name(d.card.id)}」`);
+          const owner = s.players[d.p], nm = name(d.card.id);
+          const note = sendToGrave(s, d, true, a.id);
+          destroyed.push(`${owner.name}の「${nm}」${note}`);
         }
         if (destroyed.length) log(`バトルの結果：${destroyed.join('、')}を破壊`);
         else if (pd.target !== 'player' || pd.blocker) log('バトルの結果：どちらも破壊されない');
@@ -886,17 +930,17 @@
         // パワー0以下になったクリーチャーは破壊される
         for (const d of got) {
           if (a.clear || rules.power(s, d.card) > 0) continue;
-          const dd = find(s, d.card.k), owner = s.players[dd.p];
-          dd.list.splice(dd.idx, 1);
-          owner.grave.push(fresh(dd.card), ...dd.card.under.map(fresh));
-          for (const g of dd.card.gears) owner.battle.push(fresh(g));
-          log(`${owner.name}の「${name(dd.card.id)}」はパワーが0以下になったので破壊`);
+          const dd = find(s, d.card.k), owner = s.players[dd.p], nm = name(dd.card.id);
+          const note = sendToGrave(s, dd, true, a.id);
+          log(`${owner.name}の「${nm}」はパワーが0以下になったので破壊${note}`);
         }
         return true;
       }
       case 'move': {
-        const to = a.to;
-        if (!ZONES.includes(to)) return false;
+        if (!ZONES.includes(a.to)) return false;
+        // バトルゾーンから墓地へ：「墓地に置くかわりに〜」の置き換え
+        const repl = a.to === 'grave' && f.zone === 'battle' && !f.parent && !a.noReplace ? destroyReplace(s, c, f.p, a.as === 'destroy') : null;
+        const to = repl ? repl.to : a.to;
         if (to === f.zone && !f.parent && to !== 'deck') return false;
         const dest = s.players[f.p]; // カードは持ち主のゾーンへ
         // コストの支払い：自分のアンタップのマナをタップ
@@ -923,7 +967,9 @@
           : a.as === 'destroy' ? `${whose(f.p)}${cn}を破壊`
           : f.zone === 'shield' && to === 'hand' ? `${whose(f.p)}シールドを1枚ブレイク（${f.p === a.by ? '' : owner(f.p) + 'の'}手札へ）`
           : `${whose(f.p)}${from}の${label}を${to === 'deck' ? (a.pos === 'bottom' ? '山札の下' : '山札の上') : ZONE_NAME[to]}へ${a.tapped && to === 'mana' ? '（タップして）' : ''}`;
-        log(`${p.name} が${verb}${extra}${paid.length ? `（マナ${paid.length}枚をタップ）` : a.as === 'summon' || a.as === 'cast' || a.as === 'generate' ? '（コストを支払わずに）' : ''}`); return true;
+        if (repl && repl.shuffle) dest.deck = shuffled(dest.deck, (s.seed ^ strHash(a.id)) >>> 0);
+        const replNote = repl ? `（「${repl.by}」の効果で墓地に置くかわりに${{ hand: '手札に戻した', mana: 'マナゾーンに置いた', shield: 'シールドに加えた', deck: '山札に戻してシャッフル' }[to]}）` : '';
+        log(`${p.name} が${verb}${replNote}${extra}${paid.length ? `（マナ${paid.length}枚をタップ）` : a.as === 'summon' || a.as === 'cast' || a.as === 'generate' ? '（コストを支払わずに）' : ''}`); return true;
       }
       default: return false;
     }

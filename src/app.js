@@ -1276,7 +1276,8 @@
    */
   function parseBuff(text) {
     text = String(text).replace(/｢/g, '「').replace(/｣/g, '」').replace(/（[^）]*）|\([^)]*\)/g, '');
-    if (!/このターン|そのターン/.test(text)) return null;
+    // 「ブロックした時、このクリーチャーのパワーは+4000される」のような誘発するパワーの増減も、そのターンの効果として扱う
+    if (!/このターン|そのターン/.test(text) && !/(?:時|とき)、このクリーチャーのパワーは\+[0-9]+される。?$/.test(text)) return null;
     if (/種族を1つ選ぶ|につき|可能であれば|カードを1枚引|墓地に置かれる|手札から好きな枚数/.test(text)) return null;
     const mod = {};
     let m;
@@ -1384,6 +1385,64 @@
     return buffDesc({ ...t, anyPlayer: t.anyPlayer, note: (t.notes || []).join('・') || null });
   }
 
+  // ---------- 条件付きの能力 ----------
+  /** 盤面の置き換え（battle-state の destroyReplace）で自動処理される「墓地に置くかわりに」の行 */
+  const AUTO_REPLACE = /^(?:(?:WS|MM|AC)\s*[−\-ー])?(?:このクリーチャー|これをクロスしたクリーチャー)が(?:破壊される|バトルゾーンから自分の墓地に置かれる)(?:時|とき)、墓地に置くかわりに(?:自分の)?(?:手札に戻す|マナゾーンに置く|裏向きにして自分のシールドに加える|山札に戻す)/;
+  const isAutoReplace = (t) => AUTO_REPLACE.test(t) && !/てもよい|てよい|場合|あれば/.test(t);
+  /** 「自分のシールドが5枚以上あれば、」などの前提条件を切り出す。{ cond, body } */
+  function splitCond(text) {
+    const m = String(text).match(/(?:^|、|−)([^、。−]*?(?:であれば|あれば|ならば|場合))、/);
+    if (!m || /そうした|そうしなければ|しかいない|それ以下の|それが|そのカードが|選んだ|そのクリーチャー/.test(m[1])) return null;
+    return { cond: m[1], body: text.replace(m[1] + '、', '') };
+  }
+  /** 「〜てもよい。そうした場合、〜」（コストを払って効果） */
+  const isCostLine = (t) => /てもよい。そうした(?:場合|なら|ら)、|てよい。そうした(?:場合|なら|ら)、/.test(t);
+  /** 表向きにしたカードの振り分け。{ n, spec, yes, no } */
+  function parseReveal(text) {
+    const dest = (t) => (/手札に加え/.test(t) ? 'hand' : /バトルゾーンに出す|^出す/.test(t) ? 'battle' : /墓地に置/.test(t) ? 'grave' : /マナゾーンに置/.test(t) ? 'mana' : null);
+    let m = text.match(/上から([0-9]+)枚を(?:すべてのプレイヤーに見せる|表向きにする|表向きにしてもよい)。その中(?:の|から)(.+?)をすべて自分の手札に加え、それ以外(?:のカード)?を自分の墓地に置く/);
+    if (m) return { n: +m[1], spec: m[2], yes: 'hand', no: 'grave' };
+    if (/カード名を1つ選/.test(text)) return null;
+    m = text.match(/上から1枚目を表向きに(?:する|してもよい)。(?:それ|そのカード)が(.+?)(?:であれば|なら)、?(.+?)(?:。|、)(?:それ以外のカードであれば|そうでなければ|[^、。]+?でなければ)、?(.+?)。/);
+    if (m && dest(m[2]) && dest(m[3])) return { n: 1, spec: m[1], yes: dest(m[2]), no: dest(m[3]) };
+    return null;
+  }
+  function kindMatch(spec, x) {
+    return spec.split(/と|または/).some((q) => {
+      let m;
+      if ((m = q.match(/^(光|水|闇|火|自然)のカード$/))) return x.civ.includes(m[1]);
+      if (q === '呪文') return x.type === '呪文';
+      if (q === 'クリーチャー') return x.type.includes('クリーチャー');
+      if (q === '進化クリーチャー以外のクリーチャー') return x.type.includes('クリーチャー') && !x.type.includes('進化');
+      if (q === 'クロスギア') return x.type === 'クロスギア';
+      return x.races.some((r) => r.includes(q));
+    });
+  }
+  const waitFor = async (fn, ms = 1500) => { for (let t = 0; t < ms; t += 50) { if (fn()) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
+  function revealPlan(text) {
+    const rv = parseReveal(text);
+    if (!rv) return null;
+    const ZN = { hand: '手札', battle: 'バトルゾーン', grave: '墓地', mana: 'マナゾーン' };
+    return {
+      desc: `山札の上から${rv.n}枚を表向きにして、${rv.spec}は${ZN[rv.yes]}、それ以外は${ZN[rv.no]}へ`,
+      run: async () => {
+        const me = bt.net.uid, before = bt.state.players[me].reveal.length;
+        if (!bt.state.players[me].deck.length) { toast('山札がありません'); return true; }
+        send({ t: 'revealTop', n: rv.n });
+        await waitFor(() => bt.state.players[me].reveal.length > before);
+        const got = bt.state.players[me].reveal.slice(before);
+        const res = [];
+        for (const c of got) {
+          const yes = kindMatch(rv.spec, card(c.id)), to = yes ? rv.yes : rv.no;
+          mv(c.k, to); res.push(`「${card(c.id).name}」→${ZN[to]}`);
+          await new Promise((r) => setTimeout(r, 60));
+        }
+        toast(res.join('、'));
+        return true;
+      },
+    };
+  }
+
   /**
    * 効果1つを実行する方法。{ desc: 説明, run: async () => 実行したか }
    * 対象を選ぶものは選択画面を出す。読み取れないものは null（手動で処理）
@@ -1395,6 +1454,8 @@
       const first = DMEffects.classifyLine(text).effects.find((x) => BUFF_TYPES.has(x.type));
       return !first || first.type === e.type ? buffPlan(text, src) : { desc: '（上の一時効果に含む）', run: async () => true };
     }
+    // 表向きにして振り分ける効果は、表向きにする手順でまとめて処理する
+    if (parseReveal(text) && ['revealTop', 'deckToGrave', 'deckToMana', 'summon', 'toGrave', 'draw'].includes(e.type)) return e.type === 'revealTop' ? revealPlan(text) : { desc: '（上の振り分けに含む）', run: async () => true };
     const tg = parseTarget(text);
     // 「このクリーチャーが破壊された時、（このクリーチャーを）手札に戻す／マナに置く／シールドに加える」は、墓地にあるこのカードを動かす
     const srcInGrave = () => { const f = src.k && DMBattle.find(s, src.k); return f && f.zone === 'grave' && /このクリーチャー/.test(text) && !/選び|選んで|相手の/.test(text); };
@@ -1426,7 +1487,7 @@
         const ks = tg.all ? cs.map((c) => c.k) : await askPick(`${label}するカードを選んでください（${tg.upTo ? `${N}枚まで` : `${N}枚`}）`, cs, tg.upTo ? 0 : Math.min(N, cs.length), Math.min(N, cs.length));
         if (!ks) return false;
         for (const k of ks) await act(k);
-        return true;
+        return ks.length ? true : 'none';
       },
     });
     switch (e.type) {
@@ -1445,7 +1506,8 @@
       case 'destroy': return pickAnd(['battle'], '破壊', (k) => mv(k, 'grave', { as: 'destroy' }));
       case 'bounce': return /自分の墓地|墓地から|マナゾーン/.test(text) ? null : pickAnd(['battle'], '手札に戻す', (k) => mv(k, 'hand'));
       case 'tap': return pickAnd(['battle'], 'タップ', (k) => send({ t: 'tap', k, v: true }));
-      case 'untap': return pickAnd(['battle', 'mana'], 'アンタップ', (k) => send({ t: 'tap', k, v: false }));
+      case 'untap': return pickAnd(/マナゾーンのカードをすべて/.test(text) ? ['mana'] : ['battle', 'mana'], 'アンタップ', (k) => send({ t: 'tap', k, v: false }));
+      case 'selfDiscard': return /相手/.test(text) ? null : pickAnd(['hand'], '手札を捨てる', (k) => mv(k, 'grave'));
       case 'toDeckTop': return pickAnd(['battle'], '山札の上に置く', (k) => mv(k, 'deck', { pos: 'top' }));
       case 'returnToDeck': return /山札の(?:一番)?下/.test(text) ? pickAnd(['battle'], '山札の下に置く', (k) => mv(k, 'deck', { pos: 'bottom' })) : null;
       case 'toMana': {
@@ -1457,7 +1519,7 @@
       case 'manaToGrave': return /各プレイヤー/.test(text) ? null : pickAnd(['mana'], 'マナゾーンから墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToGrave': return pickAnd(['shield'], 'シールドを墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToHand': return pickAnd(['shield'], 'シールドを手札に加える', (k) => mv(k, 'hand'));
-      case 'toShieldNew': return /手札/.test(text) ? pickAnd(['hand'], '手札をシールドに加える', (k) => mv(k, 'shield')) : /山札/.test(text) ? null : { desc: 'このカードをシールドに加える', run: async () => { mv(src.k, 'shield'); return true; } };
+      case 'toShieldNew': return /山札の上から/.test(text) && /deckToShield|シールドに加える/.test(text) && !/手札/.test(text) ? { desc: '（山札の上からシールドへ）', run: async () => true } : /手札/.test(text) ? pickAnd(['hand'], '手札をシールドに加える', (k) => mv(k, 'shield')) : /山札/.test(text) ? null : { desc: 'このカードをシールドに加える', run: async () => { mv(src.k, 'shield'); return true; } };
       case 'shieldPeek': return { desc: 'シールドを見る（相手のシールドを押して「見る」）', run: async () => true };
       default: return null;
     }
@@ -1499,16 +1561,30 @@
     // WS・MM・AC・TR の能力は、条件を満たしているときだけ
     const srcCard = srcK && DMBattle.find(bt.state, srcK);
     const active = (l) => !['WS', 'MM', 'AC', 'TR'].includes(l.prefix) || (srcCard && srcCard.zone === 'battle' && R.prefixActive(bt.state, l.prefix, srcCard.card));
-    const lines = DMEffects.classifyCard(c).lines.filter((l) => l.kind === 'ability' && active(l) && (!parseBuff(l.text) || buffCondOK(l.text)) && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
+    const notes = [];
+    const lines = DMEffects.classifyCard(c).lines.map((l) => {
+      if (l.kind !== 'ability' || !l.conditional) return l;
+      if (isAutoReplace(l.text)) return null; // 盤面の処理で自動的に置き換わる
+      const sc = splitCond(l.text);
+      if (!sc) return l;
+      const v = R.cond(bt.state, sc.cond, owner, srcCard && srcCard.zone === 'battle' ? srcCard.card : null);
+      if (v === null) return l;
+      if (!v) { notes.push({ l, text: `（条件「${sc.cond}」を満たしていないので効果なし）${l.text}` }); return { ...l, unmet: true }; }
+      return { ...DMEffects.classifyLine(sc.body, c), text: sc.body, orig: l.text, timing: l.timing, prefix: l.prefix };
+    }).filter((l) => l && l.kind === 'ability' && active(l) && (!parseBuff(l.text) || buffCondOK(l.text)) && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
     // 一時効果の行：条件がなく、ほかの効果も自動処理できるもの
+    const plannable = (l) => l.effects.every((e) => effectPlan(e, l.text, { k: srcK }));
+    // コストは「手札を捨てる」「マナを墓地に置く」、効果はこのクリーチャーの一時効果（フレムトロプス、アトミック・ギガント）
+    const costLine = (l) => l.optional && isCostLine(l.text) && ['selfDiscard', 'manaToGrave'].includes((l.effects[0] || {}).type) && l.effects.slice(1).every((e) => BUFF_TYPES.has(e.type)) && plannable(l) && (parseBuff(l.text) || {}).who === 'self';
+    const revealLine = (l) => !!parseReveal(l.text) && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
-    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l)) : [];
+    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && ((DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l))) : [];
     for (const l0 of auto) {
       // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
       const l = buffLine(l0) && !l0.effects.some((e) => BUFF_TYPES.has(e.type)) ? { ...l0, effects: [{ type: 'grantKeyword' }, ...l0.effects] } : l0;
       bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: l, step: 0, asked: false });
     }
-    return lines.filter((l) => !auto.includes(l)).map((l) => l.text);
+    return lines.filter((l) => !auto.includes(l)).map((l) => (l.unmet ? notes.find((n) => n.l.text === l.text).text : l.orig || l.text));
   }
 
   /** 処理待ちの先頭の効果を1つ進める */
@@ -1529,6 +1605,8 @@
         if (!plan || skip) continue;
         const ok = await plan.run();
         if (!ok) { item.step--; return; } // やめた：同じ効果から再開できるように戻す
+        // 「〜てもよい。そうした場合」：最初の手順（コスト）で何も選ばなかったら、残りは行わない
+        if (ok === 'none' && isCostLine(l.orig || l.text) && item.step === 1) { toast('コストを払わなかったので、残りの効果は行いません'); break; }
         await new Promise((r) => setTimeout(r, 60));
         if (item.step < effs.length) { render(); return; } // 次の効果は「実行」を押して進める
       }
@@ -1566,14 +1644,14 @@
     return h('div.effect-panel', null,
       h('div.row', { style: 'justify-content:space-between' },
         h('b', null, '⚙ 効果の処理', q.length > 1 ? h('span.note', null, `（あと${q.length - 1}件）`) : null),
-        h('label.check', { title: 'オフにすると、効果は案内だけになり、自動では処理しません' }, h('input', { type: 'checkbox', checked: autoOn(), onchange: (e) => { localStorage.setItem('dm-auto-effects', e.target.checked ? 'on' : 'off'); if (!e.target.checked) { for (const x of bt.effQueue) bt.hints.unshift({ id: x.id, cardId: x.cardId, timing: x.timing, lines: [x.line.text] }); bt.effQueue = []; } render(); } }), ' 自動処理')),
+        h('label.check', { title: 'オフにすると、効果は案内だけになり、自動では処理しません' }, h('input', { type: 'checkbox', checked: autoOn(), onchange: (e) => { localStorage.setItem('dm-auto-effects', e.target.checked ? 'on' : 'off'); if (!e.target.checked) { for (const x of bt.effQueue) bt.hints.unshift({ id: x.id, cardId: x.cardId, timing: x.timing, lines: [x.line.orig || x.line.text] }); bt.effQueue = []; } render(); } }), ' 自動処理')),
       h('div.hint', { style: civStyle(c) },
         h('div', null, h('b', { 'data-cid': c.id }, `「${c.name}」`), h('span.chip', { style: 'margin-left:6px' }, DMEffects.TIMING_LABEL[item.timing] || '')),
-        h('div.hint-line', null, l.text),
+        h('div.hint-line', null, l.orig || l.text),
         h('ol.eff-steps', null, plans.map((p, i) => h('li', { class: i < item.step ? 'done' : i === item.step ? 'cur' : '' }, p ? p.desc : '（この部分は手動で処理）')))),
       h('div.row', { style: 'gap:6px;margin-top:6px;flex-wrap:wrap' },
         h('button.btn.primary', { disabled: !!bt.effBusy, onclick: () => runStep(item) }, next ? `実行：${next.desc}` : '完了にする'),
-        h('button.btn', { onclick: () => { finishItem(item); bt.hints.unshift({ id: item.id, cardId: item.cardId, timing: item.timing, lines: [l.text] }); render(); } }, '手動で処理する'),
+        h('button.btn', { onclick: () => { finishItem(item); bt.hints.unshift({ id: item.id, cardId: item.cardId, timing: item.timing, lines: [l.orig || l.text] }); render(); } }, '手動で処理する'),
         h('button.btn', { onclick: () => { finishItem(item); render(); } }, 'この効果を使わない'),
         q.length > 1 ? h('span.note', null, '同時に出た効果：') : null,
         q.slice(1).map((x) => h('button.btn.mini-btn', { 'data-cid': x.cardId, onclick: () => { bt.effQueue = [x, ...bt.effQueue.filter((y) => y !== x)]; render(); }, title: 'こちらを先に処理する' }, `先に「${card(x.cardId).name}」`))));
