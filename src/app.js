@@ -1290,6 +1290,31 @@
     return h('div.side', { class: mine ? 'me' : 'opp' }, mine ? null : head, h('div.side-body', null, main, piles), mine ? head : null);
   }
 
+  /** 戦績「A 2 - 1 B」（終わった対戦。includeCurrent で今決着した対戦も含める） */
+  function scoreText(s, includeCurrent) {
+    const res = s.results.slice();
+    if (includeCurrent && s.winner && s.players[s.winner]) res.push({ winner: s.players[s.winner].name });
+    if (!res.length) return '';
+    const names = [...new Set([...s.order.map((u) => s.players[u].name), ...res.map((r) => r.winner)])];
+    const win = (n) => res.filter((r) => r.winner === n).length;
+    return names.length === 2 ? `${names[0]} ${win(names[0])} - ${win(names[1])} ${names[1]}` : names.map((n) => `${n} ${win(n)}勝`).join('・');
+  }
+  /** ログ（新しい順）。ターンが変わるところに区切り、自分と相手で色分け */
+  function renderLog(s, me) {
+    const out = [];
+    let key = null;
+    for (const l of s.log.slice().reverse()) {
+      const k = l.game + '/' + l.turn;
+      if (k !== key) {
+        if (l.turn > 0) out.push(h('div.log-turn', null, `ターン${l.turn}${l.turnOf ? '（' + l.turnOf + '）' : ''}${s.game > 1 ? `・第${l.game}戦` : ''}`));
+        key = k;
+      }
+      const side = l.by ? (l.by === me ? 'mine' : 'theirs') : 'sys';
+      out.push(h('div', { class: [side, l.warn ? 'warn-text' : l.chat ? 'chat' : l.attack ? 'attack' : l.undo ? 'undo' : l.ex ? 'ex' : l.sep ? 'sep' : '', /勝ち|ダイレクトアタック/.test(l.text) ? 'win' : ''].join(' ') }, l.text));
+    }
+    return out;
+  }
+
   function renderTable() {
     const s = bt.state, me = bt.net.uid, seated = s.order.includes(me);
     const decks = data.decks.filter((d) => deckTotal(d) === DECK_SIZE);
@@ -1309,6 +1334,7 @@
         h('div.row', { style: 'gap:18px' },
           h('div', null, h('div.label', null, '部屋コード'), h('div.room-code', null, bt.room.code)),
           h('div', null, h('div.label', null, '使えるデッキ'), h('b', null, MODE_LABEL[s.mode])),
+          h('div', null, h('div.label', null, '対戦'), h('b', null, `第${s.game}戦`), scoreText(s) ? h('span.note', null, '　' + scoreText(s)) : null),
           s.turn ? h('div', null, h('div.label', null, 'ターン'), h('b', null, s.turn)) : null),
         h('div.row', { style: 'gap:6px' },
           h('button.btn', { onclick: () => { navigator.clipboard && navigator.clipboard.writeText(invite); toast('招待URLをコピーしました'); } }, '招待URLをコピー'),
@@ -1335,6 +1361,14 @@
       h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
       h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了')) : null;
     const ai = attackInfo();
+    const resultPanel = s.winner ? h('div.panel.result-panel', null,
+      h('div.result-title', null, s.winner === me ? '🏆 あなたの勝ち！' : seated ? '敗北…' : `勝者：${s.players[s.winner].name}`),
+      h('div.note', null, `第${s.game}戦　勝者：${s.players[s.winner].name}`, scoreText(s) ? `　戦績 ${scoreText(s, true)}` : ''),
+      seated ? h('div.row', { style: 'gap:8px;margin-top:8px' },
+        s.rematch.includes(me)
+          ? h('span.note', null, '再戦を希望しました。相手の返事を待っています…')
+          : h('button.btn.primary', { onclick: () => send({ t: 'rematch' }) }, s.rematch.length ? '再戦する（相手も希望しています）' : '再戦する'),
+        h('button.btn', { onclick: leaveRoom }, '退出')) : null) : null;
     const pickBar = bt.pick ? h('div.pick-bar', null,
       h('span', null, bt.pick.kind === 'attack'
         ? (ai && ai.canPlayer
@@ -1351,10 +1385,9 @@
       h('div.board-mid', null, s.winner ? h('b', null, `勝者：${s.players[s.winner].name}`) : `ターン${s.turn}：${s.players[s.active].name}`),
       (seated ? mineFirst : s.order.slice(0, 1)).map(sideView))
       : h('div.panel.note', null, '2人が着席すると対戦が始まります');
-    const logPanel = h('div.panel.log-panel', null, chatIn,
-      h('div.battle-log', null, s.log.slice().reverse().map((l) => h('div', { class: l.warn ? 'warn-text' : l.chat ? 'chat' : l.attack ? 'attack' : l.undo ? 'undo' : l.ex ? 'ex' : '' }, l.text))));
+    const logPanel = h('div.panel.log-panel', null, chatIn, h('div.battle-log', null, renderLog(s, me)));
     if (bt.modal) battleModal();
-    return [header, seatPanel, pickBar, controls, pendingPanel(), h('div.table-wrap', null, board, logPanel)];
+    return [header, resultPanel, seatPanel, pickBar, controls, pendingPanel(), h('div.table-wrap', null, board, logPanel)];
   }
 
   // ---------- 描画 ----------

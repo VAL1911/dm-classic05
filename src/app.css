@@ -235,3 +235,12 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .bcard.back.target{outline:2px dashed #ff8b7a;box-shadow:none;cursor:pointer}
 .bcard.back.chosen{outline:3px solid #ff8b7a;box-shadow:0 0 10px rgba(255,139,122,.7);color:#fff}
 .bcard.back.chosen::after{content:'✓';position:absolute;top:2px;right:4px;color:#ff8b7a;font-weight:700}
+/* log & result */
+.battle-log div.mine{border-left:3px solid #5b8cff;padding-left:6px}
+.battle-log div.theirs{border-left:3px solid #e86b6b;padding-left:6px}
+.battle-log div.sys{border-left:3px solid transparent;padding-left:6px;color:var(--muted)}
+.battle-log .log-turn{border:0;color:var(--accent);font-size:11px;font-weight:700;padding:8px 0 2px;letter-spacing:.05em}
+.battle-log .sep{color:var(--accent);font-weight:700}
+.battle-log .win{color:#ffd56b;font-weight:700}
+.result-panel{border-color:var(--accent);background:#2a2412}
+.result-title{font-size:20px;font-weight:700;color:var(--accent)}

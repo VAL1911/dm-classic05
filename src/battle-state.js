@@ -42,6 +42,7 @@
  *   peekHand  { target }               相手の手札を見る（ログのみ。中身は見た人の画面にだけ出す）
  *   peekShield { k }                   シールドを1枚見て元に戻す（ログのみ）
  *   surrender {}
+ *   rematch   {}                       対戦が終わった後、もう一度対戦したいことを伝える。2人がそろうと新しい対戦（デッキを選んで着席し直す）
  *   undo      {}                       自分の直前の操作を取り消す（その後に相手が操作していない場合のみ）
  *   chat      { text }
  */
@@ -119,7 +120,8 @@
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null };
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+      game: 1, results: [], rematch: [] };
   }
 
   /** カードを探す。{ p: 持ち主のuid, zone, list(入っている配列), idx, card, parent(進化元・クロスギアのときの親) } */
@@ -188,9 +190,21 @@
   }
   /** 1件の操作を盤面に反映する（undo は replay 側で処理する） */
   function apply(s, a) {
+    const t0 = s.turn, g0 = s.game, n0 = s.log.length, who0 = s.active && s.players[s.active] ? s.players[s.active].name : '';
     const changed = applyAction(s, a);
     checkExTurn(s);
+    // ログに「何戦目の何ターン目の出来事か」を付ける（画面でターンの区切りを出すため）
+    for (let i = n0; i < s.log.length; i++) { const e = s.log[i]; if (e.turn == null) { e.turn = t0; e.turnOf = who0; } if (e.game == null) e.game = g0; }
     return changed;
+  }
+  /** 2人が再戦を選んだら、同じ部屋で新しい対戦を始める（ログと戦績は残す） */
+  function startNewGame(s, a) {
+    const w = s.players[s.winner];
+    s.results.push({ game: s.game, winner: w ? w.name : '?', winnerUid: s.winner });
+    s.seed = (s.seed ^ strHash(a.id)) >>> 0;
+    s.game++;
+    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, exReady: null, rematch: [] });
+    s.log.push({ at: a.at, text: `── 第${s.game}戦 ──　2人ともデッキを選んで着席してください`, game: s.game, turn: 0, sep: true });
   }
   function applyAction(s, a) {
     const p = s.players[a.by];
@@ -198,6 +212,13 @@
     const log = (text, extra) => s.log.push(Object.assign({ at: a.at, by: a.by, text }, extra));
     const warn = (m) => { log('⚠ ' + m, { warn: true }); return false; };
     if (a.t === 'chat') { log(`${p ? p.name : '観戦者'}: ${String(a.text).slice(0, 200)}`, { chat: true }); return false; }
+    if (a.t === 'rematch') {
+      if (!s.winner || !p || s.rematch.includes(a.by)) return false;
+      s.rematch.push(a.by);
+      log(`${p.name} が再戦を希望しています`);
+      if (s.rematch.length >= 2) { startNewGame(s, a); return 'reset'; }
+      return false;
+    }
     if (s.winner) return false;
     if (a.t === 'sit') {
       if (p || s.order.length >= 2) return false;
@@ -215,7 +236,7 @@
       log(`${s.players[a.by].name} が「${s.players[a.by].deckName}」で着席`);
       if (s.order.length === 2) {
         s.turn = 1; s.active = s.firstPlayer = s.order[s.seed % 2];
-        log(`対戦開始：先攻は ${s.players[s.active].name}（シールド5枚・手札5枚。先攻1ターン目はドローなし）`);
+        s.log.push({ at: a.at, text: `対戦開始：先攻は ${s.players[s.active].name}（シールド5枚・手札5枚。先攻1ターン目はドローなし）` });
       }
       return false;
     }
@@ -543,7 +564,9 @@
         continue;
       }
       eff.push(a);
-      if (apply(s, a) && GAME_ACTIONS.has(a.t)) changed.push(a);
+      const r = apply(s, a);
+      if (r === 'reset') changed.length = 0; // 新しい対戦が始まったら、前の対戦の操作は取り消せない
+      else if (r && GAME_ACTIONS.has(a.t)) changed.push(a);
     }
     const top = changed[changed.length - 1];
     s.undoable = top && !s.winner ? top.by : null;

@@ -241,6 +241,15 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .bcard.back.target{outline:2px dashed #ff8b7a;box-shadow:none;cursor:pointer}
 .bcard.back.chosen{outline:3px solid #ff8b7a;box-shadow:0 0 10px rgba(255,139,122,.7);color:#fff}
 .bcard.back.chosen::after{content:'✓';position:absolute;top:2px;right:4px;color:#ff8b7a;font-weight:700}
+/* log & result */
+.battle-log div.mine{border-left:3px solid #5b8cff;padding-left:6px}
+.battle-log div.theirs{border-left:3px solid #e86b6b;padding-left:6px}
+.battle-log div.sys{border-left:3px solid transparent;padding-left:6px;color:var(--muted)}
+.battle-log .log-turn{border:0;color:var(--accent);font-size:11px;font-weight:700;padding:8px 0 2px;letter-spacing:.05em}
+.battle-log .sep{color:var(--accent);font-weight:700}
+.battle-log .win{color:#ffd56b;font-weight:700}
+.result-panel{border-color:var(--accent);background:#2a2412}
+.result-title{font-size:20px;font-weight:700;color:var(--accent)}
 </style>
 </head>
 <body>
@@ -613,6 +622,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
  *   peekHand  { target }               相手の手札を見る（ログのみ。中身は見た人の画面にだけ出す）
  *   peekShield { k }                   シールドを1枚見て元に戻す（ログのみ）
  *   surrender {}
+ *   rematch   {}                       対戦が終わった後、もう一度対戦したいことを伝える。2人がそろうと新しい対戦（デッキを選んで着席し直す）
  *   undo      {}                       自分の直前の操作を取り消す（その後に相手が操作していない場合のみ）
  *   chat      { text }
  */
@@ -690,7 +700,8 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null };
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+      game: 1, results: [], rematch: [] };
   }
 
   /** カードを探す。{ p: 持ち主のuid, zone, list(入っている配列), idx, card, parent(進化元・クロスギアのときの親) } */
@@ -759,9 +770,21 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   }
   /** 1件の操作を盤面に反映する（undo は replay 側で処理する） */
   function apply(s, a) {
+    const t0 = s.turn, g0 = s.game, n0 = s.log.length, who0 = s.active && s.players[s.active] ? s.players[s.active].name : '';
     const changed = applyAction(s, a);
     checkExTurn(s);
+    // ログに「何戦目の何ターン目の出来事か」を付ける（画面でターンの区切りを出すため）
+    for (let i = n0; i < s.log.length; i++) { const e = s.log[i]; if (e.turn == null) { e.turn = t0; e.turnOf = who0; } if (e.game == null) e.game = g0; }
     return changed;
+  }
+  /** 2人が再戦を選んだら、同じ部屋で新しい対戦を始める（ログと戦績は残す） */
+  function startNewGame(s, a) {
+    const w = s.players[s.winner];
+    s.results.push({ game: s.game, winner: w ? w.name : '?', winnerUid: s.winner });
+    s.seed = (s.seed ^ strHash(a.id)) >>> 0;
+    s.game++;
+    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, exReady: null, rematch: [] });
+    s.log.push({ at: a.at, text: `── 第${s.game}戦 ──　2人ともデッキを選んで着席してください`, game: s.game, turn: 0, sep: true });
   }
   function applyAction(s, a) {
     const p = s.players[a.by];
@@ -769,6 +792,13 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const log = (text, extra) => s.log.push(Object.assign({ at: a.at, by: a.by, text }, extra));
     const warn = (m) => { log('⚠ ' + m, { warn: true }); return false; };
     if (a.t === 'chat') { log(`${p ? p.name : '観戦者'}: ${String(a.text).slice(0, 200)}`, { chat: true }); return false; }
+    if (a.t === 'rematch') {
+      if (!s.winner || !p || s.rematch.includes(a.by)) return false;
+      s.rematch.push(a.by);
+      log(`${p.name} が再戦を希望しています`);
+      if (s.rematch.length >= 2) { startNewGame(s, a); return 'reset'; }
+      return false;
+    }
     if (s.winner) return false;
     if (a.t === 'sit') {
       if (p || s.order.length >= 2) return false;
@@ -786,7 +816,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       log(`${s.players[a.by].name} が「${s.players[a.by].deckName}」で着席`);
       if (s.order.length === 2) {
         s.turn = 1; s.active = s.firstPlayer = s.order[s.seed % 2];
-        log(`対戦開始：先攻は ${s.players[s.active].name}（シールド5枚・手札5枚。先攻1ターン目はドローなし）`);
+        s.log.push({ at: a.at, text: `対戦開始：先攻は ${s.players[s.active].name}（シールド5枚・手札5枚。先攻1ターン目はドローなし）` });
       }
       return false;
     }
@@ -1114,7 +1144,9 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         continue;
       }
       eff.push(a);
-      if (apply(s, a) && GAME_ACTIONS.has(a.t)) changed.push(a);
+      const r = apply(s, a);
+      if (r === 'reset') changed.length = 0; // 新しい対戦が始まったら、前の対戦の操作は取り消せない
+      else if (r && GAME_ACTIONS.has(a.t)) changed.push(a);
     }
     const top = changed[changed.length - 1];
     s.undoable = top && !s.winner ? top.by : null;
@@ -2422,6 +2454,31 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     return h('div.side', { class: mine ? 'me' : 'opp' }, mine ? null : head, h('div.side-body', null, main, piles), mine ? head : null);
   }
 
+  /** 戦績「A 2 - 1 B」（終わった対戦。includeCurrent で今決着した対戦も含める） */
+  function scoreText(s, includeCurrent) {
+    const res = s.results.slice();
+    if (includeCurrent && s.winner && s.players[s.winner]) res.push({ winner: s.players[s.winner].name });
+    if (!res.length) return '';
+    const names = [...new Set([...s.order.map((u) => s.players[u].name), ...res.map((r) => r.winner)])];
+    const win = (n) => res.filter((r) => r.winner === n).length;
+    return names.length === 2 ? `${names[0]} ${win(names[0])} - ${win(names[1])} ${names[1]}` : names.map((n) => `${n} ${win(n)}勝`).join('・');
+  }
+  /** ログ（新しい順）。ターンが変わるところに区切り、自分と相手で色分け */
+  function renderLog(s, me) {
+    const out = [];
+    let key = null;
+    for (const l of s.log.slice().reverse()) {
+      const k = l.game + '/' + l.turn;
+      if (k !== key) {
+        if (l.turn > 0) out.push(h('div.log-turn', null, `ターン${l.turn}${l.turnOf ? '（' + l.turnOf + '）' : ''}${s.game > 1 ? `・第${l.game}戦` : ''}`));
+        key = k;
+      }
+      const side = l.by ? (l.by === me ? 'mine' : 'theirs') : 'sys';
+      out.push(h('div', { class: [side, l.warn ? 'warn-text' : l.chat ? 'chat' : l.attack ? 'attack' : l.undo ? 'undo' : l.ex ? 'ex' : l.sep ? 'sep' : '', /勝ち|ダイレクトアタック/.test(l.text) ? 'win' : ''].join(' ') }, l.text));
+    }
+    return out;
+  }
+
   function renderTable() {
     const s = bt.state, me = bt.net.uid, seated = s.order.includes(me);
     const decks = data.decks.filter((d) => deckTotal(d) === DECK_SIZE);
@@ -2441,6 +2498,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         h('div.row', { style: 'gap:18px' },
           h('div', null, h('div.label', null, '部屋コード'), h('div.room-code', null, bt.room.code)),
           h('div', null, h('div.label', null, '使えるデッキ'), h('b', null, MODE_LABEL[s.mode])),
+          h('div', null, h('div.label', null, '対戦'), h('b', null, `第${s.game}戦`), scoreText(s) ? h('span.note', null, '　' + scoreText(s)) : null),
           s.turn ? h('div', null, h('div.label', null, 'ターン'), h('b', null, s.turn)) : null),
         h('div.row', { style: 'gap:6px' },
           h('button.btn', { onclick: () => { navigator.clipboard && navigator.clipboard.writeText(invite); toast('招待URLをコピーしました'); } }, '招待URLをコピー'),
@@ -2467,6 +2525,14 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
       h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了')) : null;
     const ai = attackInfo();
+    const resultPanel = s.winner ? h('div.panel.result-panel', null,
+      h('div.result-title', null, s.winner === me ? '🏆 あなたの勝ち！' : seated ? '敗北…' : `勝者：${s.players[s.winner].name}`),
+      h('div.note', null, `第${s.game}戦　勝者：${s.players[s.winner].name}`, scoreText(s) ? `　戦績 ${scoreText(s, true)}` : ''),
+      seated ? h('div.row', { style: 'gap:8px;margin-top:8px' },
+        s.rematch.includes(me)
+          ? h('span.note', null, '再戦を希望しました。相手の返事を待っています…')
+          : h('button.btn.primary', { onclick: () => send({ t: 'rematch' }) }, s.rematch.length ? '再戦する（相手も希望しています）' : '再戦する'),
+        h('button.btn', { onclick: leaveRoom }, '退出')) : null) : null;
     const pickBar = bt.pick ? h('div.pick-bar', null,
       h('span', null, bt.pick.kind === 'attack'
         ? (ai && ai.canPlayer
@@ -2483,10 +2549,9 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       h('div.board-mid', null, s.winner ? h('b', null, `勝者：${s.players[s.winner].name}`) : `ターン${s.turn}：${s.players[s.active].name}`),
       (seated ? mineFirst : s.order.slice(0, 1)).map(sideView))
       : h('div.panel.note', null, '2人が着席すると対戦が始まります');
-    const logPanel = h('div.panel.log-panel', null, chatIn,
-      h('div.battle-log', null, s.log.slice().reverse().map((l) => h('div', { class: l.warn ? 'warn-text' : l.chat ? 'chat' : l.attack ? 'attack' : l.undo ? 'undo' : l.ex ? 'ex' : '' }, l.text))));
+    const logPanel = h('div.panel.log-panel', null, chatIn, h('div.battle-log', null, renderLog(s, me)));
     if (bt.modal) battleModal();
-    return [header, seatPanel, pickBar, controls, pendingPanel(), h('div.table-wrap', null, board, logPanel)];
+    return [header, resultPanel, seatPanel, pickBar, controls, pendingPanel(), h('div.table-wrap', null, board, logPanel)];
   }
 
   // ---------- 描画 ----------
