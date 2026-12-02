@@ -8,13 +8,20 @@
  *   collection: { [cardId]: 枚数 },
  *   stats: { packs, boxes, cards },
  *   history: [ { id, at(ISO), set, mode: "single"|"loose"|"box", packs: [[cardId,...], ...] } ]  … 新しい順・最大 HISTORY_MAX 件
- *   decks: [ { id, name, cards: { [初収録カードId]: 枚数 }, createdAt, updatedAt } ]
+ *   decks: [ { id, name, cards: { [初収録カードId]: 枚数 }, recipeId?, createdAt, updatedAt } ]
  * }
+ *
+ * デッキレシピは所持データとは別に保存する（リセットや所持データのJSON読み込みでは消えない）
+ *   recipes: [ { id, name, memo, cards: { [初収録カードId]: 枚数 }, createdAt, updatedAt } ]
+ * レシピ1つを書き出すファイルの形（共有用）
+ *   { format: "dm-deck-recipe", version: 1, name, memo, cards: [ { id, name, count } ] }
  */
 (function (root) {
   'use strict';
   const HISTORY_MAX = 50;
   const LS_KEY = 'dm-pack-sim/v1';
+  const RECIPE_KEY = 'dm-pack-sim/recipes/v1';
+  const normalizeRecipes = (a) => (Array.isArray(a) ? a.filter((r) => r && r.id && r.cards && typeof r.cards === 'object').map((r) => ({ memo: '', ...r })) : []);
 
   function emptyData() {
     return { format: 'dm-pack-sim', version: 1, collection: {}, stats: { packs: 0, boxes: 0, cards: 0 }, history: [], decks: [] };
@@ -39,6 +46,12 @@
       async save(d) {
         try { localStorage.setItem(LS_KEY, JSON.stringify(d)); } catch { /* 保存不可の環境 */ }
       },
+      async loadRecipes() {
+        try { return normalizeRecipes(JSON.parse(localStorage.getItem(RECIPE_KEY) || '[]')); } catch { return []; }
+      },
+      async saveRecipes(list) {
+        try { localStorage.setItem(RECIPE_KEY, JSON.stringify(list)); } catch { /* 保存不可の環境 */ }
+      },
     };
   }
 
@@ -47,6 +60,8 @@
     const base = 'data/users/' + uid;
     const colDoc = db.doc(base + '/collection');
     const histDoc = db.doc(base + '/history');
+    const recipeDoc = db.doc(base + '/recipes');
+    let rchain = Promise.resolve();
     let chain = Promise.resolve();
     return {
       kind: 'cloud',
@@ -63,6 +78,14 @@
           await histDoc.set({ items: d.history });
         });
         return chain;
+      },
+      async loadRecipes() {
+        const r = await recipeDoc.get();
+        return normalizeRecipes(r.exists ? r.data().items : []);
+      },
+      saveRecipes(list) {
+        rchain = rchain.then(() => recipeDoc.set({ items: list }));
+        return rchain;
       },
     };
   }

@@ -146,6 +146,12 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
 .battle-log{max-height:280px;overflow:auto;margin-top:8px;font-size:13px}
 .battle-log div{border-bottom:1px solid var(--line);padding:3px 0}
 .battle-log .chat{color:#a9c4ff}
+.memo{margin-top:6px;font-size:12px;color:var(--muted);white-space:pre-wrap;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+textarea.text{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;resize:vertical;font:inherit;color:inherit}
+.recipe-opt{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
+.edit-title{font-weight:700;margin-bottom:10px}
+.deck-item .btn{padding:6px 10px}
 </style>
 </head>
 <body>
@@ -359,13 +365,20 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
  *   collection: { [cardId]: 枚数 },
  *   stats: { packs, boxes, cards },
  *   history: [ { id, at(ISO), set, mode: "single"|"loose"|"box", packs: [[cardId,...], ...] } ]  … 新しい順・最大 HISTORY_MAX 件
- *   decks: [ { id, name, cards: { [初収録カードId]: 枚数 }, createdAt, updatedAt } ]
+ *   decks: [ { id, name, cards: { [初収録カードId]: 枚数 }, recipeId?, createdAt, updatedAt } ]
  * }
+ *
+ * デッキレシピは所持データとは別に保存する（リセットや所持データのJSON読み込みでは消えない）
+ *   recipes: [ { id, name, memo, cards: { [初収録カードId]: 枚数 }, createdAt, updatedAt } ]
+ * レシピ1つを書き出すファイルの形（共有用）
+ *   { format: "dm-deck-recipe", version: 1, name, memo, cards: [ { id, name, count } ] }
  */
 (function (root) {
   'use strict';
   const HISTORY_MAX = 50;
   const LS_KEY = 'dm-pack-sim/v1';
+  const RECIPE_KEY = 'dm-pack-sim/recipes/v1';
+  const normalizeRecipes = (a) => (Array.isArray(a) ? a.filter((r) => r && r.id && r.cards && typeof r.cards === 'object').map((r) => ({ memo: '', ...r })) : []);
 
   function emptyData() {
     return { format: 'dm-pack-sim', version: 1, collection: {}, stats: { packs: 0, boxes: 0, cards: 0 }, history: [], decks: [] };
@@ -390,6 +403,12 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
       async save(d) {
         try { localStorage.setItem(LS_KEY, JSON.stringify(d)); } catch { /* 保存不可の環境 */ }
       },
+      async loadRecipes() {
+        try { return normalizeRecipes(JSON.parse(localStorage.getItem(RECIPE_KEY) || '[]')); } catch { return []; }
+      },
+      async saveRecipes(list) {
+        try { localStorage.setItem(RECIPE_KEY, JSON.stringify(list)); } catch { /* 保存不可の環境 */ }
+      },
     };
   }
 
@@ -398,6 +417,8 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
     const base = 'data/users/' + uid;
     const colDoc = db.doc(base + '/collection');
     const histDoc = db.doc(base + '/history');
+    const recipeDoc = db.doc(base + '/recipes');
+    let rchain = Promise.resolve();
     let chain = Promise.resolve();
     return {
       kind: 'cloud',
@@ -414,6 +435,14 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
           await histDoc.set({ items: d.history });
         });
         return chain;
+      },
+      async loadRecipes() {
+        const r = await recipeDoc.get();
+        return normalizeRecipes(r.exists ? r.data().items : []);
+      },
+      saveRecipes(list) {
+        rchain = rchain.then(() => recipeDoc.set({ items: list }));
+        return rchain;
       },
     };
   }
@@ -593,11 +622,13 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
   // ---------- 状態 ----------
   let store = DMStorage.localStore();
   let data = await store.load();
+  let recipes = await store.loadRecipes(); // デッキレシピ（所持データとは別保存）
   const ui = {
     tab: 'open', set: SETS.sets[0].id, mode: 'single', looseN: 5,
     current: null, revealed: 0, // 開封中の結果
     filter: { set: '', civ: '', rarity: '', type: '', cost: '', q: '', owned: 'owned', sort: 'no' },
-    deck: null, // 編集中のデッキ（保存するまで data.decks には反映しない）
+    deck: null, // 編集中のデッキ／レシピの下書き（保存するまで反映しない）
+    deckView: 'decks', // デッキタブの表示: decks | recipes
     deckFilter: { civ: '', cost: '', type: '', q: '', owned: '' },
   };
   if (new URLSearchParams(location.search).get('room')) ui.tab = 'battle';
@@ -608,8 +639,13 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
     const cloud = await s.load();
     // 初回だけ: クラウドが空でブラウザに記録があれば引き継ぐ
     if (!cloud.stats.cards && data.stats.cards) { await s.save(data); } else data = cloud;
+    const cr = await s.loadRecipes();
+    if (!cr.length && recipes.length) await s.saveRecipes(recipes); else recipes = cr;
     store = s; setSaveState('保存先: アカウント（どの端末でも同じ所持リスト）'); render();
   });
+  async function persistRecipes() {
+    try { await store.saveRecipes(recipes); } catch (e) { toast('レシピの保存に失敗しました'); console.error(e); }
+  }
   async function persist() {
     try { await store.save(data); } catch (e) { toast('保存に失敗しました'); console.error(e); }
   }
@@ -656,14 +692,42 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
   }
   function askConfirm(msg, okLabel, cancelLabel = 'やめる') {
     return new Promise((resolve) => {
-      const done = (v) => { closeModal(); resolve(v); };
+      const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
-        h('p', { style: 'margin-top:0' }, msg),
+        h('p', { style: 'margin-top:0;white-space:pre-wrap' }, msg),
         h('div.row', { style: 'justify-content:flex-end' }, h('button.btn', { onclick: () => done(false) }, cancelLabel), h('button.btn.primary', { onclick: () => done(true) }, okLabel)));
       $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+      pendingModal = () => resolve(false);
     });
   }
-  function closeModal() { $('#modal').classList.remove('on'); }
+  /** 複数の選択肢から選ぶ。choices: [[値, ラベル, primary?], ...]。閉じたら null */
+  function askChoice(msg, choices) {
+    return new Promise((resolve) => {
+      const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
+      const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+        h('p', { style: 'margin-top:0;white-space:pre-wrap' }, msg),
+        h('div.row', { style: 'justify-content:flex-end;gap:8px' }, choices.map(([v, t, primary]) => h(primary ? 'button.btn.primary' : 'button.btn', { onclick: () => done(v) }, t))));
+      $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+      pendingModal = () => resolve(null);
+    });
+  }
+  /** 名前を入力してもらう。やめたら null */
+  function askName(msg, value) {
+    return new Promise((resolve) => {
+      const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
+      const input = h('input.text', { value, maxlength: 40 });
+      const ok = () => { const v = input.value.trim(); if (v) done(v); else input.focus(); };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) ok(); });
+      const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+        h('p', { style: 'margin-top:0' }, msg), input,
+        h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' }, h('button.btn', { onclick: () => done(null) }, 'やめる'), h('button.btn.primary', { onclick: ok }, '決定')));
+      $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+      pendingModal = () => resolve(null);
+      setTimeout(() => { input.focus(); input.select(); });
+    });
+  }
+  let pendingModal = null;
+  function closeModal() { if (pendingModal) { const f = pendingModal; pendingModal = null; f(); } $('#modal').classList.remove('on'); }
   function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2200); }
   const setById = (id) => engine.setsById[id];
   const card = (id) => engine.cardsById[id];
@@ -895,12 +959,15 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
     const manage = h('div.panel', null, h('div.label', null, 'データの書き出し・読み込み'),
       h('p.note', { style: 'margin-top:0' }, '所持リスト・履歴をJSONファイルにして保存できます。別のアプリに移すときもこのファイルを使います。'),
       h('div.row', null, h('button.btn', { onclick: exportFile }, 'JSONに書き出す'), h('button.btn', { onclick: () => fileIn.click() }, 'JSONを読み込む'), fileIn,
-        h('button.btn.danger', { onclick: resetAll }, 'すべてリセット')));
+        h('button.btn.danger', { onclick: () => resetAll(false) }, '所持・履歴・集計をリセット（デッキレシピは残す）'),
+        h('button.btn.danger', { onclick: () => resetAll(true) }, 'デッキレシピも含めてリセット')),
+      h('p.note', null, `リセットすると所持リスト・履歴・集計・デッキが消えます。デッキレシピ（${recipes.length}個）は「デッキレシピも含めてリセット」のときだけ消えます。JSONの書き出し・読み込みにデッキレシピは含まれません（レシピは「デッキ」タブから1つずつ書き出せます）。`));
     return [overview, table, rate, manage];
   }
   async function exportFile() {
-    const json = JSON.stringify(data, null, 1);
-    const filename = `dm-pack-sim-${new Date().toISOString().slice(0, 10)}.json`;
+    downloadText(`dm-pack-sim-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 1));
+  }
+  async function downloadText(filename, json) {
     try {
       const dl = window.claude && (await window.claude.use('downloads'));
       if (dl) { await dl.save({ filename, data: json }); return; }
@@ -913,19 +980,25 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
     f.text().then(async (t) => {
       const d = JSON.parse(t);
       if (d.format !== 'dm-pack-sim') throw new Error('format');
-      if (!(await askConfirm('今の所持リストと履歴を、読み込んだファイルの内容で置き換えます。', '置き換える'))) return;
+      if (!(await askConfirm('今の所持リスト・履歴・デッキを、読み込んだファイルの内容で置き換えます（デッキレシピはそのまま残ります）。', '置き換える'))) return;
       data = DMStorage.normalize(d); persist(); render(); toast('読み込みました');
     }).catch(() => toast('このファイルは読み込めません')).finally(() => { e.target.value = ''; });
   }
-  async function resetAll() {
-    if (!(await askConfirm('所持リスト・履歴・集計をすべて消します。元に戻せません。', 'すべて消す'))) return;
-    data = DMStorage.emptyData(); ui.current = null; persist(); render(); toast('リセットしました');
+  async function resetAll(withRecipes) {
+    const msg = withRecipes
+      ? `所持リスト・履歴・集計・デッキに加えて、デッキレシピ（${recipes.length}個）もすべて消します。元に戻せません。`
+      : '所持リスト・履歴・集計・デッキを消します。デッキレシピは残るので、あとからデッキを作り直せます。元に戻せません。';
+    if (!(await askConfirm(msg, withRecipes ? 'すべて消す' : 'リセットする'))) return;
+    data = DMStorage.emptyData(); ui.current = null; ui.deck = null; persist();
+    if (withRecipes) { recipes = []; persistRecipes(); }
+    render(); toast('リセットしました');
   }
 
-  // ---------- デッキ ----------
+
+  // ---------- デッキ・デッキレシピ ----------
   const DECK_SIZE = DMBattle.DECK_SIZE, MAX_COPIES = DMBattle.MAX_COPIES;
   const deckTotal = (d) => Object.values(d.cards).reduce((a, n) => a + n, 0);
-  /** デッキの中身（初収録カードと枚数）。コスト→番号順 */
+  /** デッキ（またはレシピ）の中身（初収録カードと枚数）。コスト→番号順 */
   const deckEntries = (d) => Object.entries(d.cards).filter(([id, n]) => n > 0 && card(id))
     .map(([id, n]) => ({ c: card(id), n })).sort((a, b) => a.c.cost - b.c.cost || (a.c.id < b.c.id ? -1 : 1));
   /** 所持枚数が足りないカード。所持は初収録・再録の合計で数える */
@@ -933,43 +1006,175 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
   const deckLack = (d) => deckShortage(d).reduce((a, x) => a + x.lack, 0);
   /** 対戦に使う40枚のカードId */
   const deckCardList = (d) => deckEntries(d).flatMap(({ c, n }) => Array(n).fill(c.id));
-  const newDeckId = () => 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const recipeById = (id) => (id ? recipes.find((r) => r.id === id) : null);
+  const cleanCards = (cards) => Object.fromEntries(Object.entries(cards).filter(([, n]) => n > 0));
+  /** 「名前 (2)」のように、list の中で重ならない名前を作る */
+  function uniqueName(name, list) {
+    const used = new Set(list.map((x) => x.name));
+    if (!used.has(name)) return name;
+    for (let i = 2; ; i++) if (!used.has(`${name} (${i})`)) return `${name} (${i})`;
+  }
 
   function unownedBadge(d) {
     const lack = deckLack(d);
     return lack ? h('span.chip.warn', { title: '所持枚数が足りないカードがあります' }, `未所持カードあり（${lack}枚）`) : h('span.chip.ok', null, '所持カードのみ');
   }
+  const countChip = (d) => { const t = deckTotal(d); return h('span.chip' + (t === DECK_SIZE ? '' : '.warn'), null, `${t}/${DECK_SIZE}枚`); };
+  const civChips = (d) => CIVS.filter((cv) => deckEntries(d).some(({ c }) => c.civ.includes(cv))).map((cv) => h('span.chip', { style: `--civ:var(${CIV_VAR[cv]})` }, h('i.civdot'), cv));
 
-  function renderDeck() { return ui.deck ? renderDeckEditor() : renderDeckList(); }
+  /**
+   * レシピを保存する（新規 or existingId の更新）。同じ名前の別レシピがあれば上書き／別名を選んでもらう。
+   * 保存したレシピを返す。やめたら null
+   */
+  async function putRecipe(draft, existingId) {
+    const conflict = recipes.find((r) => r.name === draft.name && r.id !== existingId);
+    if (conflict) {
+      const choice = await askChoice(`同じ名前のデッキレシピ「${draft.name}」がすでにあります。`,
+        existingId ? [['cancel', 'やめる'], ['rename', '別名で保存', true]] : [['cancel', 'やめる'], ['rename', '別名で保存'], ['overwrite', '上書きする', true]]);
+      if (!choice || choice === 'cancel') return null;
+      if (choice === 'rename') {
+        const nn = await askName('デッキレシピの名前を入れてください', uniqueName(draft.name, recipes));
+        return nn ? putRecipe({ ...draft, name: nn }, existingId) : null;
+      }
+      Object.assign(conflict, { cards: cleanCards(draft.cards), memo: draft.memo || '', updatedAt: Date.now() });
+      persistRecipes(); return conflict;
+    }
+    const now = Date.now();
+    let r = recipeById(existingId);
+    if (r) Object.assign(r, { name: draft.name, cards: cleanCards(draft.cards), memo: draft.memo || '', updatedAt: now });
+    else { r = { id: newId('r'), name: draft.name, memo: draft.memo || '', cards: cleanCards(draft.cards), createdAt: now, updatedAt: now }; recipes.push(r); }
+    persistRecipes(); return r;
+  }
+
+  /** レシピからデッキを作る（未所持でも作れる）。同じ名前のデッキがあれば上書き／別名を選んでもらう */
+  async function makeDeckFromRecipe(r, name = r.name) {
+    const same = data.decks.find((d) => d.name === name);
+    const now = Date.now();
+    if (same) {
+      const choice = await askChoice(`同じ名前のデッキ「${name}」がすでにあります。`, [['cancel', 'やめる'], ['rename', '別名で保存'], ['overwrite', '上書きする', true]]);
+      if (!choice || choice === 'cancel') return false;
+      if (choice === 'rename') {
+        const nn = await askName('デッキの名前を入れてください', uniqueName(name, data.decks));
+        return nn ? makeDeckFromRecipe(r, nn) : false;
+      }
+      Object.assign(same, { cards: { ...r.cards }, recipeId: r.id, updatedAt: now });
+    } else data.decks.push({ id: newId('d'), name, cards: { ...r.cards }, recipeId: r.id, createdAt: now, updatedAt: now });
+    persist(); toast(`デッキ「${name}」を作りました`); return true;
+  }
+  /** 40枚そろったレシピなら、デッキを作るか確認する */
+  async function offerDeckFromRecipe(r) {
+    if (deckTotal(r) !== DECK_SIZE) return;
+    if (await askConfirm(`デッキレシピ「${r.name}」は${DECK_SIZE}枚そろっています。このレシピからデッキを作りますか？`, 'デッキを作る', '作らない')) await makeDeckFromRecipe(r);
+  }
+
+  // レシピ1つをファイルに書き出す／読み込む（共有用）
+  function exportRecipe(r) {
+    const json = JSON.stringify({ format: 'dm-deck-recipe', version: 1, name: r.name, memo: r.memo || '', cards: deckEntries(r).map(({ c, n }) => ({ id: c.id, name: c.name, count: n })) }, null, 1);
+    downloadText(`deck-recipe-${r.name.replace(/[\\/:*?"<>|\s]+/g, '_')}.json`, json);
+  }
+  async function importRecipeFile(e) {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    let src;
+    try { src = JSON.parse(await f.text()); } catch { return toast('このファイルは読み込めません'); }
+    if (!src || src.format !== 'dm-deck-recipe' || !Array.isArray(src.cards)) return toast('デッキレシピのファイルではありません');
+    const byName = Object.fromEntries(ORIGINALS.map((c) => [c.name, c]));
+    const cards = {}, perName = {}, problems = [];
+    for (const x of src.cards) {
+      // ID が見つからなければカード名で探す。再録のIDは初収録カードにまとめる
+      const c0 = card(x && x.id) || byName[x && x.name];
+      if (!c0) { problems.push(`見つからないカード「${(x && (x.name || x.id)) || '?'}」を外しました`); continue; }
+      const c = card(rootOf(c0));
+      let n = Math.max(0, Math.floor(+x.count || 0));
+      const room = MAX_COPIES - (perName[c.name] || 0);
+      if (n > room) { problems.push(`「${c.name}」は${MAX_COPIES}枚までにしました`); n = room; }
+      if (n <= 0) continue;
+      perName[c.name] = (perName[c.name] || 0) + n;
+      cards[c.id] = (cards[c.id] || 0) + n;
+    }
+    const name = String(src.name || '').trim().slice(0, 40) || '読み込んだレシピ';
+    if (problems.length && !(await askConfirm(`読み込みで次の点を直しました。\n・${problems.join('\n・')}\nこのまま登録しますか？`, '登録する'))) return;
+    const r = await putRecipe({ name, memo: String(src.memo || '').slice(0, 1000), cards }, null);
+    if (!r) return;
+    toast(`デッキレシピ「${r.name}」を登録しました`);
+    ui.deckView = 'recipes'; render();
+    await offerDeckFromRecipe(r); render();
+  }
+
+  function renderDeck() {
+    if (ui.deck) return renderDeckEditor();
+    const nav = h('div.seg', { style: 'margin-bottom:12px' },
+      [['decks', `デッキ（${data.decks.length}）`], ['recipes', `デッキレシピ（${recipes.length}）`]].map(([k, t]) => h('button', { class: ui.deckView === k ? 'on' : '', onclick: () => { ui.deckView = k; render(); } }, t)));
+    return [nav, ui.deckView === 'recipes' ? renderRecipeList() : renderDeckList()];
+  }
+
+  /** 編集用の下書きを作る。kind: 'deck' | 'recipe' */
+  function openEditor(kind, src = null, asCopy = false) {
+    const r = kind === 'deck' && src && !asCopy ? recipeById(src.recipeId) : null;
+    ui.deck = {
+      kind, id: src && !asCopy ? src.id : null,
+      name: src ? (asCopy ? src.name + ' のコピー' : src.name) : '', cards: src ? { ...src.cards } : {},
+      memo: kind === 'recipe' ? (src && src.memo) || '' : (r && r.memo) || '',
+      recipeId: r ? r.id : null, toRecipe: true, recipeMode: r ? 'update' : 'new',
+      orig: JSON.stringify([src && !asCopy ? src.name : '', cleanCards(src ? src.cards : {})]),
+    };
+    render();
+  }
 
   function renderDeckList() {
-    const startNew = () => { ui.deck = { id: null, name: '', cards: {} }; render(); };
-    const edit = (d) => { ui.deck = { id: d.id, name: d.name, cards: { ...d.cards } }; render(); };
-    const copy = (d) => { ui.deck = { id: null, name: d.name + ' のコピー', cards: { ...d.cards } }; render(); };
     const del = async (d) => {
-      if (!(await askConfirm(`デッキ「${d.name}」を削除します。元に戻せません。`, '削除する'))) return;
+      if (!(await askConfirm(`デッキ「${d.name}」を削除します。元に戻せません（デッキレシピは残ります）。`, '削除する'))) return;
       data.decks = data.decks.filter((x) => x.id !== d.id); persist(); render(); toast('削除しました');
     };
-    return [h('div.panel', null,
+    return h('div.panel', null,
       h('div.row', { style: 'justify-content:space-between;margin-bottom:12px' },
-        h('span', null, `デッキ ${data.decks.length}個`), h('button.btn.primary', { onclick: startNew }, '新しいデッキを作る')),
+        h('span.note', null, 'デッキは対戦で使います。リセットすると消えますが、デッキレシピから作り直せます'),
+        h('button.btn.primary', { onclick: () => openEditor('deck') }, '新しいデッキを作る')),
       data.decks.length ? h('div.deck-list', null, data.decks.slice().sort((a, b) => b.updatedAt - a.updatedAt).map((d) => {
-        const total = deckTotal(d), es = deckEntries(d);
-        const civs = CIVS.filter((cv) => es.some(({ c }) => c.civ.includes(cv)));
+        const r = recipeById(d.recipeId);
         return h('div.deck-item', null,
           h('div', null,
             h('b', null, d.name || '（名前なし）'),
-            h('div.row', { style: 'gap:6px;margin-top:4px' },
-              h('span.chip' + (total === DECK_SIZE ? '' : '.warn'), null, `${total}/${DECK_SIZE}枚` + (total === DECK_SIZE ? '' : '（対戦には40枚が必要）')),
-              unownedBadge(d),
-              civs.map((cv) => h('span.chip', { style: `--civ:var(${CIV_VAR[cv]})` }, h('i.civdot'), cv)))),
+            h('div.row', { style: 'gap:6px;margin-top:4px' }, countChip(d), unownedBadge(d), civChips(d),
+              r ? h('span.chip', { title: 'このデッキがつながっているデッキレシピ' }, '📄 ' + r.name) : null)),
           h('div.row', { style: 'gap:6px' },
-            h('button.btn', { onclick: () => edit(d) }, '編集'), h('button.btn', { onclick: () => copy(d) }, '複製'), h('button.btn.danger', { onclick: () => del(d) }, '削除')));
-      })) : h('div.empty', null, 'まだデッキがありません。「新しいデッキを作る」から始めましょう'))];
+            h('button.btn', { onclick: () => openEditor('deck', d) }, '編集'), h('button.btn', { onclick: () => openEditor('deck', d, true) }, '複製'),
+            h('button.btn.danger', { onclick: () => del(d) }, '削除')));
+      })) : h('div.empty', null, 'まだデッキがありません。「新しいデッキを作る」か、デッキレシピから作りましょう'));
+  }
+
+  function renderRecipeList() {
+    const fileIn = h('input', { type: 'file', accept: 'application/json,.json', style: 'display:none', onchange: importRecipeFile });
+    const del = async (r) => {
+      if (!(await askConfirm(`デッキレシピ「${r.name}」を削除します。元に戻せません（作成済みのデッキは残ります）。`, '削除する'))) return;
+      recipes = recipes.filter((x) => x.id !== r.id); persistRecipes(); render(); toast('削除しました');
+    };
+    return h('div.panel', null,
+      h('div.row', { style: 'justify-content:space-between;margin-bottom:12px' },
+        h('span.note', null, 'デッキレシピはリセットしても残ります（「デッキレシピも含めてリセット」を除く）'),
+        h('div.row', { style: 'gap:6px' }, h('button.btn', { onclick: () => fileIn.click() }, 'レシピを読み込む'), fileIn,
+          h('button.btn.primary', { onclick: () => openEditor('recipe') }, '新しいレシピを作る'))),
+      recipes.length ? h('div.deck-list', null, recipes.slice().sort((a, b) => b.updatedAt - a.updatedAt).map((r) => {
+        const full = deckTotal(r) === DECK_SIZE;
+        const linked = data.decks.filter((d) => d.recipeId === r.id);
+        return h('div.deck-item', null,
+          h('div', { style: 'min-width:0;flex:1' },
+            h('b', null, r.name),
+            h('div.row', { style: 'gap:6px;margin-top:4px' }, countChip(r), unownedBadge(r), civChips(r),
+              linked.length ? h('span.chip', null, 'デッキ：' + linked.map((d) => d.name).join('、')) : null),
+            r.memo ? h('div.memo', null, r.memo) : null),
+          h('div.row', { style: 'gap:6px' },
+            h('button.btn.primary', { disabled: !full, title: full ? '' : `${DECK_SIZE}枚そろうとデッキを作れます`, onclick: async () => { await makeDeckFromRecipe(r); render(); } }, 'デッキを作る'),
+            h('button.btn', { onclick: () => openEditor('recipe', r) }, '編集'),
+            h('button.btn', { onclick: () => exportRecipe(r) }, '書き出す'),
+            h('button.btn.danger', { onclick: () => del(r) }, '削除')));
+      })) : h('div.empty', null, 'まだデッキレシピがありません。デッキを保存するときに登録するか、「新しいレシピを作る」から作れます'));
   }
 
   function renderDeckEditor() {
-    const d = ui.deck, f = ui.deckFilter, total = deckTotal(d);
+    const d = ui.deck, f = ui.deckFilter, total = deckTotal(d), isRecipe = d.kind === 'recipe';
+    const linked = recipeById(d.recipeId);
     const sameName = (c) => Object.entries(d.cards).filter(([id]) => card(id).name === c.name).reduce((a, [, n]) => a + n, 0);
     const add = (c) => {
       if (total >= DECK_SIZE) return toast(`デッキは${DECK_SIZE}枚までです`);
@@ -977,25 +1182,41 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
       d.cards[c.id] = (d.cards[c.id] || 0) + 1; render();
     };
     const sub = (c) => { if (!d.cards[c.id]) return; if (--d.cards[c.id] <= 0) delete d.cards[c.id]; render(); };
-    const save = async () => {
+    const finish = (view, msg) => { ui.deck = null; ui.deckView = view; render(); if (msg) toast(msg); };
+
+    async function saveDeck() {
       const name = d.name.trim();
       if (!name) return toast('デッキ名を入れてください');
       const short = deckShortage(d);
       if (short.length) {
         const list = short.slice(0, 8).map((x) => `${x.c.name}（デッキ${x.n}枚・所持${x.own}枚）`).join('、') + (short.length > 8 ? ` ほか${short.length - 8}種` : '');
-        const ok = await askConfirm(`所持していないカードが含まれています：${list}。\nこのまま保存すると、「所持カードのみ」の部屋では使えません。`, 'このまま保存', '作り直す');
-        if (!ok) return;
+        if (!(await askConfirm(`所持していないカードが含まれています：${list}。\nこのまま保存すると、「所持カードのみ」の部屋では使えません。`, 'このまま保存', '作り直す'))) return;
+      }
+      let recipeId = linked ? linked.id : null;
+      if (d.toRecipe) {
+        const r = await putRecipe({ name, cards: d.cards, memo: d.memo }, linked && d.recipeMode === 'update' ? linked.id : null);
+        if (!r) return; // レシピの保存をやめたらデッキも保存しない（編集を続ける）
+        recipeId = r.id;
       }
       const now = Date.now();
-      if (d.id) { const x = data.decks.find((y) => y.id === d.id); Object.assign(x, { name, cards: { ...d.cards }, updatedAt: now }); }
-      else data.decks.push({ id: newDeckId(), name, cards: { ...d.cards }, createdAt: now, updatedAt: now });
-      persist(); ui.deck = null; render(); toast(total === DECK_SIZE ? '保存しました' : `保存しました（${total}/${DECK_SIZE}枚）`);
-    };
+      const x = d.id && data.decks.find((y) => y.id === d.id);
+      if (x) Object.assign(x, { name, cards: cleanCards(d.cards), recipeId, updatedAt: now });
+      else data.decks.push({ id: newId('d'), name, cards: cleanCards(d.cards), recipeId, createdAt: now, updatedAt: now });
+      persist();
+      finish('decks', (total === DECK_SIZE ? '保存しました' : `保存しました（${total}/${DECK_SIZE}枚）`) + (d.toRecipe ? '（デッキレシピにも保存）' : ''));
+    }
+    async function saveRecipe() {
+      const name = d.name.trim();
+      if (!name) return toast('レシピ名を入れてください');
+      const r = await putRecipe({ name, cards: d.cards, memo: d.memo }, d.id);
+      if (!r) return;
+      finish('recipes', 'デッキレシピを保存しました');
+      await offerDeckFromRecipe(r); render();
+    }
     const cancel = async () => {
-      const orig = d.id ? data.decks.find((y) => y.id === d.id) : { name: '', cards: {} };
-      const changed = orig.name !== d.name || JSON.stringify(orig.cards) !== JSON.stringify(Object.fromEntries(Object.entries(d.cards).filter(([, n]) => n)));
+      const changed = d.orig !== JSON.stringify([d.name, cleanCards(d.cards)]);
       if (changed && !(await askConfirm('変更を保存せずに戻ります。', '保存せずに戻る'))) return;
-      ui.deck = null; render();
+      finish(isRecipe ? 'recipes' : 'decks');
     };
     // 候補のカード一覧
     const sel = (key, label, opts) => h('div', null, h('div.label', null, label),
@@ -1011,12 +1232,20 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
       return true;
     }).sort((a, b) => a.cost - b.cost || (a.id < b.id ? -1 : 1));
     const SHOW = 240;
-    const short = deckShortage(d), lackOf = Object.fromEntries(short.map((x) => [x.c.id, x]));
+    const lackOf = Object.fromEntries(deckShortage(d).map((x) => [x.c.id, x]));
     const curve = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => deckEntries(d).filter(({ c }) => (n === 8 ? c.cost >= 8 : c.cost === n)).reduce((a, x) => a + x.n, 0));
     const curveMax = Math.max(1, ...curve);
+    const memoBox = () => h('textarea.text', { rows: 3, maxlength: 1000, placeholder: 'メモ（戦い方・組んだ意図など）', 'data-keep': 'memo', oninput: (e) => { d.memo = e.target.value; } }, d.memo);
+    const recipeOpt = !isRecipe ? h('div.recipe-opt', null,
+      h('label.check', null, h('input', { type: 'checkbox', checked: d.toRecipe, onchange: (e) => { d.toRecipe = e.target.checked; render(); } }), ' デッキレシピにも保存する'),
+      d.toRecipe && linked ? h('div.seg', { style: 'margin-top:6px' },
+        [['update', `「${linked.name}」を更新`], ['new', '新しいレシピとして保存']].map(([k, t]) => h('button', { class: d.recipeMode === k ? 'on' : '', onclick: () => { d.recipeMode = k; render(); } }, t))) : null,
+      d.toRecipe && linked && d.recipeMode === 'new' ? h('p.note', { style: 'margin:4px 0 0' }, `このデッキのつながりは新しいレシピに移ります（「${linked.name}」はそのまま残ります）`) : null,
+      d.toRecipe ? h('div', { style: 'margin-top:6px' }, memoBox()) : null) : null;
     const side = h('div.panel.deck-side', null,
-      h('div.label', null, 'デッキ名'),
+      h('div.label', null, isRecipe ? 'デッキレシピ名' : 'デッキ名'),
       h('input.text', { value: d.name, maxlength: 40, placeholder: '例：光水ブロッカー', 'data-keep': 'deckname', oninput: (e) => { d.name = e.target.value; } }),
+      isRecipe ? h('div', { style: 'margin-top:8px' }, memoBox()) : null,
       h('div.row', { style: 'justify-content:space-between;margin:10px 0 6px' },
         h('b', { class: total === DECK_SIZE ? 'ok-text' : 'warn-text' }, `${total} / ${DECK_SIZE}枚`), unownedBadge(d)),
       h('div.curve', null, curve.map((n, i) => h('div', null, h('i', { style: `height:${Math.round(n / curveMax * 36)}px` }), h('span', null, n), h('small', null, i === 7 ? '8+' : i + 1)))),
@@ -1026,11 +1255,13 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
         lackOf[c.id] ? h('span.lack-note', { title: '所持枚数が足りません' }, `未所持${lackOf[c.id].lack}`) : null,
         h('span.n', null, '×' + n),
         h('button.mini', { onclick: () => sub(c), title: '1枚減らす' }, '−'),
-        h('button.mini', { onclick: () => add(c), title: '1枚増やす' }, '+'))) : h('p.note', null, '右の一覧のカードを押すとデッキに入ります')),
+        h('button.mini', { onclick: () => add(c), title: '1枚増やす' }, '+'))) : h('p.note', null, '右の一覧のカードを押すと入ります')),
+      recipeOpt,
       h('div.row', { style: 'margin-top:12px;gap:8px' },
-        h('button.btn.primary', { onclick: save }, '保存'),
+        h('button.btn.primary.save-btn', { onclick: isRecipe ? saveRecipe : saveDeck }, '保存'),
         h('button.btn', { onclick: cancel }, '戻る'),
-        h('button.btn.danger', { onclick: async () => { if (total && (await askConfirm('デッキのカードをすべて外します。', '外す'))) { d.cards = {}; render(); } } }, '全部外す')));
+        h('button.btn.danger', { onclick: async () => { if (total && (await askConfirm('カードをすべて外します。', '外す'))) { d.cards = {}; render(); } } }, '全部外す')),
+      isRecipe ? h('p.note', null, 'デッキレシピは未所持のカードがあっても、40枚に満たなくても保存できます') : null);
     const filters = h('div.filters', { style: 'margin-bottom:12px' },
       sel('owned', '表示', [['', 'すべて'], ['owned', '所持カードのみ'], ['missing', '未所持のみ']]),
       sel('civ', '文明', [['', 'すべて'], ...CIVS.map((c) => [c, c + '（多色含む）']), ['multi', '多色のみ']]),
@@ -1041,7 +1272,7 @@ input.text{background:var(--panel2);border:1px solid var(--line);border-radius:8
     const pool = h('div.panel', null, filters,
       h('div.note', { style: 'margin-bottom:8px' }, `${list.length}件` + (list.length > SHOW ? `（先頭${SHOW}件を表示。絞り込むと続きが出ます）` : '') + '　カードを押すと1枚追加。薄いカードは未所持です'),
       h('div.cards', null, list.slice(0, SHOW).map((c) => cardTile(c, { dim: true, count: groupCount(c), deckN: d.cards[c.id] || 0, onclick: () => add(c) }))));
-    return [h('div.deck-edit', null, side, pool)];
+    return [h('div.edit-title', null, isRecipe ? (d.id ? 'デッキレシピを編集' : '新しいデッキレシピ') : (d.id ? 'デッキを編集' : '新しいデッキ')), h('div.deck-edit', null, side, pool)];
   }
 
   // ---------- 対戦 ----------
