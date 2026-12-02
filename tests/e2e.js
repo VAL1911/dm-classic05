@@ -99,7 +99,16 @@ function serve() {
     await P.fill('#modal input[type=number] >> nth=0', '3000'); await P.dispatchEvent('#modal input[type=number] >> nth=0', 'change');
     await P.click('#modal button.btn.primary:has-text("付ける")'); await P.waitForTimeout(250);
     check(await O.locator('.side.opp .battle-zone .bcard .tmp-on').count() === 1 && (await P.textContent('.side.me .battle-zone .bcard .bc-bottom')) !== pw0, '一時効果を付けるとパワーが変わり、相手の画面にも印が出る');
-    await P.click('button:has-text("ターン終了")'); await P.waitForTimeout(250);
+    // ターンの終わりの処理：エグゼドライブ（自分のターンの終わりに手札に戻す）
+    await menu(P, '.side.me .pile >> nth=0', '山札をすべて見る');
+    await P.click('.pile-list .deck-row:has-text("襲撃者エグゼドライブ") >> nth=0'); await P.waitForSelector('#bmenu');
+    await P.click('#bmenu button:has-text("バトルへ")'); await P.waitForTimeout(150);
+    await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(300);
+    check((await P.textContent('.turnend-note')).includes('エグゼドライブ'), 'ターンの終わりに処理するものがターン終了ボタンの近くに出る');
+    await P.click('button:has-text("ターン終了")'); await P.waitForTimeout(200);
+    check((await P.textContent('#modal')).includes('ターンの終わりの処理') && (await P.textContent('#modal')).includes('手札に戻す'), 'ターン終了でターンの終わりの処理の一覧が出る');
+    await P.click('#modal button:has-text("処理してターン終了")'); await P.waitForTimeout(500);
+    check(!(await P.textContent('.side.me .battle-zone')).includes('エグゼドライブ') && (await P.textContent('.side.me .hand-zone')).includes('エグゼドライブ') && await O.isEnabled('button:has-text("ターン終了")'), 'ターンの終わりにエグゼドライブが手札に戻り、ターンが渡る');
     await O.click('button:has-text("ターン終了")'); await P.waitForTimeout(250);
     check(await P.locator('.side.me .battle-zone .bcard .tmp-on').count() === 0, '一時効果はターンが変わると消える');
     await menu(P, '.side.me .battle-zone .bcard >> nth=0', '攻撃する');

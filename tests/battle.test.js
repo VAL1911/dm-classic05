@@ -430,3 +430,21 @@ test('種族を選ぶ効果：ペトローバの種族・ターンをまたぐ�
   s = r.add(P, 'move', { k: bol, to: 'grave', as: 'destroy' });
   assert.strictEqual(B.find(s, bol).zone, 'hand');
 });
+
+test('ターンの終わりの予約：登録・処理済み・ターンが変わると消える・効果による敗北', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  s = r.add(P, 'schedule', { kind: 'untapOwn', civ: '光', text: '自分の光のクリーチャーをすべてアンタップ' });
+  s = r.add(P, 'schedule', { kind: 'lose', turn: s.turn + 1, text: 'ゲームに負ける' });
+  assert.strictEqual(s.scheduled.length, 2);
+  const id = s.scheduled[0].id;
+  s = r.add(P, 'doneScheduled', { sid: id });
+  assert.strictEqual(s.scheduled[0].done, true);
+  s = r.add(P, 'schedule', { kind: 'note', text: 'やり残し' });
+  s = r.add(P, 'end');
+  assert.deepStrictEqual(s.scheduled.map((x) => x.kind), ['lose'], '処理済みとこのターンの予約は消え、次のターンの予約は残る');
+  s = r.add(O, 'lose', { target: P });
+  assert.strictEqual(s.winner, O);
+  assert.strictEqual(r.add(P, 'schedule', { kind: 'bad' }).scheduled.length, 1, '知らない種類は登録しない');
+});

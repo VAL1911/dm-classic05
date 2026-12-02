@@ -1127,7 +1127,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, attackedThisTurn: [], forced: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
       game: 1, results: [], rematch: [] };
   }
 
@@ -1281,7 +1281,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     s.results.push({ game: s.game, winner: w ? w.name : '?', winnerUid: s.winner });
     s.seed = (s.seed ^ strHash(a.id)) >>> 0;
     s.game++;
-    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], forced: [], exReady: null, rematch: [] });
+    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], exReady: null, rematch: [] });
     s.log.push({ at: a.at, text: `── 第${s.game}戦 ──　2人ともデッキを選んで着席してください`, game: s.game, turn: 0, sep: true });
   }
   function applyAction(s, a) {
@@ -1323,6 +1323,30 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const owner = (uid) => s.players[uid].name;
     const whose = (uid) => (uid === a.by ? '' : `${owner(uid)}の`);
     switch (a.t) {
+      case 'schedule': {
+        // 「このターンの終わりに〜」の予約。kind：untap（ks）・untapOwn（civ）・untapRace（race）・toHand（ks）・destroy（ks）・pickDestroyEntered（race）・lose・note
+        const KINDS = ['untap', 'untapOwn', 'untapRace', 'toHand', 'destroy', 'pickDestroyEntered', 'lose', 'note'];
+        if (!KINDS.includes(a.kind)) return false;
+        const x = { id: a.id, by: a.by, when: 'turnEnd', turn: a.turn | 0 || s.turn, kind: a.kind, ks: Array.isArray(a.ks) ? a.ks.slice(0, 10) : [],
+          race: a.race ? String(a.race).slice(0, 40) : null, civ: a.civ ? String(a.civ).slice(0, 4) : null, optional: !!a.optional, src: a.src || null, text: String(a.text || '').slice(0, 200), done: false };
+        (s.scheduled ||= []).push(x);
+        log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：${x.turn === s.turn ? 'このターン' : `ターン${x.turn}`}の終わりに「${x.text}」（予約）`);
+        return true;
+      }
+      case 'doneScheduled': {
+        const x = (s.scheduled || []).find((y) => y.id === a.sid);
+        if (!x || x.done) return false;
+        x.done = true;
+        if (a.skip) log(`${p.name}：予約していた${x.src ? `「${name(x.src)}」の` : ''}「${x.text}」を行わなかった`);
+        return true;
+      }
+      case 'lose': {
+        // 効果による敗北（ボルバルザークなど）
+        const tp = s.players[a.target || a.by];
+        if (!tp || s.winner) return false;
+        s.pending = null; s.winner = s.order.find((u) => u !== (a.target || a.by));
+        log(`${tp.name} は${a.src ? `「${name(a.src)}」の効果で` : '効果で'}ゲームに負けた → ${s.players[s.winner].name} の勝ち`); return true;
+      }
       case 'surrender':
         s.pending = null; s.winner = s.order.find((u) => u !== a.by); log(`${p.name} が投了しました → ${s.players[s.winner].name} の勝ち`); return false;
       case 'start': {
@@ -1339,7 +1363,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
-        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = [];
+        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift());
@@ -1349,7 +1373,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       }
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
-        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = [];
+        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
@@ -1553,6 +1577,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         }
         c.tapped = true;
         if (t) (s.attackedThisTurn ||= []).push(t.card.k);
+        (s.attackersThisTurn ||= {})[a.by] = ((s.attackersThisTurn || {})[a.by] || 0) + 1;
         const oppUid = s.order.find((u) => u !== a.by);
         // ブロックできるクリーチャーがいるか（アンタップのブロッカー。「ブロックされない」も考える）
         const ub = rules.unblockable(s, c, t ? t.card : 'player');
@@ -3145,12 +3170,152 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   }
 
   /** 自分のターン中、「ターンの終わりに」の能力を持つカードがあれば、ターン終了ボタンの近くに注意を出す */
+  // ---------- ターンの終わりの処理 ----------
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const inBattle = (k) => { const f = k && DMBattle.find(bt.state, k); return f && f.zone === 'battle' && !f.parent ? f.card : null; };
+  /**
+   * このターンの終わりに処理するもの：予約（効果で登録したもの）と、カード自身の毎ターンの効果。
+   * { key, cardId, desc, optional, manual, sid（予約のID）, run: async () => void }
+   */
+  function endItems() {
+    const s = bt.state, act = s.active, items = [];
+    if (!act || s.winner) return items;
+    // 予約
+    for (const x of s.scheduled || []) {
+      if (x.done || x.turn !== s.turn) continue;
+      const it = { key: x.id, sid: x.id, cardId: x.src, desc: x.text, optional: x.optional, manual: x.kind === 'note' };
+      const untap = async (ks) => { for (const k of ks) { const c = inBattle(k); if (c && c.tapped) { send({ t: 'tap', k, v: false }); await sleep(60); } } };
+      const own = () => s.players[x.by].battle.filter((c) => card(c.id).type !== 'クロスギア');
+      it.run = {
+        untap: () => untap(x.ks),
+        untapOwn: () => untap(own().filter((c) => !x.civ || card(c.id).civ.includes(x.civ)).map((c) => c.k)),
+        untapRace: () => untap(s.order.flatMap((u) => bt.state.players[u].battle).filter((c) => card(c.id).races.includes(x.race)).map((c) => c.k)),
+        toHand: async () => { for (const k of x.ks) if (inBattle(k)) { mv(k, 'hand'); await sleep(60); } },
+        destroy: async () => { for (const k of x.ks) if (inBattle(k)) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); } },
+        pickDestroyEntered: async () => {
+          const cs = own().filter((c) => c.entered === s.turn && (!x.race || card(c.id).races.some((r) => r.includes(x.race)))).map((c) => ({ k: c.k, id: c.id, uid: x.by, zone: 'battle' }));
+          if (!cs.length) return;
+          const ks = cs.length === 1 ? [cs[0].k] : await askPick(`破壊する${x.race || 'クリーチャー'}を選んでください（このターンに出したもの）`, cs, 1, 1);
+          for (const k of ks || []) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
+        },
+        lose: async () => { send({ t: 'lose', target: x.by, src: x.src }); await sleep(60); },
+        note: async () => {},
+      }[x.kind];
+      if (x.kind === 'untapRace') it.desc = `「${x.race}」のクリーチャーをすべてアンタップ`;
+      items.push(it);
+    }
+    // カード自身の毎ターンの効果
+    for (const u of s.order) for (const host of s.players[u].battle) for (const c of [host, ...host.gears]) {
+      const x = card(c.id);
+      for (const l of DMEffects.classifyCard(x).lines) {
+        if (l.kind !== 'ability' || l.timing !== 'turnEnd' || l.prefix === 'TT' || l.prefix === 'SS') continue;
+        if (['WS', 'MM', 'AC', 'TR'].includes(l.prefix) && !R.prefixActive(s, l.prefix, host)) continue;
+        const it = endSpec(l.text.replace(/^(?:SV|WS|MM|AC|TR)\s*[−\-ー]/, ''), c, host, u);
+        if (it) items.push({ key: c.k + ':' + l.text, cardId: c.id, ...it });
+      }
+    }
+    return items;
+  }
+  /** カード自身の「ターンの終わりに」の効果を、今のターンに処理するもの（なければ null） */
+  function endSpec(t, c, host, u) {
+    const s = bt.state, act = s.active, optional = /てもよい|てよい/.test(t);
+    const untapSelf = (k, label) => (inBattle(k) && inBattle(k).tapped ? { desc: label, optional, run: async () => send({ t: 'tap', k, v: false }) } : null);
+    let m;
+    // 相手のターンの終わりに処理するもの
+    if (/^自分のシールドを相手のクリーチャーがブレイクした時、そのターンの終わりにこのクリーチャーを破壊/.test(t)) {
+      return act !== u && ((s.brokeThisTurn || {})[act] || []).length ? { desc: 'このターンにシールドをブレイクされたので、このクリーチャーを破壊', run: async () => mv(c.k, 'grave', { as: 'destroy' }) } : null;
+    }
+    if (/^相手のクリーチャーが攻撃した時、そのターンの終わりにこのクリーチャーをアンタップ/.test(t)) {
+      return act !== u && (s.attackersThisTurn || {})[act] ? untapSelf(c.k, '相手のクリーチャーが攻撃したので、このクリーチャーをアンタップ') : null;
+    }
+    if (/^相手プレイヤーは、カードを2枚以上引いたターンの終わりに/.test(t)) {
+      return act !== u ? { desc: '相手がこのターンにカードを2枚以上引いていれば、相手は手札をすべて捨てる', manual: true } : null;
+    }
+    m = t.match(/^(?:このクリーチャーがバトルゾーンにある間、)?(?:(.+?)、)?(自分の)?ターン(?:の終わりに|が終わる(?:とき|時))、?(.+)$/);
+    if (!m) return null;
+    if (m[2] && act !== u) return null;
+    if (m[1]) { const v = R.cond(s, m[1], u, host); if (v === false) return null; }
+    let body = m[3];
+    // 「そのターン、このクリーチャーがシールドをブレイクしていたら」
+    if (/^そのターン、このクリーチャーがシールドをブレイクしていたら、/.test(body)) {
+      if (!((s.brokeThisTurn || {})[u] || []).includes(c.k)) return null;
+      body = body.replace(/^そのターン、このクリーチャーがシールドをブレイクしていたら、/, '');
+    }
+    if ((m = body.match(/^バトルゾーンにある自分のクリーチャーがこのクリーチャーだけであれば、/))) {
+      if (s.players[u].battle.some((b) => b.k !== c.k && card(b.id).type !== 'クロスギア')) return null;
+      body = body.slice(m[0].length);
+    }
+    // 「自分のシールドが1枚もなければ、」などの条件
+    if ((m = body.match(/^([^、]+?(?:であれば|なければ|あれば))、/))) {
+      const v = R.cond(s, m[1], u, host);
+      if (v === false) return null;
+      if (v === null) return { desc: body.replace(/。$/, ''), manual: true };
+      body = body.slice(m[0].length);
+    }
+    body = body.replace(/^バトルゾーンにある/, '');
+    if (/^自分の墓地に置く/.test(body)) return { desc: 'このクリーチャーを墓地に置く', optional, run: async () => mv(c.k, 'grave') };
+    if (/これをクロスしたクリーチャーをアンタップ/.test(body)) return untapSelf(host.k, 'これをクロスしたクリーチャーをアンタップ');
+    if (/^(?:このクリーチャー|これ)をアンタップ/.test(body)) return untapSelf(c.k, 'このクリーチャーをアンタップ');
+    if (/^バトルゾーンにある自分のクリーチャーをすべてアンタップ/.test(body)) {
+      const ks = s.players[u].battle.filter((b) => b.tapped).map((b) => b.k);
+      return ks.length ? { desc: '自分のクリーチャーをすべてアンタップ', optional, run: async () => { for (const k of ks) { send({ t: 'tap', k, v: false }); await sleep(60); } } } : null;
+    }
+    if (/^このクリーチャーを(?:バトルゾーンから)?(?:自分の)?手札に戻す/.test(body)) return { desc: 'このクリーチャーを手札に戻す', optional, run: async () => mv(c.k, 'hand') };
+    if (/^破壊する|^このクリーチャーを破壊/.test(body)) return { desc: 'このクリーチャーを破壊', optional, run: async () => mv(c.k, 'grave', { as: 'destroy' }) };
+    return { desc: body.replace(/。$/, ''), manual: true };
+  }
+  /** ターン終了（kind: 'end' か 'extraTurn'）。強制攻撃の確認 → ターンの終わりの処理 → ターンを渡す */
+  async function endTurnFlow(kind, before) {
+    if (!(await mustAttackOK())) return;
+    if (before && !(await before())) return;
+    const items = endItems();
+    if (items.length) {
+      const sel = await askEndItems(items);
+      if (!sel) return;
+      for (const it of items) {
+        if (it.manual) { if (it.sid) send({ t: 'doneScheduled', sid: it.sid }); continue; }
+        if (it.optional && !sel.includes(it.key)) { if (it.sid) send({ t: 'doneScheduled', sid: it.sid, skip: true }); continue; }
+        await it.run();
+        await sleep(80);
+        if (it.sid) send({ t: 'doneScheduled', sid: it.sid });
+        if (bt.state.winner) return;
+      }
+      await sleep(150);
+      if (bt.state.winner) return;
+    }
+    send({ t: kind });
+  }
+  /** ターンの終わりの処理の一覧。実行する任意の項目の key の配列、戻るなら null */
+  function askEndItems(items) {
+    return new Promise((resolve) => {
+      let sel = items.filter((it) => it.optional).map((it) => it.key);
+      const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
+      const draw = () => {
+        const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+          h('p', { style: 'margin-top:0' }, h('b', null, '⏰ ターンの終わりの処理'), h('br'), h('span.note', null, '上から順に処理してからターンを終了します。「〜してもよい」はチェックを外すと行いません。手動の項目は、戻って処理してから終了してください。')),
+          h('div.pay-list', null, items.map((it) => {
+            const c = it.cardId && card(it.cardId);
+            const on = !it.optional || sel.includes(it.key);
+            return h('label.pay-item', { class: on && !it.manual ? 'on' : '', style: c ? civStyle(c) : '', 'data-cid': c ? c.id : null },
+              it.manual ? h('span.chip', null, '手動') : h('input', { type: 'checkbox', checked: on, disabled: !it.optional, onchange: () => { sel = sel.includes(it.key) ? sel.filter((k) => k !== it.key) : [...sel, it.key]; draw(); } }),
+              c ? h('b', null, `「${c.name}」`) : null, ' ', it.desc, it.sid ? h('span.note', null, '（予約）') : null);
+          })),
+          h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' },
+            h('button.btn', { onclick: () => done(null) }, '戻る'),
+            h('button.btn.primary', { onclick: () => done(sel) }, '処理してターン終了')));
+        $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+      };
+      draw();
+      pendingModal = () => resolve(null);
+    });
+  }
+  /** 自分のターン中、ターンの終わりに処理するものがあれば、ターン終了ボタンの近くに出す */
   function turnEndReminder() {
     const s = bt.state, me = bt.net.uid;
     if (s.active !== me || s.winner) return null;
-    const cards = s.players[me].battle.flatMap((c) => [c, ...c.gears]).map((c) => card(c.id)).filter((c) => linesAt(c, 'turnEnd').length);
-    if (!cards.length) return null;
-    return h('div.turnend-note', null, '⏰ ターンの終わりに処理：', cards.map((c) => h('span.chip', { 'data-cid': c.id, title: linesAt(c, 'turnEnd').join('\n') }, c.name)));
+    const items = endItems();
+    if (!items.length) return null;
+    return h('div.turnend-note', null, '⏰ ターンの終わりに処理：', items.map((it) => h('span.chip', { 'data-cid': it.cardId || null, title: it.desc }, (it.cardId ? card(it.cardId).name : '') + (it.sid ? '（予約）' : ''))));
   }
 
   // ---------- 効果の自動処理（呪文・バトルゾーンに出た時） ----------
@@ -3168,7 +3333,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       owner: /相手の/.test(t) && !/自分または相手/.test(t) ? 'opp' : /自分の/.test(t) ? 'self' : 'any',
       all: /すべて/.test(t),
       n: cnt ? +cnt[1] : 1, upTo: !!(cnt && cnt[2]) || /てもよい|てよい/.test(t),
-      maxPower: (m(/パワー([0-9]+)以下/) || [])[1], minPower: (m(/パワー([0-9]+)以上/) || [])[1],
+      maxPower: (m(/パワー([0-9]+)以下/) || [])[1], minPower: (m(/パワー([0-9]+)以上/) || [])[1], eqPower: (m(/パワー([0-9]+)の(?:クリーチャー|相手)/) || [])[1],
       civ: (m(CIV_RE) || [])[1],
       tapped: /タップされている/.test(t), untapped: /タップされていない/.test(t),
       blocker: /「ブロッカー」を持つ/.test(t), nonEvo: /進化ではない|進化でない/.test(t), evo: /進化クリーチャー/.test(t) && !/進化ではない/.test(t),
@@ -3188,6 +3353,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         if (tg.other && c.k === srcK) continue;
         if (tg.maxPower && R.power(s, c) > +tg.maxPower) continue;
         if (tg.minPower && R.power(s, c) < +tg.minPower) continue;
+        if (tg.eqPower && R.power(s, c) !== +tg.eqPower) continue;
         if (tg.civ && !x.civ.includes(tg.civ)) continue;
         if (tg.tapped && !c.tapped) continue;
         if (tg.untapped && c.tapped) continue;
@@ -3319,6 +3485,43 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   }
   function tmpText(t) {
     return buffDesc({ ...t, anyPlayer: t.anyPlayer, note: (t.notes || []).join('・') || null });
+  }
+
+  // ---------- 予約（「このターンの終わりに〜」） ----------
+  const DELAY_RE = /(?:この|その|自分の)ターンの終わりに、?/;
+  /** 誘発した行を、その場で処理する部分と、ターンの終わりに予約する部分に分ける。{ imm, delayed } */
+  function splitDelayed(text) {
+    const m = String(text).match(DELAY_RE);
+    if (!m || /終わりまで/.test(text.slice(m.index, m.index + 12))) return null;
+    if (/^(?:相手のクリーチャーが攻撃した時|自分のシールドを相手のクリーチャーがブレイクした時)/.test(text)) return null; // ターンの終わりの処理でまとめて判定
+    return { imm: text.slice(0, m.index).replace(/[、]$/, ''), delayed: text.slice(m.index + m[0].length) };
+  }
+  /** 予約する部分を送る方法 */
+  function delayPlan(dtext, imm, src) {
+    const s = bt.state, me = bt.net.uid;
+    const f0 = () => src.k && DMBattle.find(bt.state, src.k);
+    const srcId = () => (f0() ? f0().card.id : undefined);
+    const turn = () => bt.state.turn + (/自分のターンを追加/.test(imm) && /^そのターン|ゲームに負ける/.test(dtext) ? 1 : 0);
+    const optional = /てもよい|てよい/.test(dtext);
+    const sched = (kind, extra = {}) => send({ t: 'schedule', kind, turn: turn(), optional, src: srcId(), text: dtext.replace(/。$/, ''), ...extra });
+    let m;
+    if (/ゲームに負ける/.test(dtext)) return { desc: '予約：そのターンの終わりにゲームに負ける', auto: true, run: async () => { sched('lose'); return true; } };
+    if (/その種族のクリーチャーをすべてアンタップ/.test(dtext)) return { desc: '種族を選び、ターンの終わりにその種族をすべてアンタップ（予約）', run: async () => {
+      const r = await askRace('ターンの終わりにアンタップする種族を選んでください', racesIn(s.order.flatMap((u) => bt.state.players[u].battle))); if (!r) return false;
+      sched('untapRace', { race: r }); return true; } };
+    if (/そのクリーチャーをアンタップ/.test(dtext)) {
+      const tg = parseTarget(imm || dtext), n = tg.n || 1;
+      return { desc: `クリーチャーを選び、ターンの終わりにアンタップ（予約）`, run: async () => {
+        const cs = candidates(tg, ['battle'], src.k);
+        if (!cs.length) { toast('対象になるクリーチャーがいません'); return true; }
+        const ks = await askPick(`ターンの終わりにアンタップするクリーチャーを選んでください（${n}体${tg.upTo ? 'まで' : ''}）`, cs, tg.upTo ? 0 : Math.min(n, cs.length), Math.min(n, cs.length)); if (!ks) return false;
+        if (ks.length) sched('untap', { ks }); return true; } };
+    }
+    if ((m = dtext.match(/自分の(?:((?:光|水|闇|火|自然))の)?クリーチャーをすべてアンタップ/))) return { desc: `予約：ターンの終わりに自分の${m[1] ? m[1] + 'の' : ''}クリーチャーをすべてアンタップ`, auto: true, run: async () => { sched('untapOwn', { civ: m[1] || null }); return true; } };
+    if (/このクリーチャーを(?:バトルゾーンから)?(?:自分の)?手札に戻す/.test(dtext)) return { desc: '予約：ターンの終わりにこのクリーチャーを手札に戻す', auto: true, run: async () => { sched('toHand', { ks: [src.k] }); return true; } };
+    if (/このクリーチャーを破壊/.test(dtext)) return { desc: '予約：ターンの終わりにこのクリーチャーを破壊' + (/各プレイヤー/.test(dtext) ? '（残りは手動）' : ''), auto: true, run: async () => { sched('destroy', { ks: [src.k] }); return true; } };
+    if ((m = dtext.match(/その(ドラゴン|クリーチャー)を破壊/))) return { desc: `予約：ターンの終わりに、このターンに出した${m[1]}を破壊`, auto: true, run: async () => { sched('pickDestroyEntered', { race: m[1] === 'ドラゴン' ? 'ドラゴン' : null }); return true; } };
+    return { desc: '予約：ターンの終わりに（手動で処理）', auto: true, run: async () => { sched('note'); return true; } };
   }
 
   // ---------- 種族を1つ選ぶ ----------
@@ -3474,6 +3677,8 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     return plan;
   }
   function effectPlan0(e, text, src) {
+    if (e.type === 'schedule') return delayPlan(e.text, text, src);
+    if (e.type === 'extraTurn') return { desc: '（追加ターンは「EXターン開始」ボタンで始める）', run: async () => true };
     const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
     // 「種族を1つ選ぶ」は、行の中の最初の効果でまとめて処理する
     if (/種族を1つ選/.test(text)) {
@@ -3614,6 +3819,12 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       if (v === null) return l;
       if (!v) { notes.push({ l, text: `（条件「${sc.cond}」を満たしていないので効果なし）${l.text}` }); return { ...l, unmet: true }; }
       return { ...DMEffects.classifyLine(sc.body, c), text: sc.body, orig: l.text, timing: l.timing, prefix: l.prefix };
+    }).map((l) => {
+      // 「このターンの終わりに〜」：その場の部分と、予約する部分に分ける（カード自身の毎ターンの「自分のターンの終わりに」は除く）
+      if (!l || l.kind !== 'ability' || l.timing === 'turnEnd') return l;
+      const d = splitDelayed(l.text);
+      if (!d) return l;
+      return { ...DMEffects.classifyLine(d.imm, c), text: d.imm, orig: l.orig || l.text, timing: l.timing, prefix: l.prefix, delayed: d.delayed };
     }).filter((l) => l && l.kind === 'ability' && active(l) && (!parseBuff(l.text) || buffCondOK(l.text)) && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
     // 一時効果の行：条件がなく、ほかの効果も自動処理できるもの
     const plannable = (l) => l.effects.every((e) => effectPlan(e, l.text, { k: srcK }));
@@ -3623,14 +3834,22 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const raceLine = (l) => /種族を1つ選/.test(l.text) && !!racePlan(l.text, { k: srcK });
     const forceLine = (l) => l.effects.length > 0 && l.effects.every((e) => e.type === 'mustAttack') && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
-    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text) && ((DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l))) : [];
+    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l))) : [];
     for (const l0 of auto) {
       // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
-      const l = raceLine(l0) ? { ...l0, effects: [{ type: 'chooseRace' }, ...l0.effects] }
+      let l = raceLine(l0) ? { ...l0, effects: [{ type: 'chooseRace' }, ...l0.effects] }
         : buffLine(l0) && !l0.effects.some((e) => BUFF_TYPES.has(e.type)) ? { ...l0, effects: [{ type: 'grantKeyword' }, ...l0.effects] } : l0;
+      if (l.delayed) l = { ...l, effects: [...l.effects, { type: 'schedule', text: l.delayed }] };
       bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: l, step: 0, asked: false });
     }
-    return lines.filter((l) => !auto.includes(l)).map((l) => (l.unmet ? notes.find((n) => n.l.text === l.text).text : l.orig || l.text));
+    // その場の部分が手動でも、予約する部分は登録する（カチュアなど）。自動処理がオフでも予約だけはする
+    for (const l of autoOn() ? lines : []) {
+      if (!l.delayed || auto.includes(l) || l.unmet) continue;
+      const only = { ...l, text: l.text || '', effects: [{ type: 'schedule', text: l.delayed }], optional: false };
+      bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: only, step: 0, asked: false });
+    }
+    // 予約だけの行（その場で行う効果がない）は案内に出さない
+    return lines.filter((l) => !auto.includes(l) && !(autoOn() && l.delayed && !l.effects.length)).map((l) => (l.unmet ? notes.find((n) => n.l.text === l.text).text : l.orig || l.text));
   }
 
   /** 処理待ちの先頭の効果を1つ進める */
@@ -4084,9 +4303,9 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const started = s.order.length === 2;
     const myTurn = s.active === me && !s.winner;
     const controls = started && seated ? h('div.controls', null,
-      h('button.btn.primary', { disabled: !myTurn, onclick: async () => { if (await mustAttackOK()) send({ t: 'end' }); }, title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
+      h('button.btn.primary', { disabled: !myTurn, onclick: () => endTurnFlow('end'), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
       s.exReady && s.exReady.uid === me && myTurn ? h('button.btn.ex', {
-        onclick: async () => { if (!(await mustAttackOK())) return; if (await askConfirm(`このターンを終えて、EXターン（追加ターン）を始めます。\n自分のカードをすべてアンタップして1枚ドローします（「${s.exReady.name}」）。`, 'EXターン開始')) send({ t: 'extraTurn' }); },
+        onclick: () => endTurnFlow('extraTurn', () => askConfirm(`このターンを終えて、EXターン（追加ターン）を始めます。\n自分のカードをすべてアンタップして1枚ドローします（「${s.exReady.name}」）。`, 'EXターン開始')),
         title: `「${s.exReady.name}」の効果で、このターンの後に自分のターンを追加します`,
       }, 'EXターン開始') : null,
       h('button.btn', { onclick: () => send({ t: 'draw', n: 1 }), disabled: !!s.winner }, 'ドロー'),

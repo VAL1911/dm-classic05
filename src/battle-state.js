@@ -513,7 +513,7 @@
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, attackedThisTurn: [], forced: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
       game: 1, results: [], rematch: [] };
   }
 
@@ -667,7 +667,7 @@
     s.results.push({ game: s.game, winner: w ? w.name : '?', winnerUid: s.winner });
     s.seed = (s.seed ^ strHash(a.id)) >>> 0;
     s.game++;
-    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], forced: [], exReady: null, rematch: [] });
+    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], exReady: null, rematch: [] });
     s.log.push({ at: a.at, text: `── 第${s.game}戦 ──　2人ともデッキを選んで着席してください`, game: s.game, turn: 0, sep: true });
   }
   function applyAction(s, a) {
@@ -709,6 +709,30 @@
     const owner = (uid) => s.players[uid].name;
     const whose = (uid) => (uid === a.by ? '' : `${owner(uid)}の`);
     switch (a.t) {
+      case 'schedule': {
+        // 「このターンの終わりに〜」の予約。kind：untap（ks）・untapOwn（civ）・untapRace（race）・toHand（ks）・destroy（ks）・pickDestroyEntered（race）・lose・note
+        const KINDS = ['untap', 'untapOwn', 'untapRace', 'toHand', 'destroy', 'pickDestroyEntered', 'lose', 'note'];
+        if (!KINDS.includes(a.kind)) return false;
+        const x = { id: a.id, by: a.by, when: 'turnEnd', turn: a.turn | 0 || s.turn, kind: a.kind, ks: Array.isArray(a.ks) ? a.ks.slice(0, 10) : [],
+          race: a.race ? String(a.race).slice(0, 40) : null, civ: a.civ ? String(a.civ).slice(0, 4) : null, optional: !!a.optional, src: a.src || null, text: String(a.text || '').slice(0, 200), done: false };
+        (s.scheduled ||= []).push(x);
+        log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：${x.turn === s.turn ? 'このターン' : `ターン${x.turn}`}の終わりに「${x.text}」（予約）`);
+        return true;
+      }
+      case 'doneScheduled': {
+        const x = (s.scheduled || []).find((y) => y.id === a.sid);
+        if (!x || x.done) return false;
+        x.done = true;
+        if (a.skip) log(`${p.name}：予約していた${x.src ? `「${name(x.src)}」の` : ''}「${x.text}」を行わなかった`);
+        return true;
+      }
+      case 'lose': {
+        // 効果による敗北（ボルバルザークなど）
+        const tp = s.players[a.target || a.by];
+        if (!tp || s.winner) return false;
+        s.pending = null; s.winner = s.order.find((u) => u !== (a.target || a.by));
+        log(`${tp.name} は${a.src ? `「${name(a.src)}」の効果で` : '効果で'}ゲームに負けた → ${s.players[s.winner].name} の勝ち`); return true;
+      }
       case 'surrender':
         s.pending = null; s.winner = s.order.find((u) => u !== a.by); log(`${p.name} が投了しました → ${s.players[s.winner].name} の勝ち`); return false;
       case 'start': {
@@ -725,7 +749,7 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
-        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = [];
+        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift());
@@ -735,7 +759,7 @@
       }
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
-        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = [];
+        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
@@ -939,6 +963,7 @@
         }
         c.tapped = true;
         if (t) (s.attackedThisTurn ||= []).push(t.card.k);
+        (s.attackersThisTurn ||= {})[a.by] = ((s.attackersThisTurn || {})[a.by] || 0) + 1;
         const oppUid = s.order.find((u) => u !== a.by);
         // ブロックできるクリーチャーがいるか（アンタップのブロッカー。「ブロックされない」も考える）
         const ub = rules.unblockable(s, c, t ? t.card : 'player');
