@@ -274,3 +274,16 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .bcard .pfx-on{font-size:9px;font-weight:700;color:#1b1404;background:#9ff0c0;border-radius:3px;padding:0 3px}
 .bcard .tmp-on{font-size:10px;cursor:help}
 .bcard .must-on{font-size:10px;color:#ff8a65;cursor:help}
+/* 処理の確認のポップアップ（画面中央。小さくすると画面下のバー） */
+.dock{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;width:min(720px,94vw);max-height:76vh;display:flex;flex-direction:column;background:#141a29;border:1px solid var(--accent);border-radius:12px;box-shadow:0 16px 48px rgba(0,0,0,.65)}
+.dock-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.dock-body{overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.dock-body > *{margin-bottom:0}
+.dock .pending-panel{position:static}
+.dock.min{top:auto;bottom:14px;transform:translateX(-50%);width:auto;max-width:94vw;cursor:pointer;border-color:#40507a}
+.dock.min .dock-head{border-bottom:0;padding:6px 10px}
+.dock.min:hover{border-color:var(--accent)}
+.dock-dot{width:9px;height:9px;border-radius:50%;background:#5c6a8a;flex:none}
+.dock-dot.on{background:var(--accent);box-shadow:0 0 8px var(--accent);animation:dockPulse 1.2s ease-in-out infinite}
+@keyframes dockPulse{50%{opacity:.35}}
+.toast{bottom:70px}

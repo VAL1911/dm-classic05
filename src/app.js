@@ -1457,6 +1457,34 @@
     } finally { bt.startBusy = false; }
   }
 
+  /**
+   * 処理の確認（サイレントスキル・攻撃の処理・効果の処理・案内）を、画面中央のポップアップにまとめる。
+   * 小さくすると画面下に細いバーになり、盤面を見られる。自分が操作する新しい処理が来たら自動で開く
+   */
+  function processDock() {
+    const s = bt.state, me = bt.net.uid, pd = s.pending;
+    const parts = [
+      ['サイレントスキル', silentSkillPanel()],
+      ['⚔ 攻撃の処理', pendingPanel()],
+      ['✨ 効果の処理', effectPanel()],
+      ['📋 効果の案内', hintsPanel()],
+    ].filter(([, el]) => el);
+    if (!parts.length) { bt.dockSig = null; return null; }
+    // 自分が操作するものがあるか（相手の操作を待っているだけなら、小さくしたまま出す）
+    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger') && pd.def === me) || (pd.stage === 'resolve' && pd.by === me)))
+      || (bt.effQueue || []).length > 0 || (bt.hints || []).length > 0 || !!(s.ssPending && s.ssPending.uid === me);
+    const sig = JSON.stringify([pd && [pd.stage, pd.k, pd.blocker, (pd.broken || []).length], (bt.effQueue || []).map((x) => x.id + ':' + x.step), (bt.hints || []).map((x) => x.id), s.ssPending && s.ssPending.uid, myTurnToAct]);
+    if (sig !== bt.dockSig) { bt.dockSig = sig; bt.dockMin = !myTurnToAct; }
+    const title = parts.map(([t]) => t).join('・');
+    const toggle = (e) => { if (e) e.stopPropagation(); bt.dockMin = !bt.dockMin; render(); };
+    if (bt.dockMin) {
+      return h('div.dock.min', { onclick: toggle, title: 'クリックで開く' },
+        h('div.dock-head', null, h('span.dock-dot', { class: myTurnToAct ? 'on' : '' }), h('b', null, title), myTurnToAct ? h('span.chip.warn', null, 'あなたの操作待ち') : h('span.note', null, '相手の操作待ち'), h('button.btn.mini-btn', { onclick: toggle }, '▲ 開く')));
+    }
+    return h('div.dock', null,
+      h('div.dock-head', null, h('b', null, title), h('span', { style: 'flex:1' }), h('button.btn.mini-btn', { onclick: toggle, title: '小さくして盤面を見る' }, '▼ 小さくする')),
+      h('div.dock-body', null, parts.map(([, el]) => el)));
+  }
   /** 相手に選んでもらっている途中のもの */
   function asksNote() {
     const s = bt.state, me = bt.net.uid;
@@ -2660,7 +2688,7 @@
       : h('div.panel.note', null, '2人が着席すると対戦が始まります');
     const logPanel = h('div.panel.log-panel', null, chatIn, h('div.battle-log', null, renderLog(s, me)));
     if (bt.modal) battleModal();
-    return [header, resultPanel, seatPanel, pickBar, controls, turnEndReminder(), asksNote(), silentSkillPanel(), pendingPanel(), effectPanel(), hintsPanel(), h('div.table-wrap', null, board, logPanel)];
+    return [header, resultPanel, seatPanel, pickBar, controls, turnEndReminder(), asksNote(), h('div.table-wrap', null, board, logPanel), processDock()];
   }
 
   // ---------- 描画 ----------

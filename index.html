@@ -280,6 +280,19 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .bcard .pfx-on{font-size:9px;font-weight:700;color:#1b1404;background:#9ff0c0;border-radius:3px;padding:0 3px}
 .bcard .tmp-on{font-size:10px;cursor:help}
 .bcard .must-on{font-size:10px;color:#ff8a65;cursor:help}
+/* 処理の確認のポップアップ（画面中央。小さくすると画面下のバー） */
+.dock{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;width:min(720px,94vw);max-height:76vh;display:flex;flex-direction:column;background:#141a29;border:1px solid var(--accent);border-radius:12px;box-shadow:0 16px 48px rgba(0,0,0,.65)}
+.dock-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.dock-body{overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.dock-body > *{margin-bottom:0}
+.dock .pending-panel{position:static}
+.dock.min{top:auto;bottom:14px;transform:translateX(-50%);width:auto;max-width:94vw;cursor:pointer;border-color:#40507a}
+.dock.min .dock-head{border-bottom:0;padding:6px 10px}
+.dock.min:hover{border-color:var(--accent)}
+.dock-dot{width:9px;height:9px;border-radius:50%;background:#5c6a8a;flex:none}
+.dock-dot.on{background:var(--accent);box-shadow:0 0 8px var(--accent);animation:dockPulse 1.2s ease-in-out infinite}
+@keyframes dockPulse{50%{opacity:.35}}
+.toast{bottom:70px}
 </style>
 </head>
 <body>
@@ -3774,6 +3787,34 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     } finally { bt.startBusy = false; }
   }
 
+  /**
+   * 処理の確認（サイレントスキル・攻撃の処理・効果の処理・案内）を、画面中央のポップアップにまとめる。
+   * 小さくすると画面下に細いバーになり、盤面を見られる。自分が操作する新しい処理が来たら自動で開く
+   */
+  function processDock() {
+    const s = bt.state, me = bt.net.uid, pd = s.pending;
+    const parts = [
+      ['サイレントスキル', silentSkillPanel()],
+      ['⚔ 攻撃の処理', pendingPanel()],
+      ['✨ 効果の処理', effectPanel()],
+      ['📋 効果の案内', hintsPanel()],
+    ].filter(([, el]) => el);
+    if (!parts.length) { bt.dockSig = null; return null; }
+    // 自分が操作するものがあるか（相手の操作を待っているだけなら、小さくしたまま出す）
+    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger') && pd.def === me) || (pd.stage === 'resolve' && pd.by === me)))
+      || (bt.effQueue || []).length > 0 || (bt.hints || []).length > 0 || !!(s.ssPending && s.ssPending.uid === me);
+    const sig = JSON.stringify([pd && [pd.stage, pd.k, pd.blocker, (pd.broken || []).length], (bt.effQueue || []).map((x) => x.id + ':' + x.step), (bt.hints || []).map((x) => x.id), s.ssPending && s.ssPending.uid, myTurnToAct]);
+    if (sig !== bt.dockSig) { bt.dockSig = sig; bt.dockMin = !myTurnToAct; }
+    const title = parts.map(([t]) => t).join('・');
+    const toggle = (e) => { if (e) e.stopPropagation(); bt.dockMin = !bt.dockMin; render(); };
+    if (bt.dockMin) {
+      return h('div.dock.min', { onclick: toggle, title: 'クリックで開く' },
+        h('div.dock-head', null, h('span.dock-dot', { class: myTurnToAct ? 'on' : '' }), h('b', null, title), myTurnToAct ? h('span.chip.warn', null, 'あなたの操作待ち') : h('span.note', null, '相手の操作待ち'), h('button.btn.mini-btn', { onclick: toggle }, '▲ 開く')));
+    }
+    return h('div.dock', null,
+      h('div.dock-head', null, h('b', null, title), h('span', { style: 'flex:1' }), h('button.btn.mini-btn', { onclick: toggle, title: '小さくして盤面を見る' }, '▼ 小さくする')),
+      h('div.dock-body', null, parts.map(([, el]) => el)));
+  }
   /** 相手に選んでもらっている途中のもの */
   function asksNote() {
     const s = bt.state, me = bt.net.uid;
@@ -4977,7 +5018,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       : h('div.panel.note', null, '2人が着席すると対戦が始まります');
     const logPanel = h('div.panel.log-panel', null, chatIn, h('div.battle-log', null, renderLog(s, me)));
     if (bt.modal) battleModal();
-    return [header, resultPanel, seatPanel, pickBar, controls, turnEndReminder(), asksNote(), silentSkillPanel(), pendingPanel(), effectPanel(), hintsPanel(), h('div.table-wrap', null, board, logPanel)];
+    return [header, resultPanel, seatPanel, pickBar, controls, turnEndReminder(), asksNote(), h('div.table-wrap', null, board, logPanel), processDock()];
   }
 
   // ---------- 描画 ----------
