@@ -250,3 +250,24 @@ sec.push(`| そのほか（個別の効果） | ${other.length} | ${[...new Set(
 out.splice(at, 0, ...sec);
 fs.writeFileSync(path.join(__dirname, '../docs/automation-status.md'), out.join('\n'));
 if (process.argv.includes('--themes')) console.log(sec.join('\n'));
+if (process.argv.includes('--why')) {
+  const AUTO_T = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
+  const tr = rows.filter((r) => r.cat === '手動' && AUTO_T.has(r.t));
+  const miss = {}, flags = { conditional: 0, optional: 0, noEffects: 0 };
+  for (const r of tr) {
+    const l = r.l;
+    if (!l.effects.length) flags.noEffects++;
+    if (l.conditional) flags.conditional++;
+    for (const e of l.effects) if (!effectPlan(e, l.text, { k: null })) (miss[e.type] ||= []).push(r.c.name);
+  }
+  console.log('誘発で手動の行', tr.length, JSON.stringify(flags));
+  for (const [k, v] of Object.entries(miss).sort((a, b) => b[1].length - a[1].length)) console.log(v.length, k, [...new Set(v)].slice(0, 6).join('、'));
+}
+if (process.argv.includes('--type')) {
+  const ty = process.argv[process.argv.indexOf('--type') + 1];
+  for (const r of rows.filter((r) => r.cat === '手動' && r.l.effects.some((e) => e.type === ty))) console.log(r.c.name, '〔' + r.t + (r.l.conditional ? '・条件' : '') + '〕', r.l.text.slice(0, 120));
+}
+if (process.argv.includes('--trig')) {
+  const AUTO_T = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
+  for (const r of rows.filter((r) => r.cat === '手動' && AUTO_T.has(r.t))) console.log(r.c.name, '〔' + r.t + (r.l.conditional ? '・条件' : '') + '〕', r.l.effects.map((e) => e.type).join(',') + '｜' + r.l.text.slice(0, 90));
+}

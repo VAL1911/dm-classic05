@@ -63,16 +63,16 @@
     ['oppDiscardAll', /相手は自身の手札をすべて捨て|相手の手札をすべて捨て|各プレイヤーは.*手札をすべて捨て/],
     ['oppChooseDiscard', /相手は自身の手札を([0-9]+)枚選び、捨て|相手は自分自身の手札を([0-9]+)枚選び/, 1],
     ['selfDiscard', /自分の手札を([0-9]+)?枚?(?:選び、|選んで)?捨て/, 1],
-    ['topLook', /自分の山札の上から([0-9]+)枚を見/, 1],
+    ['topLook', /自分の山札(?:のカードを)?(?:の)?上から([0-9]+)枚(?:まで)?を?見/, 1],
     ['revealTop', /山札の上から([0-9]+)枚(?:目)?を表向き|山札の上から.*出るまで.*表向き|表向きにする。.*出るまで|上から([0-9]+)枚を.*(?:見せる|公開)/, 1],
     ['search', /自分の山札を見|自分の山札から|自分または相手の山札を見/],
     ['oppDeck', /相手の山札/],
     ['draw', /カードを([0-9]+)枚(?:まで)?引|枚数のカードを引|カードを引/, 1],
     ['deckToShield', /山札の上から.*シールドに加え/],
-    ['deckToMana', /山札の上から.*マナゾーンに置/],
+    ['deckToMana', /山札の上から.*マナゾーンに(?:置|加え)/],
     ['deckToGrave', /山札の上から.*墓地に置/],
     ['shieldPeek', /シールドを([0-9]+)?枚?(?:まで)?(?:選んで)?見/],
-    ['shieldToHand', /シールドを.*手札に加え/],
+    ['shieldToHand', /シールドを.*手札に加え|裏向きのまま選び、自分の手札に加え/],
     ['handToShield', /手札を.*シールドに加え|手札から.*シールドに加え/],
     ['graveToHand', /墓地から.*手札に戻|墓地にある.*手札に戻/],
     ['graveToBattle', /墓地から.*バトルゾーンに出/],
@@ -90,7 +90,7 @@
     ['unblockable', /ブロックされない/],
     ['mustAttack', /可能であれば.*攻撃する/],
     ['extraBreak', /シールドをさらに|ブレイクするシールドの数/],
-    ['breakShield', /シールドを([0-9]+)枚ブレイク/, 1],
+    ['breakShield', /シールドを(?:([0-9]+)枚|1つ|すべて)ブレイクする/, 1],
     ['costReduce', /コストを([0-9]+)?少なく|召喚コストを/, 1],
     ['freeCast', /コストを支払わずに/],
     ['replaceDestroy', /破壊されるかわりに|破壊される時、.*かわりに|墓地に置くかわりに/],
@@ -100,12 +100,12 @@
     ['shuffle', /シャッフル/],
     ['battleOrder', /バトルさせる/],
     ['summon', /バトルゾーンに出す|バトルゾーンに出して/],
-    ['toGrave', /墓地に置く|墓地に置き/],
+    ['toGrave', /墓地に置く|墓地に置き|墓地に置いて(?:も)?よい/],
     ['attackUntapped', /タップされていない.*攻撃できる|タップされてない.*攻撃できる|アンタップしている.*攻撃できる|タップされていなくても攻撃できる/],
   ];
   /** 自動処理しやすい効果（対象を選んでもらえば機械的に処理できる） */
   const SIMPLE = new Set(['manaToGrave', 'shieldToGrave', 'toDeckTop', 'toShieldNew', 'toGrave', 'randomDiscard', 'peekDiscard', 'oppDiscardAll', 'topLook', 'revealTop', 'search', 'oppDeck', 'draw', 'deckToShield', 'deckToMana', 'deckToGrave',
-    'shieldPeek', 'shieldToHand', 'handToShield', 'graveToHand', 'manaToHand', 'bounce', 'toMana', 'destroy', 'tap', 'untap', 'selfDiscard', 'oppChooseDiscard', 'returnToDeck', 'shuffle', 'summon', 'graveToBattle', 'freeCast', 'extraTurn', 'lose']);
+    'shieldPeek', 'shieldToHand', 'handToShield', 'graveToHand', 'manaToHand', 'bounce', 'toMana', 'destroy', 'tap', 'untap', 'selfDiscard', 'oppChooseDiscard', 'returnToDeck', 'shuffle', 'summon', 'graveToBattle', 'freeCast', 'extraTurn', 'lose', 'breakShield']);
   /** 常に効いている能力の言い回し（タイミングがないとき） */
   const STATIC = /できない|されない|得る|与える|パワーは|パワーを|少なく|可能であれば|可能なら|攻撃できる|召喚できる|召喚することができる|選べない|ステルス|クルー・ブレイカー|ブレイクする$|ブレイクする。$|間、|ある限り|かぎり|場合、このクリーチャー|すべて.*は|^(W・ブレイカー|ブロッカー|スレイヤー|パワーアタッカー|スピードアタッカー)/;
 

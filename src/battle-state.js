@@ -818,7 +818,7 @@
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], asks: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
       game: 1, results: [], rematch: [] };
   }
 
@@ -933,7 +933,7 @@
       s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク（「${s.nameOf(atk.card.id)}」の効果で手札ではなく墓地へ：${broken.map((k) => '「' + s.nameOf(dp.grave.find((x) => x.k === k).id) + '」').join('')}）`, attack: true });
       recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
       noteBreak(s, pd);
-      s.pending = null;
+      s.pending = pd.resume || null;
       return;
     }
     if (broken.length) {
@@ -942,7 +942,7 @@
       noteBreak(s, pd);
     }
     const triggers = broken.filter((k) => rules.sTrigger(s.infoOf(dp.hand.find((x) => x.k === k).id)));
-    s.pending = triggers.length ? { ...pd, stage: 'trigger', broken: triggers } : null;
+    s.pending = triggers.length ? { ...pd, stage: 'trigger', broken: triggers } : pd.resume || null;
   }
   /**
    * プレイヤーへの攻撃がブロックされなかったとき：攻撃時に選んだシールドがあればそのままブレイク、
@@ -986,7 +986,7 @@
     s.results.push({ game: s.game, winner: w ? w.name : '?', winnerUid: s.winner });
     s.seed = (s.seed ^ strHash(a.id)) >>> 0;
     s.game++;
-    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], exReady: null, rematch: [] });
+    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], asks: [], exReady: null, rematch: [] });
     s.log.push({ at: a.at, text: `── 第${s.game}戦 ──　2人ともデッキを選んで着席してください`, game: s.game, turn: 0, sep: true });
   }
   function applyAction(s, a) {
@@ -1036,6 +1036,32 @@
         (s.playerFx ||= []).push(x);
         const who = s.players[x.uid].name;
         log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：次の${p.name}のターンのはじめまで、${who}は${x.kind === 'protect' ? `${x.civ}のクリーチャーに攻撃されない` : '手札をマナゾーンに置けない'}`);
+        return true;
+      }
+      case 'ask': {
+        // 相手に選んでもらう（「相手は自分自身のクリーチャーを1体選び、破壊する」など）。相手の画面に選ぶ画面が出る
+        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave'];
+        if (!KINDS.includes(a.kind) || !s.players[a.to] || a.to === a.by) return false;
+        const x = { id: a.id, by: a.by, to: a.to, kind: a.kind, n: Math.max(1, Math.min(9, a.n | 0 || 1)), f: { untapped: !!(a.f && a.f.untapped), civNot: a.f && a.f.civNot ? String(a.f.civNot).slice(0, 4) : null, maxPower: a.f && a.f.maxPower ? a.f.maxPower | 0 : 0 }, src: a.src || null, text: String(a.text || '').slice(0, 120), done: false };
+        (s.asks ||= []).push(x);
+        log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：${s.players[x.to].name}が選ぶ「${x.text}」`);
+        return true;
+      }
+      case 'answerAsk': {
+        const x = (s.asks || []).find((y) => y.id === a.sid);
+        if (!x || x.done || x.to !== a.by) return false;
+        x.done = true;
+        if (a.none) log(`${p.name}：選べるカードがなかった`);
+        return true;
+      }
+      case 'breakShield': {
+        // 攻撃以外でシールドをブレイクする（暴発秘宝ベンゾ・SS ゲジラ・神拳の超人など）。攻撃の途中なら、S・トリガーのあとで攻撃に戻る
+        const tp = s.players[a.target];
+        if (!tp || (s.pending && s.pending.stage === 'trigger')) return false;
+        const ks = (Array.isArray(a.ks) ? a.ks : []).filter((k) => tp.shield.some((x) => x.k === k));
+        if (!ks.length) return false;
+        const src = a.src && find(s, a.src);
+        breakShields(s, { by: a.by, def: a.target, k: src ? src.card.k : null, target: 'player', stage: 'break', broken: [], extra: true, resume: s.pending }, ks, a.id);
         return true;
       }
       case 'schedule': {
@@ -1269,7 +1295,7 @@
           else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true }); }
           else { p.grave.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（効果は手動で処理）`, { attack: true }); }
         } else log(`${p.name} は${cn}のS・トリガーを使わない`);
-        if (!pd.broken.length) s.pending = null;
+        if (!pd.broken.length) s.pending = pd.resume || null;
         return true;
       }
       case 'discard': {

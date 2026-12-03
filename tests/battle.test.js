@@ -657,3 +657,35 @@ test('常在：条件つきで得る能力・タップ中に与える能力・TT
   assert.strictEqual(B.rules.grantedTT(s, get('u', 'ボルシャック・ドラゴン')).length, 1, '火のクリーチャーはエグゼキューターのTT能力を使える');
   assert.strictEqual(B.rules.grantedTT(s, get('u', 'アクア・ガード')).length, 0);
 });
+
+test('相手に選んでもらう（ask）と、攻撃以外のシールドのブレイク（攻撃の途中なら戻る）', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm) => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  // ask：相手だけが答えられる
+  s = r.add(P, 'ask', { to: O, kind: 'destroy', n: 1, text: '自分のクリーチャーを1体選び、破壊する' });
+  assert.strictEqual(s.asks.length, 1);
+  const id = s.asks[0].id;
+  s = r.add(P, 'answerAsk', { sid: id });
+  assert.strictEqual(s.asks[0].done, false, '頼んだ側は答えられない');
+  s = r.add(O, 'answerAsk', { sid: id });
+  assert.strictEqual(s.asks[0].done, true);
+  assert.strictEqual(r.add(P, 'ask', { to: P, kind: 'destroy' }).asks.length, 1, '自分には頼めない');
+  // 攻撃以外のブレイク
+  const hand0 = s.players[O].hand.length;
+  s = r.add(P, 'breakShield', { target: O, ks: s.players[O].shield.slice(0, 2).map((c) => c.k) });
+  assert.strictEqual(s.players[O].shield.length, 3);
+  assert.strictEqual(s.players[O].hand.length, hand0 + 2, 'ブレイクしたシールドは持ち主の手札へ');
+  while (s.pending && s.pending.stage === 'trigger') s = r.add(O, 'trigger', { k: s.pending.broken[0], use: false });
+  assert.strictEqual(s.pending, null);
+  // 攻撃の途中（ブロックされた後）にブレイクしても、S・トリガーのあとで攻撃に戻る
+  const bol = put(P, 'ボルシャック・ドラゴン'), ag = put(O, 'アクア・ガード');
+  s = r.add(P, 'end'); s = r.add(O, 'end');
+  s = r.add(P, 'attack', { k: bol, target: 'player' });
+  s = r.add(O, 'block', { k: ag });
+  assert.strictEqual(s.pending.stage, 'resolve');
+  s = r.add(P, 'breakShield', { target: O, ks: [s.players[O].shield[0].k] });
+  while (s.pending && s.pending.stage === 'trigger') s = r.add(O, 'trigger', { k: s.pending.broken[0], use: false });
+  assert.ok(s.pending && s.pending.stage === 'resolve' && s.pending.k === bol, 'ブロックされた攻撃のバトルに戻る');
+});
