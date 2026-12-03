@@ -448,3 +448,40 @@ test('ターンの終わりの予約：登録・処理済み・ターンが変�
   assert.strictEqual(s.winner, O);
   assert.strictEqual(r.add(P, 'schedule', { kind: 'bad' }).scheduled.length, 1, '知らない種類は登録しない');
 });
+
+test('バトルの後の効果：自分を破壊・文明スレイヤー・勝っても墓地・ブロック後アンタップ・攻撃クリーチャーを手札へ', () => {
+  const names = ['ダーク・クラウン', 'ギガゲイル', '開眼者クーカイ', 'バイバイ・アメーバ', '青銅の鎧', 'ボルシャック・ドラゴン', ...DECK.filter((n) => !['青銅の鎧', 'ボルシャック・ドラゴン'].includes(n)).slice(0, 4)];
+  const r = room(names);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm) => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  const card = (k) => B.find(s, k).card;
+  const dc = put(P, 'ダーク・クラウン'), gg = put(P, 'ギガゲイル'), bol = put(P, 'ボルシャック・ドラゴン');
+  const br = put(O, '青銅の鎧'), kk = put(O, '開眼者クーカイ'), am = put(O, 'バイバイ・アメーバ');
+  // ダーク・クラウン（6000）が青銅の鎧（1000）とバトル：勝つがバトルの後に自分を破壊
+  let k = B.rules.battleKills(s, card(dc), card(br), 6000, 1000, false);
+  assert.deepStrictEqual([k.killA, k.killD], [true, true]);
+  assert.ok(k.notes.some((n) => n.includes('バトルの後に自分を破壊')));
+  // ギガゲイル（自然・光スレイヤー）がクーカイ（光）とバトル：負けるが相手も墓地へ
+  k = B.rules.battleKills(s, card(gg), card(kk), 4000, 10500, true);
+  assert.deepStrictEqual([k.killA, k.killD], [true, true]);
+  k = B.rules.battleKills(s, card(gg), card(br), 4000, 1000, false);
+  assert.deepStrictEqual([k.killA, k.killD], [false, true], '水には文明スレイヤーが効かない');
+  // 戦艦男のような「バトルの後、勝っても墓地へ」
+  s = r.add(P, 'buff', { k: bol, dieAfterBattle: '戦艦男' });
+  k = B.rules.battleKills(s, card(bol), card(br), 6000, 1000, false);
+  assert.deepStrictEqual([k.killA, k.killD], [true, true]);
+  s = r.add(P, 'buff', { k: bol, clear: true });
+  // 攻撃 → クーカイがブロック → バトルの後にアンタップ
+  s = r.add(P, 'end'); s = r.add(O, 'end');
+  s = r.add(P, 'attack', { k: bol, target: 'player', breaks: s.players[O].shield.slice(0, 1).map((c) => c.k) });
+  s = r.add(O, 'block', { k: kk });
+  s = r.add(P, 'resolve', { destroy: [bol] });
+  assert.strictEqual(card(kk).tapped, false, 'クーカイはバトルの後にアンタップ');
+  // タップされているアメーバを攻撃 → 攻撃したクリーチャーは手札へ
+  s = r.add(O, 'tap', { k: am, v: true });
+  s = r.add(P, 'attack', { k: dc, target: am });
+  if (s.pending && s.pending.stage === 'block') s = r.add(O, 'block', { k: null });
+  s = r.add(P, 'resolve', { destroy: [am] });
+  assert.strictEqual(B.find(s, dc).zone, 'hand', 'アメーバの効果でダーク・クラウンは手札へ');
+});

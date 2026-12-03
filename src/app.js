@@ -1088,12 +1088,9 @@
         const d = bt.battleDraft && bt.battleDraft.key === pd.k + '/' + foe.card.k ? bt.battleDraft
           : (bt.battleDraft = { key: pd.k + '/' + foe.card.k, ap: R.power(s, atk.card, true, foe.card), dp: R.power(s, foe.card, false, atk.card), touched: false });
         const aSlayer = R.slayer(s, atk.card), dSlayer = R.slayer(s, foe.card);
-        const aWin = R.winsAll(s, atk.card), dWin = R.winsAll(s, foe.card);
-        if (!d.touched) {
-          // 「すべてのバトルに勝つ」：相手はバトルに負ける（両方なら、どちらも破壊されない）
-          d.killA = aWin && dWin ? false : aWin ? dSlayer : dWin ? true : d.ap <= d.dp || dSlayer;
-          d.killD = aWin && dWin ? false : dWin ? aSlayer : aWin ? true : d.dp <= d.ap || aSlayer;
-        }
+        // パワーの比較・すべてのバトルに勝つ・スレイヤー・バトルの後に破壊される能力
+        const bk = R.battleKills(s, atk.card, foe.card, d.ap, d.dp, !!blocker);
+        if (!d.touched) { d.killA = bk.killA; d.killD = bk.killD; }
         const inp = (key) => h('input', { type: 'number', value: d[key], step: 500, style: 'width:7em', onchange: (e) => { d[key] = +e.target.value || 0; d.touched = false; render(); } });
         const chk = (key, label) => h('label.check', null, h('input', { type: 'checkbox', checked: d[key], onchange: (e) => { d[key] = e.target.checked; d.touched = true; render(); } }), label);
         body = [h('div', null, blocker ? `${dp.name} が「${card(blocker.card.id).name}」でブロックしました。バトルの結果を確定してください。` : 'バトルの結果を確定してください。'),
@@ -1102,7 +1099,9 @@
             h('span.vs', null, 'VS'),
             h('div', null, h('b', { 'data-cid': foe.card.id }, card(foe.card.id).name), dSlayer ? h('span.chip', null, 'スレイヤー') : null, h('div', null, 'パワー ', inp('dp')))),
           h('div.row', { style: 'gap:16px' }, chk('killA', `「${an}」を破壊`), chk('killD', `「${card(foe.card.id).name}」を破壊`)),
-          aWin || dWin ? h('div.note', null, `「${card((aWin ? atk : foe).card.id).name}」はすべてのバトルに勝ちます`) : null,
+          bk.notes.length ? h('div.note', null, bk.notes.join('。')) : null,
+          blocker && card(blocker.card.id).text.some((t) => /^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする/.test(t)) ? h('div.note', null, `「${card(blocker.card.id).name}」は破壊されなければ、バトルの後にアンタップします`) : null,
+          pd.target !== 'player' && card(DMBattle.find(s, pd.target).card.id).text.some((t) => /^このクリーチャーが攻撃された時、バトルの後、攻撃クリーチャーを持ち主の手札に戻す/.test(t)) ? h('div.note', null, `バトルの後、「${an}」は手札に戻ります（「${card(DMBattle.find(s, pd.target).card.id).name}」の効果）`) : null,
           h('p.note', { style: 'margin:4px 0' }, 'パワーは常在の能力・クロスギア・一時効果・バトルの相手による増減を含みます。読み取れない効果で変わるときは数値を直してください。'),
           h('button.btn.primary', { onclick: () => { bt.battleDraft = null; send({ t: 'resolve', destroy: [d.killA ? atk.card.k : null, d.killD ? foe.card.k : null].filter(Boolean) }); } }, 'バトルの結果を確定')];
       } else if (!dp.shield.length) {
@@ -1446,6 +1445,9 @@
     text = String(text).replace(/｢/g, '「').replace(/｣/g, '」').replace(/（[^）]*）|\([^)]*\)/g, '');
     // 「ブロックした時、このクリーチャーのパワーは+4000される」のような誘発するパワーの増減も、そのターンの効果として扱う
     if (!/このターン|そのターン/.test(text) && !/(?:時|とき)、このクリーチャーのパワーは\+[0-9]+される。?$/.test(text)) return null;
+    // 戦艦男：「このターンにバトルした自分の闇のクリーチャーは、バトルの後、勝っても自分の墓地に置かれる」
+    let die = false;
+    text = text.replace(/このターンにバトルした自分の(?:(?:光|水|闇|火|自然)の)?クリーチャーは、バトルの後、勝っても自分の墓地に置かれる。?/, () => { die = true; return ''; });
     if (/種族を1つ選ぶ|につき|可能であれば|カードを1枚引|墓地に置かれる|手札から好きな枚数/.test(text)) return null;
     const mod = {};
     let m;
@@ -1458,6 +1460,7 @@
     else if (/(?:タップされていない|アンタップされている)クリーチャーを攻撃/.test(text)) mod.untapAtk = true;
     if (/攻撃することができない効果をすべて無視/.test(text)) mod.anyPlayer = 2;
     else if (/相手プレイヤーを攻撃することができる/.test(text)) mod.anyPlayer = 1;
+    if (die) mod.dieAfterBattle = true;
     const note = [...text.matchAll(/「([^」]+)」を得る/g)].map((x) => x[1]).find((x) => !BUFF_KW.test(x) && !/ブロックされない|攻撃できる/.test(x));
     if (note) mod.note = note;
     if (!Object.keys(mod).length) return null;
@@ -1502,7 +1505,7 @@
   }
   function buffDesc(mod) {
     return [mod.power ? `パワー${mod.power > 0 ? '+' : ''}${mod.power}` : '', mod.atk ? `攻撃中パワー+${mod.atk}` : '', ...(mod.kws || []).map((k) => `「${k}」`),
-      mod.ub ? (mod.ub === true ? 'ブロックされない' : `パワー${mod.ub}以下にブロックされない`) : '', mod.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', mod.toHand ? '破壊される時、かわりに手札へ' : '',
+      mod.ub ? (mod.ub === true ? 'ブロックされない' : `パワー${mod.ub}以下にブロックされない`) : '', mod.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', mod.toHand ? '破壊される時、かわりに手札へ' : '', mod.dieAfterBattle ? 'バトルしたらバトルの後に墓地へ' : '',
       mod.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', mod.attackable ? 'タップされていなくても攻撃できる' : '', mod.anyPlayer ? '相手プレイヤーを攻撃できる' : '', mod.note ? `「${mod.note}」` : ''].filter(Boolean).join('・');
   }
   function buffPlan(text, src) {
@@ -1526,7 +1529,8 @@
           if (!ks.length) return true;
         }
         const src0 = src.k && DMBattle.find(bt.state, src.k);
-        send({ t: 'buff', k: ks[0], more: ks.slice(1), src: src0 ? src0.card.id : undefined, ...b.mod });
+        const mod = b.mod.dieAfterBattle ? { ...b.mod, dieAfterBattle: src0 ? card(src0.card.id).name : '効果' } : b.mod;
+        send({ t: 'buff', k: ks[0], more: ks.slice(1), src: src0 ? src0.card.id : undefined, ...mod });
         return true;
       },
     };

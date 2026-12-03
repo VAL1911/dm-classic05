@@ -189,7 +189,7 @@
     if (!b) return a;
     if (!a) return b;
     const out = { ...a, kws: [...a.kws, ...b.kws], notes: [...(a.notes || []), ...(b.notes || [])], power: (a.power || 0) + (b.power || 0), atk: (a.atk || 0) + (b.atk || 0) };
-    for (const f of ['ub', 'untapAtk', 'attackable', 'anyPlayer', 'ubCreature', 'toHand']) out[f] = a[f] || b[f];
+    for (const f of ['ub', 'untapAtk', 'attackable', 'anyPlayer', 'ubCreature', 'toHand', 'dieAfterBattle']) out[f] = a[f] || b[f];
     return out;
   };
   const tmpKw = (s, c, kwName) => { const t = tmpOf(s, c); return !!t && (t.kws || []).some((k) => k === kwName || k.startsWith(kwName + '+')); };
@@ -274,7 +274,7 @@
       const info = s.infoOf(src.id);
       if (!info) continue;
       for (const t of info.text) {
-        const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
+        const pm = t.match(PFX), pfx = pm && pm[1], body = (pm ? t.slice(pm[0].length) : t).replace(/｢/g, '「').replace(/｣/g, '」');
         if (pfx === 'SV' || !prefixActive(s, pfx, u, src) || TEMPORARY.test(body) || !body.includes(q)) continue;
         const m = body.match(/^(?:(このクリーチャーがバトルゾーンにある間|このクリーチャーがタップされている時)、)?(?:バトルゾーンにある、?)?(.+?)(?:はすべて|すべて)?(?:のパワーは\+[0-9]+され、|は|に)「/);
         if (!m || /^このクリーチャー/.test(m[2])) continue;
@@ -415,6 +415,38 @@
     return out;
   }
 
+  /**
+   * バトルの結果、それぞれが破壊されるか。ap・dp は画面で直したパワー。
+   * { killA, killD, notes: [理由] }（a：攻撃側、d：ブロックしたクリーチャーか攻撃されたクリーチャー、blocked：ブロックによるバトルか）
+   */
+  function battleKills(s, a, d, ap, dp, blocked) {
+    const ai = s.infoOf(a.id), di = s.infoOf(d.id), notes = [];
+    const nm = (c) => `「${s.nameOf(c.id)}」`;
+    const aWin = has(ai, /^このクリーチャーはすべてのバトルに勝つ/), dWin = has(di, /^このクリーチャーはすべてのバトルに勝つ/);
+    let killA = aWin && dWin ? false : aWin ? false : dWin ? true : ap <= dp;
+    let killD = aWin && dWin ? false : dWin ? false : aWin ? true : dp <= ap;
+    if (aWin || dWin) notes.push(`${nm(aWin ? a : d)}はすべてのバトルに勝つ`);
+    const side = (x, xi, y, yi, role) => {
+      let kill = false;
+      const why = (t) => { kill = true; notes.push(t); };
+      // 相手のスレイヤー（文明つきの「自然・光スレイヤー」も）
+      if (rules.slayer(s, y)) why(`${nm(y)}のスレイヤーで${nm(x)}も破壊`);
+      for (const t of yi.text) {
+        const m = t.match(/^((?:光|水|闇|火|自然)(?:・(?:光|水|闇|火|自然))*)スレイヤー/);
+        if (m && m[1].split('・').some((c) => xi.civ.includes(c))) why(`${nm(y)}の${m[1]}スレイヤーで${nm(x)}も墓地へ`);
+      }
+      // 自分の能力：バトルの後に自分を破壊・勝っても墓地
+      if (has(xi, /^このクリーチャー(?:が|は)バトルする時、バトルの後、このクリーチャーを破壊する/)) why(`${nm(x)}はバトルの後に自分を破壊`);
+      if (has(xi, /^このクリーチャーはバトルに勝っても、バトルの後、(?:持ち主の墓地に置かれる|破壊される)/)) why(`${nm(x)}はバトルに勝っても墓地へ`);
+      if (role === 'blocker' && has(xi, /^このクリーチャーがブロックした時、バトルの後でこのクリーチャーを破壊する/)) why(`${nm(x)}はブロックしたのでバトルの後に破壊`);
+      if ((tmpOf(s, x) || {}).dieAfterBattle) why(`${nm(x)}はこのターン、バトルの後に墓地へ（${tmpOf(s, x).dieAfterBattle}）`);
+      return kill;
+    };
+    if (side(a, ai, d, di, 'attacker')) killA = true;
+    if (side(d, di, a, ai, blocked ? 'blocker' : 'target')) killD = true;
+    return { killA, killD, notes };
+  }
+
   const rules = {
     speedAttacker: (info) => has(info, kw('スピードアタッカー')),
     blocker: (s, c) => has(s.infoOf(c.id), kw('ブロッカー')) || gearInfos(s, c).some((g) => has(g, /「ブロッカー」を得る/)) || staticKeyword(s, c, 'ブロッカー'),
@@ -473,7 +505,7 @@
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
-    mustAttack, canAttackCreature, forcedTargets,
+    mustAttack, canAttackCreature, forcedTargets, battleKills,
     /** 「相手のクリーチャーが攻撃する時、このクリーチャーは可能であればブロックする」 */
     mustBlock: (s, c) => has(s.infoOf(c.id), /^相手のクリーチャーが攻撃する時、このクリーチャーは可能(?:であれば|なら)ブロックする/),
     /** 「このクリーチャーはすべてのバトルに勝つ」 */
@@ -819,6 +851,21 @@
         }
         if (destroyed.length) log(`バトルの結果：${destroyed.join('、')}を破壊`);
         else if (pd.target !== 'player' || pd.blocker) log('バトルの結果：どちらも破壊されない');
+        // バトルの後の効果
+        if (pd.target !== 'player' || pd.blocker) {
+          const bl = pd.blocker && find(s, pd.blocker);
+          if (bl && bl.zone === 'battle' && bl.card.tapped && has(s.infoOf(bl.card.id), /^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする/)) {
+            bl.card.tapped = false; log(`「${name(bl.card.id)}」はブロックしたので、バトルの後にアンタップ`);
+          }
+          const tg = pd.target !== 'player' && find(s, pd.target), at = find(s, pd.k);
+          if (tg && at && at.zone === 'battle' && !at.parent && has(s.infoOf(tg.card.id), /^このクリーチャーが攻撃された時、バトルの後、攻撃クリーチャーを持ち主の手札に戻す/)) {
+            const owner = s.players[at.p];
+            at.list.splice(at.idx, 1);
+            owner.hand.push(fresh(at.card), ...at.card.under.map(fresh));
+            for (const g of at.card.gears) owner.battle.push(fresh(g));
+            log(`「${name(tg.card.id)}」の効果で、攻撃した「${name(at.card.id)}」を${owner.name}の手札に戻した`);
+          }
+        }
         if (a.direct) {
           s.pending = null; s.winner = a.by;
           log(`${p.name} のダイレクトアタック！ → ${p.name} の勝ち`, { attack: true }); return true;
@@ -1038,6 +1085,7 @@
           for (const kk of Array.isArray(a.kws) ? a.kws.slice(0, 8) : []) if (typeof kk === 'string' && !t.kws.includes(kk)) t.kws.push(kk.slice(0, 30));
           if (a.ub) t.ub = a.ub === true || t.ub === true ? true : Math.max(t.ub || 0, a.ub | 0);
           if (a.ubCreature) t.ubCreature = true;
+          if (a.dieAfterBattle) t.dieAfterBattle = String(a.dieAfterBattle).slice(0, 40);
           if (a.toHand) t.toHand = String(a.toHand).slice(0, 40);
           if (a.untapAtk) t.untapAtk = true;
           if (a.attackable) t.attackable = true;
@@ -1048,7 +1096,7 @@
         }
         if (!got.length) return false;
         const desc = a.clear ? '一時効果を外した' : [a.power ? `パワー${a.power > 0 ? '+' : ''}${a.power}` : '', a.atk ? `攻撃中パワー+${a.atk}` : '', ...(a.kws || []).map((k) => `「${k}」`),
-          a.ub ? (a.ub === true ? 'ブロックされない' : `パワー${a.ub}以下のクリーチャーにブロックされない`) : '', a.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', a.toHand ? '破壊される時、墓地に置くかわりに手札に戻す' : '', a.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', a.attackable ? 'タップされていなくても攻撃される' : '', a.anyPlayer ? '相手プレイヤーを攻撃できる' : '', a.note || ''].filter(Boolean).join('・') + (a.until > s.turn ? '（次の自分のターンが始まるまで）' : '（このターン）');
+          a.ub ? (a.ub === true ? 'ブロックされない' : `パワー${a.ub}以下のクリーチャーにブロックされない`) : '', a.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', a.toHand ? '破壊される時、墓地に置くかわりに手札に戻す' : '', a.dieAfterBattle ? 'バトルしたらバトルの後、勝っても墓地へ' : '', a.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', a.attackable ? 'タップされていなくても攻撃される' : '', a.anyPlayer ? '相手プレイヤーを攻撃できる' : '', a.note || ''].filter(Boolean).join('・') + (a.until > s.turn ? '（次の自分のターンが始まるまで）' : '（このターン）');
         log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${got.map((d) => whose(d.p) + '「' + name(d.card.id) + '」').join('、')}に ${desc}`);
         // パワー0以下になったクリーチャーは破壊される
         for (const d of got) {
