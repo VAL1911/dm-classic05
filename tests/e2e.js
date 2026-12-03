@@ -146,6 +146,60 @@ function serve() {
     // 部屋を閉じる
     await P.click('.room-head button:has-text("退出")'); await P.click('#modal button:has-text("部屋を閉じて退出")'); await P.waitForTimeout(200);
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
+
+    // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-16-049': 4, 'DM-09-009': 4, 'DM-01-094': 4, 'DM-01-099': 4, 'DM-01-020': 4 };
+    for (const pg of [A, B]) {
+      await pg.evaluate((cards) => {
+        const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
+        d.decks.push({ id: 'fx-test', name: '攻撃時効果テスト', cards, createdAt: 0, updatedAt: 0 });
+        localStorage.setItem('dm-pack-sim/v1', JSON.stringify(d)); localStorage.setItem('dm-endturn-confirm', 'off');
+      }, FX_DECK);
+      await pg.goto(base + '?net=local'); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('.seg');
+    }
+    await A.click('.seg button:has-text("自由")'); await A.click('button:has-text("部屋を作る")');
+    await A.waitForSelector('.room-code'); const code2 = await A.textContent('.room-code');
+    await B.goto(base + '?net=local&room=' + code2); await B.waitForSelector('.room-code');
+    const pickFx = (pg) => pg.evaluate(() => { const sel = [...document.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.text.includes('攻撃時効果テスト'))); sel.value = [...sel.options].find((o) => o.text.includes('攻撃時効果テスト')).value; sel.dispatchEvent(new Event('change')); });
+    await pickFx(A); await A.click('button:has-text("着席する")'); await B.waitForTimeout(150); await pickFx(B); await B.click('button:has-text("着席する")'); await A.waitForTimeout(300);
+    const P2 = (await A.isEnabled('button:has-text("ターン終了")')) ? A : B, O2 = P2 === A ? B : A;
+    // 手札にあればコストを支払わずに召喚、なければ山札から出す
+    const putOut = async (nm) => {
+      const inHand = P2.locator(`.side.me .hand-zone .bcard:has-text("${nm}")`);
+      if (await inHand.count()) {
+        await inHand.first().click(); await P2.waitForSelector('#bmenu'); await P2.click('#bmenu button:has-text("召喚する")');
+        await P2.click('#modal button:has-text("コストを支払わずに")');
+      } else {
+        await menu(P2, '.side.me .pile >> nth=0', '山札をすべて見る');
+        await P2.click(`.pile-list .deck-row:has-text("${nm}") >> nth=0`); await P2.waitForSelector('#bmenu');
+        await P2.click('#bmenu button:has-text("バトルへ")'); await P2.waitForTimeout(150);
+        await P2.click('#modal button.btn.primary:has-text("閉じる")');
+      }
+      await P2.waitForTimeout(400);
+    };
+    await putOut('スリーアイズ・ドラゴンフライ'); await putOut('汽車男');
+    while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
+    await P2.click('button:has-text("ターン終了")'); await P2.waitForTimeout(250);
+    if (await P2.isVisible('#modal.on')) { await P2.click('#modal button.btn.primary'); await P2.waitForTimeout(250); }
+    await O2.click('button:has-text("ターン終了")'); await P2.waitForTimeout(250);
+    if (await O2.isVisible('#modal.on')) { await O2.click('#modal button.btn.primary'); await P2.waitForTimeout(250); }
+    const sh0 = await O2.locator('.side.me .shield-zone .bcard').count();
+    await menu(P2, '.side.me .battle-zone .bcard:has-text("スリーアイズ")', '攻撃する');
+    await P2.click('.side.opp .shield-zone .bcard >> nth=0'); await P2.click('.pick-bar button.btn.primary'); await P2.waitForTimeout(400);
+    check((await O2.textContent('body')).includes('攻撃する時の効果を処理しています') && await O2.locator('.side.me .shield-zone .bcard').count() === sh0,
+      'ブロッカーがいなくても、攻撃する時の効果を処理するまでブレイクしない');
+    check(await P2.isDisabled('.pending-panel button:has-text("効果の処理を待っています")'), '効果が残っている間は「ブロックへ進む」を押せない');
+    await P2.click('.effect-panel button:has-text("実行")'); await P2.waitForTimeout(200);
+    await P2.click('#modal button:has-text("使う")'); await P2.waitForTimeout(200);
+    await P2.click('#modal .pay-item:has-text("汽車男")'); await P2.click('#modal button:has-text("決定")'); await P2.waitForTimeout(300);
+    await P2.click('.effect-panel button:has-text("実行")'); await P2.waitForTimeout(300);
+    check(await P2.locator('.side.me .battle-zone .bcard:has-text("汽車男")').count() === 0 && (await P2.textContent('.side.me .battle-zone .bcard:has-text("スリーアイズ")')).includes('6000'),
+      'スリーアイズ：他のクリーチャーを墓地に置いて、パワー+2000');
+    // W・ブレイカーになったので、もう1枚選んでからブレイクへ進む
+    await P2.waitForSelector('#modal .pay-item'); await P2.click('#modal .pay-item >> nth=0'); await P2.click('#modal button:has-text("決定")'); await P2.waitForTimeout(400);
+    while (await O2.isVisible('.pending-panel button:has-text("使わない")')) { await O2.click('.pending-panel button:has-text("使わない") >> nth=0'); await P2.waitForTimeout(200); }
+    check(await O2.locator('.side.me .shield-zone .bcard').count() === sh0 - 2, 'W・ブレイカーを得たので、シールドを2枚ブレイクする');
+    check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '攻撃する時の効果の後も2人の盤面が一致');
   } catch (e) {
     console.error(e); failures++;
   }

@@ -689,3 +689,34 @@ test('相手に選んでもらう（ask）と、攻撃以外のシールドの�
   while (s.pending && s.pending.stage === 'trigger') s = r.add(O, 'trigger', { k: s.pending.broken[0], use: false });
   assert.ok(s.pending && s.pending.stage === 'resolve' && s.pending.k === bol, 'ブロックされた攻撃のバトルに戻る');
 });
+
+test('攻撃する時の効果：hold で攻撃するとブロックの前で待ち、attackGo で進む（効果で増えたブレイク数も反映）', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const bz = r.get(s, r.P, '青銅の鎧');
+  s = r.add(r.P, 'move', { k: bz.k, to: 'battle' }); s = r.add(r.P, 'end'); s = r.add(r.O, 'end');
+  const sh = s.players[r.O].shield.map((c) => c.k);
+  // 相手にブロッカーはいない：hold がなければすぐブレイクまで進むが、hold なら待つ
+  s = r.add(r.P, 'attack', { k: bz.k, target: 'player', breaks: [sh[0]], hold: true });
+  assert.strictEqual(s.pending.stage, 'attackFx');
+  assert.strictEqual(s.players[r.O].shield.length, 5, 'まだブレイクしない');
+  assert.strictEqual(r.add(r.O, 'attackGo').pending.stage, 'attackFx', '相手は進められない');
+  // 攻撃する時の効果で W・ブレイカーを得た → 2枚目を選んで進む
+  s = r.add(r.P, 'buff', { k: bz.k, power: 2000, kws: ['W・ブレイカー'] });
+  s = r.add(r.P, 'attackGo', { breaks: [sh[0], sh[1]] });
+  assert.strictEqual(s.players[r.O].shield.length, 3, '2枚ブレイク');
+  assert.ok(!s.players[r.O].shield.some((c) => c.k === sh[0] || c.k === sh[1]), '選んだシールドがブレイクされる');
+});
+
+test('攻撃する時の効果：ブロッカーがいれば attackGo の後にブロックの段階', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const bz = r.get(s, r.P, '青銅の鎧');
+  s = r.add(r.P, 'move', { k: bz.k, to: 'battle' }); s = r.add(r.P, 'end');
+  const ag = r.get(s, r.O, 'アクア・ガード');
+  s = r.add(r.O, 'move', { k: ag.k, to: 'battle' }); s = r.add(r.O, 'end');
+  s = r.add(r.P, 'attack', { k: bz.k, target: 'player', breaks: [s.players[r.O].shield[0].k], hold: true });
+  assert.strictEqual(r.add(r.O, 'block', { k: ag.k }).pending.stage, 'attackFx', '効果の処理中はブロックできない');
+  s = r.add(r.P, 'attackGo');
+  assert.strictEqual(s.pending.stage, 'block');
+});

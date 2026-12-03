@@ -56,7 +56,7 @@
   const ZONE_NAME = { deck: '山札', hand: '手札', mana: 'マナゾーン', battle: 'バトルゾーン', shield: 'シールド', grave: '墓地', reveal: '公開ゾーン' };
   const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
   /** 盤面を変える操作（1手戻すの対象） */
-  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
+  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'attackGo', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
     'revealTop', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
 
   function mulberry32(a) {
@@ -948,6 +948,20 @@
    * プレイヤーへの攻撃がブロックされなかったとき：攻撃時に選んだシールドがあればそのままブレイク、
    * シールドがなければダイレクトアタック。選んでいなければ攻撃した側が選ぶ段階（resolve）へ
    */
+  /** 攻撃の宣言（と攻撃する時の効果）の後、ブロックの段階へ進める。ブロックできるクリーチャーがいなければ、そのまま進む */
+  function toBlockStage(s, pd, aid) {
+    const atk = find(s, pd.k), dp = s.players[pd.def];
+    if (!atk || atk.zone !== 'battle') { pd.stage = 'resolve'; return; } // 効果で攻撃クリーチャーがいなくなった（パネルで終える）
+    const t = pd.target !== 'player' ? find(s, pd.target) : null;
+    if (pd.target !== 'player' && (!t || t.zone !== 'battle')) { pd.stage = 'resolve'; return; }
+    const ub = rules.unblockable(s, atk.card, t ? t.card : 'player');
+    const canBlock = dp.battle.filter((b) => canBlock_(s, atk.card, b, t ? t.card : 'player'));
+    pd.stage = canBlock.length ? 'block' : 'resolve';
+    if (!canBlock.length) {
+      s.log.push({ by: pd.by, text: ub === true ? '（このクリーチャーはブロックされない）' : `（${dp.name} はブロックできるクリーチャーがいません）` });
+      if (!t) unblockedToPlayer(s, pd, aid);
+    }
+  }
   function unblockedToPlayer(s, pd, aid) {
     const ap = s.players[pd.by], dp = s.players[pd.def];
     if (!dp.shield.length) {
@@ -1157,6 +1171,13 @@
         log(`${p.name} はブロックしない`);
         if (s.pending.target === 'player') unblockedToPlayer(s, s.pending, a.id); else s.pending.stage = 'resolve';
         return true;
+      case 'attackGo': {
+        const pd = s.pending;
+        if (!pd || pd.stage !== 'attackFx' || pd.by !== a.by) return false;
+        if (pd.target === 'player' && Array.isArray(a.breaks)) pd.breaks = a.breaks.slice(0, 10);
+        toBlockStage(s, pd, a.id);
+        return true;
+      }
       case 'cancelAttack':
         if (!s.pending || (s.pending.by !== a.by && s.pending.def !== a.by)) return false;
         s.pending = null; log(`${p.name} が攻撃の処理を中断（以降は手動で処理）`); return true;
@@ -1341,17 +1362,13 @@
         if (t) (s.attackedThisTurn ||= []).push(t.card.k);
         (s.attackersThisTurn ||= {})[a.by] = ((s.attackersThisTurn || {})[a.by] || 0) + 1;
         const oppUid = s.order.find((u) => u !== a.by);
-        // ブロックできるクリーチャーがいるか（アンタップのブロッカー。「ブロックされない」も考える）
-        const ub = rules.unblockable(s, c, t ? t.card : 'player');
-        const canBlock = opp.battle.filter((b) => canBlock_(s, c, b, t ? t.card : 'player'));
         const breaks = !t && Array.isArray(a.breaks) ? a.breaks.slice(0, 10) : null;
-        s.pending = { by: a.by, def: oppUid, k: c.k, target: a.target, stage: canBlock.length ? 'block' : 'resolve', blocker: null, broken: [], breaks };
+        s.pending = { by: a.by, def: oppUid, k: c.k, target: a.target, stage: 'attackFx', blocker: null, broken: [], breaks };
         log(t ? `${p.name} の${cn}が ${owner(t.p)} の「${name(t.card.id)}」を攻撃`
           : `${p.name} の${cn}が ${opp.name} を攻撃` + (breaks && breaks.length ? `（シールド${breaks.length}枚を狙う）` : !opp.shield.length ? '（シールドなし）' : ''), { attack: true });
-        if (!canBlock.length) {
-          log(ub === true ? '（このクリーチャーはブロックされない）' : `（${opp.name} はブロックできるクリーチャーがいません）`);
-          if (!t) unblockedToPlayer(s, s.pending, a.id);
-        }
+        // 攻撃する時の効果がある：攻撃側が処理し終える（attackGo）まで、ブロックの前で待つ
+        if (a.hold) { log('（攻撃する時の効果を処理してから、ブロックに進みます）'); return true; }
+        toBlockStage(s, s.pending, a.id);
         return true;
       }
       case 'block': {
