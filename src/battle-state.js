@@ -1013,7 +1013,7 @@
       const deck = shuffled(cards, (s.seed ^ strHash(a.by)) >>> 0);
       s.players[a.by] = {
         seat, name: String(a.name).slice(0, 20), deckName: String(a.deckName || '').slice(0, 40), unowned: !!a.unowned,
-        shield: deck.slice(0, 5), hand: deck.slice(5, 10), deck: deck.slice(10), mana: [], battle: [], grave: [], reveal: [], charged: false,
+        shield: deck.slice(0, 5).map((x) => Object.assign(x, { init: true })), hand: deck.slice(5, 10), deck: deck.slice(10), mana: [], battle: [], grave: [], reveal: [], charged: false,
       };
       s.order.push(a.by);
       log(`${s.players[a.by].name} が「${s.players[a.by].deckName}」で着席`);
@@ -1291,9 +1291,11 @@
           const info = s.infoOf(c.id);
           f.list.splice(f.idx, 1);
           const x = fresh(c);
-          if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true }); }
-          else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true }); }
-          else { p.grave.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（効果は手動で処理）`, { attack: true }); }
+          const atkF = pd.k ? find(s, pd.k) : null;
+          const ev = { cid: c.id, kind: 'S・トリガー', trig: atkF ? `「${name(atkF.card.id)}」のブレイク` : 'シールドのブレイク' };
+          if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true, ev }); }
+          else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true, ev }); }
+          else { p.grave.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（効果は手動で処理）`, { attack: true, ev }); }
         } else log(`${p.name} は${cn}のS・トリガーを使わない`);
         if (!pd.broken.length) s.pending = pd.resume || null;
         return true;
@@ -1320,7 +1322,7 @@
         if (!(f.zone === 'mana' || f.zone === 'battle')) return false;
         if (a.as === 'tt') { const why = playLock(s, s.infoOf(c.id), a.by, 'tt'); if (why) return warn(why); }
         c.tapped = !!a.v;
-        log(a.as === 'tt' ? `${p.name} が${cn}をタップしてTT能力を使った` : `${p.name} が${whose(f.p)}${cn}を${a.v ? 'タップ' : 'アンタップ'}`, a.as === 'tt' ? { attack: true } : undefined); return true;
+        log(a.as === 'tt' ? `${p.name} が${cn}をタップしてTT能力を使った` : `${p.name} が${whose(f.p)}${cn}を${a.v ? 'タップ' : 'アンタップ'}`, a.as === 'tt' ? { attack: true, ev: { cid: c.id, kind: 'TT', trig: 'タップして使った' } } : undefined); return true;
       }
       case 'reveal':
         if (f.zone !== 'hand') return false;
@@ -1371,7 +1373,7 @@
         x.under = [fresh(t.card), ...t.card.under.map(fresh)];
         x.gears = t.card.gears; x.tapped = t.card.tapped || evoEntersTapped(s); x.entered = s.turn; x.evo = true;
         t.list.splice(t.idx, 1, x);
-        log(`${p.name} が${cn}を「${name(t.card.id)}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`); return true;
+        log(`${p.name} が${cn}を「${name(t.card.id)}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: '進化', trig: `「${name(t.card.id)}」から進化` } }); return true;
       }
       case 'cross': {
         if (f.zone !== 'battle' || f.p !== a.by) return false;
@@ -1382,7 +1384,7 @@
         f.list.splice(f.idx, 1);
         const g = fresh(c); g.tapped = c.tapped;
         t.card.gears.push(g);
-        log(`${p.name} が${cn}を「${name(t.card.id)}」にクロス${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`); return true;
+        log(`${p.name} が${cn}を「${name(t.card.id)}」にクロス${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: 'クロス', trig: `「${name(t.card.id)}」にクロス` } }); return true;
       }
       case 'uncross': {
         if (!f.parent || f.sub !== 'gears') return false;
@@ -1477,7 +1479,9 @@
         const replNote = repl ? `（「${repl.by}」の効果で墓地に置くかわりに${{ hand: '手札に戻した', mana: 'マナゾーンに置いた', shield: 'シールドに加えた', deck: '山札に戻してシャッフル' }[to]}）` : '';
         // フェアリー・ギフト：次に召喚するクリーチャー1体のコスト軽減は、召喚したら使い切る
         if (a.as === 'summon') { const i = (s.playerFx || []).findIndex((x) => x.uid === a.by && x.kind === 'discount' && s.turn <= x.until); if (i >= 0) s.playerFx.splice(i, 1); }
-        log(`${p.name} が${verb}${replNote}${extra}${paid.length ? `（マナ${paid.length}枚をタップ）` : a.as === 'summon' || a.as === 'cast' || a.as === 'generate' ? '（コストを支払わずに）' : ''}`); return true;
+        const played = { summon: '召喚', cast: '呪文', generate: 'ジェネレート' }[a.as];
+        log(`${p.name} が${verb}${replNote}${extra}${paid.length ? `（マナ${paid.length}枚をタップ）` : a.as === 'summon' || a.as === 'cast' || a.as === 'generate' ? '（コストを支払わずに）' : ''}`,
+          played ? { ev: { cid: c.id, kind: played, trig: paid.length ? `マナ${paid.length}枚で${a.as === 'cast' ? '唱えた' : played}` : 'コストを支払わずに' } } : undefined); return true;
       }
       default: return false;
     }

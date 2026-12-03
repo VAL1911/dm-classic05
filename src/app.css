@@ -338,3 +338,107 @@ body.duel .app > p.note{display:none}
 .duel-wrap .board > .pick-bar{position:static;transform:none;width:auto;margin:0;box-shadow:none;flex:none;padding:6px 10px}
 .duel-wrap .board > .pick-bar .row{flex-wrap:nowrap}
 .duel-wrap .board > .pick-bar .btn{white-space:nowrap}
+/* ===== 対戦画面 v2：左の情報欄・中央の4ゾーン・右の山札墓地（96px） ===== */
+.duel-wrap .side.duel-side{display:grid;grid-template-columns:150px minmax(0,1fr) 96px;gap:8px;padding:6px 8px;overflow:hidden}
+.duel-wrap .side.duel-side.info-folded{grid-template-columns:24px minmax(0,1fr) 96px}
+.duel-side .side-main{display:flex;flex-direction:column;gap:4px;min-width:0;min-height:0}
+.duel-side .battle-zone{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
+.duel-side .battle-zone .zone-cards{flex:1;align-items:center;align-content:center;min-height:76px}
+.side-info{display:flex;flex-direction:column;gap:5px;min-width:0;padding:2px}
+.side-info .info-name{display:flex;align-items:flex-start;gap:4px}
+.side-info .info-name b{flex:1;min-width:0;word-break:break-all}
+.side-info.active .info-name b{color:var(--accent)}
+.side-info .note{font-size:12px;line-height:1.4}
+.side-info .info-chips{display:flex;flex-wrap:wrap;gap:4px}
+.side-info .info-chips .chip{font-size:11px;padding:0 7px}
+.side-info .info-count{margin-top:auto;font-size:11px;color:var(--muted)}
+.side-info.folded{align-items:center;gap:8px;padding:2px 0}
+.fold-btn{flex:none;width:24px;height:24px;padding:0;background:var(--panel2);border:1px solid var(--line);border-radius:6px;color:var(--muted);font-size:11px;cursor:pointer}
+.fold-btn:hover{border-color:#5a6a95;color:var(--text)}
+.v-name{writing-mode:vertical-rl;font-size:12px;font-weight:700;letter-spacing:2px}
+.v-name.active{color:var(--accent)}
+/* 手札・シールドは中央揃え。入りきらなければカードの幅を縮める */
+.duel-wrap .fit .zone-cards{flex-wrap:nowrap;justify-content:center}
+.duel-wrap .fit .bcard:not(.back){flex:0 1 94px;width:auto;min-width:30px}
+.duel-wrap .fit .bcard .bc-name{overflow:hidden;word-break:break-all}
+.duel-wrap .shield-zone.fit{padding:5px 8px}
+.duel-wrap .shield-zone.fit .bcard.back{flex:0 1 48px;width:auto;min-width:18px;min-height:58px;font-size:13px;font-weight:700}
+.duel-wrap .hand-zone.opp.fit .bcard.back{flex:0 1 22px;width:auto;min-width:6px;min-height:30px}
+.bcard.back.added{border:2px solid #f2b544;color:#ffd23f;box-shadow:0 0 8px rgba(242,181,68,.55);background:repeating-linear-gradient(45deg,#3a3220,#3a3220 6px,#2a2416 6px,#2a2416 12px)}
+/* カードの種類の形：呪文＝角の大きく丸い形、クロスギア＝四隅を斜めに落とした形 */
+.bcard.k-sp{border-radius:16px;border:1px solid var(--civ);border-image:none;background:radial-gradient(circle at 50% 30%,#2c3856,#1b2335 75%);padding:4px 8px}
+.bcard.k-xg{border-radius:0;clip-path:polygon(9px 0,calc(100% - 9px) 0,100% 9px,100% calc(100% - 9px),calc(100% - 9px) 100%,9px 100%,0 calc(100% - 9px),0 9px);background:#262f45}
+.bcard .badge{display:inline-flex;align-items:center;gap:2px;font-size:9px;font-weight:700;border-radius:4px;padding:0 3px;line-height:14px}
+.bcard .blocker-b{color:#8fd3ff;background:rgba(61,143,224,.18);border:1px solid #3d8fe0;order:-1}
+.bcard .gear-b{color:#ffcf8a;background:rgba(224,140,61,.16);border:1px solid #c07a35}
+.bcard .spell-b{color:#0d1118;background:var(--civ)}
+.duel-wrap .bcard .bc-bottom{flex-direction:column;align-items:flex-end;gap:2px}
+.duel-wrap .bcard .pw{color:#e7ecf5;font-weight:700;background:#0f1420;border-radius:4px;padding:0 4px;line-height:15px}
+.duel-wrap .bcard .pw:empty{display:none}
+.bcard .sick{font-size:9px;color:#c9d3e6;background:#2b3650;border-radius:3px;padding:0 3px;white-space:nowrap}
+/* 攻撃できるクリーチャー：上の辺に黄色の帯 */
+.bcard.can-atk{box-shadow:inset 0 3px 0 #f2b544}
+/* 手札：いまのマナで使えるカードを光らせる */
+.bcard.playable{box-shadow:0 0 0 1px #f2b544,0 0 8px rgba(242,181,68,.45)}
+.bcard.unplayable{opacity:.55}
+.bcard.sel{outline:2px solid #8fd3ff;outline-offset:1px}
+.bcard.flash{animation:cardFlash 3s ease-out both}
+@keyframes cardFlash{0%,40%{box-shadow:0 0 0 3px #ff7a59,0 0 16px rgba(255,122,89,.85)}100%{box-shadow:0 0 0 0 rgba(255,122,89,0)}}
+/* クロス：クリーチャーとクロスギアを枠で囲んで線でつなぐ */
+.xgroup{position:relative;display:flex;align-items:center;border:1px solid #b08a3a;border-radius:9px;padding:3px;background:rgba(242,181,68,.06)}
+.xgroup:hover{border-color:#ffd23f;box-shadow:0 0 10px rgba(242,181,68,.5)}
+.xg-tag{position:absolute;top:-8px;left:8px;font-size:9px;font-weight:700;color:#1b1404;background:#f2b544;border-radius:4px;padding:0 4px;line-height:13px;z-index:1}
+.xg-link{position:relative;width:16px;display:flex;align-items:center;justify-content:center;align-self:stretch}
+.xg-link::before{content:"";position:absolute;left:0;right:0;top:50%;height:2px;background:#f2b544}
+.xg-link i{position:relative;width:14px;height:14px;border-radius:50%;background:#f2b544;color:#1b1404;font-size:9px;font-style:normal;font-weight:700;display:grid;place-items:center}
+/* マナ：文明の色の小さな札。押すと一覧 */
+.mana-zone.compact{cursor:pointer}
+.mana-zone.compact:hover{border-color:#5a6a95;background:rgba(255,255,255,.04)}
+.mana-zone.compact .zone-label{display:flex;align-items:center;gap:8px}
+.mana-zone.compact .civ-sum{color:#c9d3e6}
+.mana-zone.compact .list-hint{margin-left:auto;font-size:10px}
+.mana-tiles{display:flex;flex-wrap:wrap;gap:4px}
+.mana-tile{box-sizing:border-box;width:24px;height:32px;border-radius:4px;border:1px solid rgba(255,255,255,.18);background:var(--civ);color:#0d1118;font-size:11px;font-weight:700;display:grid;place-items:center}
+.mana-tile.multi{background:linear-gradient(135deg,var(--civ) 50%,var(--civ2) 50%)}
+.mana-tile.tapped{transform:rotate(8deg);opacity:.62}
+/* 手動操作の欄 */
+.manual-box{margin-top:4px;border:1px dashed #3a4766;border-radius:8px;padding:4px;display:flex;flex-direction:column;gap:4px}
+.manual-toggle{background:none;border:0;color:var(--muted);font:inherit;font-size:11px;text-align:left;padding:2px;cursor:pointer}
+.manual-toggle:hover{color:var(--text)}
+.piles.with-controls .manual-box .btn{font-size:11px;padding:3px 4px}
+/* ターン表示：ステップ・相手の状況 */
+.step-chip{font-size:12px;font-weight:700;color:#1b1404;background:#f2b544;border-radius:999px;padding:1px 10px;letter-spacing:0}
+.board-mid.theirs .step-chip{background:#ffb4a3}
+.opp-status{font-size:12px;font-weight:400;color:#c9d3e6;letter-spacing:0}
+/* 右の欄：上＝カード詳細／直前の発動、下＝ログ */
+.duel-side-panel .side-detail{flex:0 0 52%;display:flex;flex-direction:column;min-height:0;background:#131a29;border:1px solid var(--line);border-radius:8px;padding:4px 8px 8px;margin-bottom:6px}
+.side-tabs{display:flex;border-bottom:1px solid var(--line);margin-bottom:6px}
+.side-tab{flex:1;background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:inherit;font-size:12px;padding:6px 2px;cursor:pointer}
+.side-tab.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:700}
+.badge-n{margin-left:4px;background:#e0533d;color:#fff;border-radius:999px;font-size:10px;padding:0 5px}
+.side-body2{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.cd{display:flex;flex-direction:column;gap:6px}
+.cd-head{display:flex;align-items:center;gap:6px}
+.cd-head .cost{display:inline-grid;place-items:center;min-width:22px;height:22px;border-radius:50%;background:var(--civ);color:#0d1118;font-size:12px;font-weight:700}
+.cd-head b{font-size:15px;line-height:1.25}
+.cd-ruby{font-size:11px;color:#c9b56a}
+.cd-chips{display:flex;flex-wrap:wrap;gap:4px}
+.cd-chips .chip{font-size:11px;padding:0 7px}
+.cd-text{background:var(--panel2);border-radius:8px;padding:6px 10px;font-size:12px;line-height:1.6}
+.cd-text p{margin:2px 0}
+.cd-where{font-size:11px}
+.ev-item{display:flex;flex-direction:column;gap:3px;text-align:left;font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--civ);border-radius:7px;padding:6px 8px;cursor:pointer}
+.ev-item:hover{border-color:#5a6a95}
+.ev-item.latest{background:#232c42;border-color:#4a5878;border-left-color:var(--civ)}
+.ev-top{display:flex;align-items:center;gap:5px;font-size:12px}
+.ev-kind{font-size:10px;font-weight:700;color:#0d1118;background:var(--civ);border-radius:4px;padding:0 5px;line-height:15px;white-space:nowrap}
+.ev-who{font-size:10px;color:var(--muted);white-space:nowrap}
+.ev-eff{font-size:12px;color:#c9d3e6;line-height:1.5}
+.ev-res{font-size:11px}
+.ev-res.mine{color:#9be3ad}.ev-res.theirs{color:#ff9d8a}
+.ev-table{display:grid;grid-template-columns:52px minmax(0,1fr);gap:3px 6px;font-size:12px;background:#1a2232;border-radius:6px;padding:6px 8px}
+.ev-table .k{color:var(--muted);font-size:11px}
+.link-btn{align-self:flex-start;background:none;border:0;color:var(--muted);font:inherit;font-size:11px;padding:0;cursor:pointer}
+.link-btn:hover{color:var(--text)}
+.log-title{font-size:11px;color:var(--muted);font-weight:700;margin-bottom:2px}
+.duel-side-panel .battle-log{flex:1;min-height:0;max-height:none;margin-bottom:6px}

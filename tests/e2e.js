@@ -83,15 +83,15 @@ function serve() {
     // 召喚（コストを支払わずに）→ 次のターンに攻撃してシールドを選ぶ
     await menu(P, '.side.me .pile >> nth=0', '山札をすべて見る');
     check(await P.locator('.pile-list .deck-row button').count() === 0, '山札の一覧には操作ボタンを並べない（カードを押して選ぶ）');
-    const mana0 = await P.locator('.side.me .mana-zone .bcard').count();
+    const mana0 = await P.locator('.side.me .mana-zone .mana-tile').count();
     await P.click('.pile-list .deck-row:has-text("青銅の鎧") >> nth=0'); await P.waitForSelector('#bmenu');
     await P.click('#bmenu button:has-text("バトルへ")'); await P.waitForTimeout(150);
     await P.click('#modal button.btn.primary:has-text("閉じる")');
-    const manaOK = async () => (await P.locator('.side.me .mana-zone .bcard').count()) === mana0 + 1;
+    const manaOK = async () => (await P.locator('.side.me .mana-zone .mana-tile').count()) === mana0 + 1;
     for (let i = 0; i < 30 && !(await manaOK()); i++) await P.waitForTimeout(100);
     check(await P.locator('.side.me .battle-zone .bcard').count() === 1, '山札からバトルゾーンへ出せる');
     const ok = (await manaOK()) && !(await P.isVisible('.effect-panel'));
-    if (!ok) console.log('  マナ', await P.locator('.side.me .mana-zone .bcard').count(), '期待', mana0 + 1, 'パネル', await P.isVisible('.effect-panel') ? await P.textContent('.effect-panel') : 'なし', 'モーダル', await P.isVisible('#modal.on'));
+    if (!ok) console.log('  マナ', await P.locator('.side.me .mana-zone .mana-tile').count(), '期待', mana0 + 1, 'パネル', await P.isVisible('.effect-panel') ? await P.textContent('.effect-panel') : 'なし', 'モーダル', await P.isVisible('#modal.on'));
     check(ok, '選ぶもののない効果（青銅の鎧）は出した時点ですぐ処理される');
     // 一時効果を手動で付ける（このターンだけ）
     const pw0 = await P.textContent('.side.me .battle-zone .bcard .bc-bottom');
@@ -106,6 +106,9 @@ function serve() {
     await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(300);
     check((await P.textContent('.turnend-note')).includes('エグゼドライブ'), 'ターンの終わりに処理するものがターン終了ボタンの近くに出る');
     await P.click('button:has-text("ターン終了")'); await P.waitForTimeout(200);
+    check((await P.textContent('#modal')).includes('マナチャージをしていません'), 'ターン終了の前に、マナチャージしていないことを確認する');
+    await P.click('#modal button.btn.primary:has-text("ターン終了")'); await P.waitForTimeout(200);
+    await P.evaluate(() => localStorage.setItem('dm-endturn-confirm', 'off')); // 以降は確認を出さない
     check((await P.textContent('#modal')).includes('ターンの終わりの処理') && (await P.textContent('#modal')).includes('手札に戻す'), 'ターン終了でターンの終わりの処理の一覧が出る');
     await P.click('#modal button:has-text("処理してターン終了")'); await P.waitForTimeout(500);
     check(!(await P.textContent('.side.me .battle-zone')).includes('エグゼドライブ') && (await P.textContent('.side.me .hand-zone')).includes('エグゼドライブ') && await O.isEnabled('button:has-text("ターン終了")'), 'ターンの終わりにエグゼドライブが手札に戻り、ターンが渡る');
@@ -117,13 +120,15 @@ function serve() {
     await P.click('.pick-bar button.btn.primary'); await P.waitForTimeout(300);
     if (await O.isVisible('.pending-panel button:has-text("ブロックしない")')) { await O.click('.pending-panel button:has-text("ブロックしない")'); await P.waitForTimeout(300); }
     while (await O.isVisible('.pending-panel button:has-text("使わない")')) { await O.click('.pending-panel button:has-text("使わない") >> nth=0'); await P.waitForTimeout(200); }
-    check((await O.textContent('.side.me .shield-zone .zone-label')).includes(String(5 - need)), `攻撃で選んだシールド${need}枚がブレイクされる`);
+    check(await O.locator('.side.me .shield-zone .bcard').count() === 5 - need, `攻撃で選んだシールド${need}枚がブレイクされる`);
     // 1手戻す・投了・再戦
+    check(!(await P.isVisible('button:has-text("ドロー")')), 'ドロー・1手戻すは「手動操作」の欄にしまってある');
+    await P.click('.manual-toggle'); await P.waitForTimeout(100);
     await P.click('button:has-text("ドロー")'); await P.waitForTimeout(200);
     const hand = await P.textContent('.side.me .hand-zone .zone-label');
     await P.click('button:has-text("1手戻す")'); await P.waitForTimeout(200);
     check(await P.textContent('.side.me .hand-zone .zone-label') !== hand, '1手戻すでドローを取り消せる');
-    await O.click('button:has-text("投了")'); await O.click('#modal button:has-text("投了する")'); await P.waitForTimeout(250);
+    await O.click('.log-head button:has-text("メニュー")'); await O.click('#bmenu button:has-text("投了")'); await O.click('#modal button:has-text("投了する")'); await P.waitForTimeout(250);
     check(await P.isVisible('.result-panel'), '投了で結果が出る');
     await P.click('.result-panel button:has-text("再戦する")'); await P.waitForTimeout(150);
     await O.click('.result-panel button:has-text("再戦する")'); await P.waitForTimeout(250);
