@@ -1290,13 +1290,34 @@
     clearTimeout(bt.flashTimer);
     bt.flashTimer = setTimeout(() => { if (ui.tab === 'battle' && bt.room) render(); }, FLASH_MS + 60);
   }
+  /** 「他のクリーチャーがバトルゾーンに出た時」：出たクリーチャー（k）を見て、バトルゾーンにあるカードの能力を誘発させる */
+  function otherEnterHints(k) {
+    const s = bt.state, f = DMBattle.find(s, k);
+    if (!f || f.zone !== 'battle' || !R.isCreature(card(f.card.id))) return;
+    for (const u of s.order) for (const b of s.players[u].battle) {
+      for (const l of DMEffects.classifyCard(card(b.id)).lines) {
+        if (l.kind !== 'ability' || l.timing !== 'otherEnter') continue;
+        const t = l.text;
+        if (b.k === k && !/このクリーチャーまたは/.test(t)) continue; // 自分自身が出た時は「このクリーチャーまたは〜」だけ
+        if (/自分の他のクリーチャーを(?:バトルゾーンに)?出した時/.test(t) && f.p !== u) continue;
+        if (/パワーがこのクリーチャーより大きい他のクリーチャー/.test(t) && !(R.power(s, f.card) > R.power(s, b))) continue;
+        // 死皇帝ベルセバ：出たクリーチャーの持ち主がマナを選ぶ。相手のクリーチャーなら相手が選ぶので、案内だけ出す
+        if (/そのクリーチャーの持ち主は/.test(t) && f.p !== u) {
+          if (u === bt.net.uid) { bt.hints = [{ id: Math.random().toString(36).slice(2), cardId: b.id, timing: 'otherEnter', lines: [t] }, ...(bt.hints || [])].slice(0, 6); toast(`「${card(b.id).name}」：${s.players[f.p].name} が自分のマナゾーンから1枚選んで墓地に置きます`); }
+          break;
+        }
+        addHint(b.id, 'otherEnter', u, b.k);
+        break;
+      }
+    }
+  }
   function hintsFromAction(a) {
     const s = bt.state;
     const idOf = (k) => { const f = DMBattle.find(s, k); return f ? f.card.id : null; };
     const ownerOf = (k) => { const f = DMBattle.find(s, k); return f ? f.p : null; };
     if (a.t === 'move' && a.as === 'cast') addHint(idOf(a.k), 'spell', a.by, a.k);
-    else if ((a.t === 'move' && a.to === 'battle') || a.t === 'evolve') addHint(idOf(a.k), 'enter', ownerOf(a.k), a.k);
-    if (a.t === 'trigger' && a.use) { const id = idOf(a.k); if (id) addHint(id, card(id).type === '呪文' ? 'spell' : 'enter', a.by, a.k); }
+    else if ((a.t === 'move' && a.to === 'battle') || a.t === 'evolve') { addHint(idOf(a.k), 'enter', ownerOf(a.k), a.k); otherEnterHints(a.k); }
+    if (a.t === 'trigger' && a.use) { const id = idOf(a.k); if (id) { addHint(id, card(id).type === '呪文' ? 'spell' : 'enter', a.by, a.k); if (card(id).type !== '呪文') otherEnterHints(a.k); } }
     if (a.t === 'attack') {
       bt.lastAttack = { k: a.k, by: a.by };
       const hintsBefore = (bt.hints || []).map((x) => x.id).join();
@@ -1623,7 +1644,7 @@
   // ---------- 効果の自動処理（呪文・バトルゾーンに出た時） ----------
   // 自分のカードの能力のうち、src/effects.js で「自動化しやすい」と分類した行を処理待ちに積み、テキスト順に実行する。
   // 実行は既存の手動操作（move・draw・tap など）を送るだけなので、盤面の計算は変わらない。
-  const AUTO_TIMINGS = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
+  const AUTO_TIMINGS = new Set(['spell', 'enter', 'otherEnter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
   const autoOn = () => localStorage.getItem('dm-auto-effects') !== 'off';
   const CIV_RE = /(光|水|闇|火|自然)の(?:クリーチャー|カード|呪文)/;
 

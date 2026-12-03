@@ -28,7 +28,7 @@ const $ = () => ({ replaceChildren: noop, classList: { add: noop } });
 eval(src.slice(from, to).replace(/^ {2}(const|let) /gm, '  var ').replace('function buffCondOK(', 'function buffCondOK_(') + '\nvar buffCondOK = () => true;');
 
 // ---- 1行ずつ分類する ----
-const AUTO = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
+const AUTO = new Set(['spell', 'enter', 'otherEnter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
 const rows = [];
 for (const c of cards) {
   const lines = E.classifyCard(c).lines.filter((l) => l.kind === 'ability');

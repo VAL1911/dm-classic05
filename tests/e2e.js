@@ -148,7 +148,7 @@ function serve() {
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
 
     // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
-    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-16-049': 4, 'DM-09-009': 4, 'DM-01-094': 4, 'DM-01-099': 4, 'DM-01-020': 4 };
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-16-049': 4, 'DM-09-009': 4, 'DM-01-094': 4, 'DM-01-099': 4, 'DM-12-017': 4 };
     for (const pg of [A, B]) {
       await pg.evaluate((cards) => {
         const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
@@ -177,7 +177,11 @@ function serve() {
       }
       await P2.waitForTimeout(400);
     };
-    await putOut('スリーアイズ・ドラゴンフライ'); await putOut('汽車男');
+    await putOut('独神兵ローンスピナー');
+    while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
+    await putOut('スリーアイズ・ドラゴンフライ');
+    check(await P2.locator('.side.me .battle-zone .bcard.tapped:has-text("ローンスピナー")').count() === 1, '他のクリーチャーが出た時の効果（ローンスピナー：このクリーチャーをタップする）が自動で処理される');
+    await putOut('汽車男');
     while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
     await P2.click('button:has-text("ターン終了")'); await P2.waitForTimeout(250);
     if (await P2.isVisible('#modal.on')) { await P2.click('#modal button.btn.primary'); await P2.waitForTimeout(250); }
