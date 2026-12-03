@@ -720,3 +720,28 @@ test('攻撃する時の効果：ブロッカーがいれば attackGo の後に�
   s = r.add(r.P, 'attackGo');
   assert.strictEqual(s.pending.stage, 'block');
 });
+
+// ---- 常在の能力（ほかのカードへの効果・条件つき・クロスされていないクロスギア） ----
+/** 名前のカードをすぐバトルゾーンに出せる部屋（山札・手札・シールドから探す） */
+function stRoom(names) {
+  const r = room(names);
+  let st = r.R();
+  const put = (u, nm) => { const c = [...st.players[u].deck, ...st.players[u].hand, ...st.players[u].shield].find((x) => byId[x.id].name === nm); st = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  return { add: (...a) => (st = r.add(...a)), P: r.P, O: r.O, put, S: () => st, card: (k) => B.find(st, k).card };
+}
+const ST1 = ['黒神龍ザンジバル','古の羅漢バグレン','銀河の守護者グラン・シリス','ガルベリアス・ドラゴン','神滅竜騎ガルザーク','ミラフォース・ドラゴン','バーンメルト・リザード','光器メラーニヤ','イモータル・ブレード','スカイ・ジェット'];
+const ST2 = ['ノーブル・エンフォーサー','爆炎料理人メタルコック','剛力の腕甲','青銅の鎧','ボルシャック・ドラゴン','汽車男','トリック・クラッカー','バーンメルト・リザード','陽炎の守護者ブルー・メルキス','クリスタル・ランサー'];
+const SR = B.rules;
+test('常在：ザンジバル', () => { const r = stRoom(ST1); const z = r.put(r.P, '黒神龍ザンジバル'); const t = r.put(r.O, '光器メラーニヤ'); r.add(r.O, 'tap', { k: t, v: true }); assert.strictEqual(SR.power(r.S(), r.card(t)), 4000); });
+test('常在：バグレン', () => { const r = stRoom(ST1); r.put(r.P, '古の羅漢バグレン'); const t = r.put(r.O, '光器メラーニヤ'); r.add(r.O, 'tap', { k: t, v: true }); assert.strictEqual(SR.power(r.S(), r.card(t)), 5000); });
+test('常在：グラン・シリス', () => { const r = stRoom(ST1); r.put(r.P, '銀河の守護者グラン・シリス'); const c = r.put(r.P, '光器メラーニヤ'); const g = r.put(r.P, 'スカイ・ジェット'); r.add(r.P, 'cross', { k: g, onto: c }); assert.strictEqual(SR.power(r.S(), r.card(c)), 7000); });
+test('常在：ガルベリアス', () => { const r = stRoom(ST1); const g = r.put(r.P, 'ガルベリアス・ドラゴン'); assert.ok(!SR.slayer(r.S(), r.card(g))); r.put(r.O, '黒神龍ザンジバル'); assert.ok(SR.slayer(r.S(), r.card(g))); });
+test('常在：ガルザーク', () => { const r = stRoom(ST1); const g = r.put(r.P, '神滅竜騎ガルザーク'); assert.strictEqual(SR.breakers(r.S(), r.card(g)), 2); r.put(r.P, 'ミラフォース・ドラゴン'); assert.strictEqual(SR.breakers(r.S(), r.card(g)), 3); assert.strictEqual(SR.power(r.S(), r.card(g), true), 12000); });
+test('常在：ミラフォース', () => { const r = stRoom(ST1); r.put(r.P, 'ミラフォース・ドラゴン'); const c = r.put(r.P, '光器メラーニヤ'); assert.strictEqual(SR.power(r.S(), r.card(c), true), 10000); const d = r.put(r.P, 'ガルベリアス・ドラゴン'); assert.strictEqual(SR.power(r.S(), r.card(d), true), 7000); });
+test('常在：バーンメルト', () => { const r = stRoom(ST2); r.put(r.P, 'バーンメルト・リザード'); const c = r.put(r.P, '青銅の鎧'), ss = r.put(r.P, 'トリック・クラッカー'); assert.ok(SR.sick(r.S(), r.card(c)), 'SSなしは召喚酔い'); assert.ok(!SR.sick(r.S(), r.card(ss)), 'SSを持つクリーチャーはスピードアタッカー'); });
+test('常在：メラーニヤ', () => { const r = stRoom(ST1); r.put(r.P, '光器メラーニヤ'); const c = r.put(r.P, 'ガルベリアス・ドラゴン'); assert.ok(!SR.blocker(r.S(), r.card(c))); for (const x of r.S().players[r.P].shield.slice()) r.add(r.P, 'move', { k: x.k, to: 'grave' }); assert.ok(SR.blocker(r.S(), r.card(c))); });
+test('常在：イモータル・ブレード', () => { const r = stRoom(ST1); r.put(r.P, 'イモータル・ブレード'); const c = r.put(r.O, '光器メラーニヤ'); assert.ok(SR.slayer(r.S(), r.card(c))); });
+test('常在：スカイ・ジェット', () => { const r = stRoom(ST1); r.put(r.P, 'スカイ・ジェット'); const c = r.put(r.O, '光器メラーニヤ'); assert.ok(!SR.sick(r.S(), r.card(c))); });
+test('常在：ノーブル', () => { const r = stRoom(ST2); r.put(r.P, 'ノーブル・エンフォーサー'); const c = r.put(r.O, '青銅の鎧'); assert.ok(SR.cantAttack(r.S(), r.card(c))); });
+test('常在：メタルコック', () => { const r = stRoom(ST2); r.put(r.P, '爆炎料理人メタルコック'); const a = r.put(r.P, '汽車男'); const t = r.put(r.O, '陽炎の守護者ブルー・メルキス'); assert.ok(SR.canAttackUntapped(r.S(), r.card(a), r.card(t))); });
+test('常在：剛力の腕甲', () => { const r = stRoom(ST2); const c = r.put(r.P, '剛力の腕甲'); assert.strictEqual(SR.power(r.S(), r.card(c)), 2000); r.put(r.O, 'クリスタル・ランサー'); assert.strictEqual(SR.power(r.S(), r.card(c)), 5000); });
