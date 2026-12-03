@@ -515,3 +515,23 @@ test('ターンのはじめのアンタップを止める効果：クスダル�
   s = r.add(P, 'end');
   assert.strictEqual(card(ot).tapped, true, 'ルナ・フォートレスがいるとクリーチャーはアンタップされない');
 });
+
+test('次の自分のターンのはじめまで：攻撃されない文明・手札をマナに置けない', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm) => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  const bol = put(O, 'ボルシャック・ドラゴン'), br = put(O, '青銅の鎧');
+  s = r.add(P, 'playerFx', { kind: 'protect', target: P, civ: '火', until: s.turn + 1 });
+  s = r.add(P, 'playerFx', { kind: 'noCharge', target: O, until: s.turn + 1 });
+  s = r.add(P, 'end');
+  assert.ok(B.rules.protectedFrom(s, B.find(s, bol).card, P), '火のボルシャックは攻撃できない');
+  assert.strictEqual(B.rules.protectedFrom(s, B.find(s, br).card, P), null, '自然の青銅の鎧は攻撃できる');
+  const before = JSON.stringify(s.players[O].mana);
+  const h = s.players[O].hand[0];
+  s = r.add(O, 'charge', { k: h.k });
+  assert.strictEqual(JSON.stringify(s.players[O].mana), before, 'マナチャージできない');
+  s = r.add(O, 'end');
+  assert.strictEqual(B.rules.protectedFrom(s, B.find(s, bol).card, P), null, '自分のターンが来たら消える');
+  assert.strictEqual(B.rules.playerFxOf(s, O, 'noCharge').length, 0);
+});

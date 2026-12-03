@@ -447,6 +447,9 @@
     return { killA, killD, notes };
   }
 
+  /** プレイヤーにかかっている効果（kind で絞る） */
+  const playerFxOf = (s, uid, kind) => (s.playerFx || []).filter((x) => x.uid === uid && x.kind === kind && s.turn <= x.until);
+
   const rules = {
     speedAttacker: (info) => has(info, kw('スピードアタッカー')),
     blocker: (s, c) => has(s.infoOf(c.id), kw('ブロッカー')) || gearInfos(s, c).some((g) => has(g, /「ブロッカー」を得る/)) || staticKeyword(s, c, 'ブロッカー'),
@@ -505,7 +508,13 @@
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
-    mustAttack, canAttackCreature, forcedTargets, battleKills,
+    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf,
+    /** attacker がプレイヤー target を攻撃できないようにする効果（調和と繁栄の罠）。あれば理由の文 */
+    protectedFrom: (s, attacker, target) => {
+      const ai = s.infoOf(attacker.id);
+      const x = ai && playerFxOf(s, target, 'protect').find((y) => ai.civ.includes(y.civ));
+      return x ? `${s.players[target].name}は${x.civ}のクリーチャーに攻撃されない${x.src ? `（「${s.nameOf(x.src)}」）` : ''}` : null;
+    },
     /** 「相手のクリーチャーが攻撃する時、このクリーチャーは可能であればブロックする」 */
     mustBlock: (s, c) => has(s.infoOf(c.id), /^相手のクリーチャーが攻撃する時、このクリーチャーは可能(?:であれば|なら)ブロックする/),
     /** 「このクリーチャーはすべてのバトルに勝つ」 */
@@ -545,7 +554,7 @@
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
       game: 1, results: [], rematch: [] };
   }
 
@@ -713,7 +722,7 @@
     s.results.push({ game: s.game, winner: w ? w.name : '?', winnerUid: s.winner });
     s.seed = (s.seed ^ strHash(a.id)) >>> 0;
     s.game++;
-    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], exReady: null, rematch: [] });
+    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], exReady: null, rematch: [] });
     s.log.push({ at: a.at, text: `── 第${s.game}戦 ──　2人ともデッキを選んで着席してください`, game: s.game, turn: 0, sep: true });
   }
   function applyAction(s, a) {
@@ -755,6 +764,15 @@
     const owner = (uid) => s.players[uid].name;
     const whose = (uid) => (uid === a.by ? '' : `${owner(uid)}の`);
     switch (a.t) {
+      case 'playerFx': {
+        // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
+        if (!['protect', 'noCharge'].includes(a.kind) || !s.players[a.target]) return false;
+        const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null };
+        (s.playerFx ||= []).push(x);
+        const who = s.players[x.uid].name;
+        log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：次の${p.name}のターンのはじめまで、${who}は${x.kind === 'protect' ? `${x.civ}のクリーチャーに攻撃されない` : '手札をマナゾーンに置けない'}`);
+        return true;
+      }
       case 'schedule': {
         // 「このターンの終わりに〜」の予約。kind：untap（ks）・untapOwn（civ）・untapRace（race）・toHand（ks）・destroy（ks）・pickDestroyEntered（race）・lose・note
         const KINDS = ['untap', 'untapOwn', 'untapRace', 'toHand', 'destroy', 'pickDestroyEntered', 'lose', 'note'];
@@ -1002,6 +1020,7 @@
         if (f.zone !== 'hand') return false;
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (p.charged) return warn(`${p.name} はこのターンすでにマナチャージしています`);
+        if (playerFxOf(s, a.by, 'noCharge').length) return warn(`${p.name} は効果で手札をマナゾーンに置けません`);
         f.list.splice(f.idx, 1);
         const x = fresh(c); x.tapped = isMulti(s, c.id); p.mana.push(x); p.charged = true;
         log(`${p.name} が${cn}をマナチャージ${x.tapped ? '（多色なのでタップして）' : ''}`); return true;
@@ -1022,6 +1041,8 @@
           t = find(s, a.target);
           if (!t || t.zone !== 'battle' || t.parent) return warn('攻撃先のクリーチャーが見つかりません');
         }
+        const prot = !t && rules.protectedFrom(s, c, s.order.find((u) => u !== a.by));
+        if (prot) return warn(prot);
         c.tapped = true;
         if (t) (s.attackedThisTurn ||= []).push(t.card.k);
         (s.attackersThisTurn ||= {})[a.by] = ((s.attackersThisTurn || {})[a.by] || 0) + 1;

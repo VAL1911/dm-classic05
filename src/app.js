@@ -953,8 +953,9 @@
     if (!a) return null;
     const opp = s.players[s.order.find((u) => u !== bt.net.uid)];
     const forced = R.forcedTargets(s, a.card);
-    const canPlayer = (!R.cantAttackPlayer(card(a.card.id)) || R.anyPlayer(s, a.card) > 0) && !forced.length;
-    return { canPlayer, forced, need: Math.min(R.breakers(s, a.card), opp.shield.length), breakers: R.breakers(s, a.card), opp };
+    const protect = R.protectedFrom(s, a.card, s.order.find((u) => u !== bt.net.uid));
+    const canPlayer = (!R.cantAttackPlayer(card(a.card.id)) || R.anyPlayer(s, a.card) > 0) && !forced.length && !protect;
+    return { canPlayer, forced, protect, need: Math.min(R.breakers(s, a.card), opp.shield.length), breakers: R.breakers(s, a.card), opp };
   }
   /** 攻撃先のシールドを選ぶ／外す（ブレイク数を超えたら古い選択から外す） */
   function toggleShield(k) {
@@ -1048,7 +1049,7 @@
     const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
     return s.players[me].battle.filter((c) => {
       if (card(c.id).type === 'クロスギア' || !R.mustAttack(s, c) || cantAttackReason(c)) return false;
-      const canPlayer = !R.cantAttackPlayer(card(c.id)) || R.anyPlayer(s, c) > 0;
+      const canPlayer = (!R.cantAttackPlayer(card(c.id)) || R.anyPlayer(s, c) > 0) && !R.protectedFrom(s, c, opp);
       if (R.cantAttack(s, c) || R.sick(s, c)) return canPlayer; // 一時効果で無視しているとき
       return canPlayer || s.players[opp].battle.some((t) => R.canAttackCreature(s, c, t));
     });
@@ -1521,6 +1522,10 @@
   function parseBuff(text) {
     text = String(text).replace(/｢/g, '「').replace(/｣/g, '」').replace(/（[^）]*）|\([^)]*\)/g, '');
     // 「ブロックした時、このクリーチャーのパワーは+4000される」のような誘発するパワーの増減も、そのターンの効果として扱う
+    // 「次の自分のターンが始まるまで」（フル・ディフェンサー）は、相手のターンの終わりまで続く一時効果
+    const LONG = /(?:自分の)?次の(?:自分の)?ターン(?:が始まるまで|のはじめまで)/;
+    const long = LONG.test(text);
+    if (long) text = text.replace(LONG, 'このターン');
     if (!/このターン|そのターン/.test(text) && !/(?:時|とき)、このクリーチャーのパワーは\+[0-9]+される。?$/.test(text)) return null;
     // 戦艦男：「このターンにバトルした自分の闇のクリーチャーは、バトルの後、勝っても自分の墓地に置かれる」
     let die = false;
@@ -1538,6 +1543,7 @@
     if (/攻撃することができない効果をすべて無視/.test(text)) mod.anyPlayer = 2;
     else if (/相手プレイヤーを攻撃することができる/.test(text)) mod.anyPlayer = 1;
     if (die) mod.dieAfterBattle = true;
+    if (long) mod.long = true;
     const note = [...text.matchAll(/「([^」]+)」を得る/g)].map((x) => x[1]).find((x) => !BUFF_KW.test(x) && !/ブロックされない|攻撃できる/.test(x));
     if (note) mod.note = note;
     if (!Object.keys(mod).length) return null;
@@ -1590,7 +1596,7 @@
     if (!b) return null;
     const who = b.who === 'self' ? 'このカード' : `${b.owner === 'opp' ? '相手の' : '自分の'}${b.other ? '他の' : ''}${b.spec.replace(/^バトルゾーンにある、?/, '')}クリーチャー${b.who === 'all' ? 'すべて' : `${b.n}体${b.upTo ? 'まで' : ''}`}`;
     return {
-      desc: `このターン、${who}に ${buffDesc(b.mod)}`,
+      desc: `${b.mod.long ? '次の自分のターンが始まるまで' : 'このターン'}、${who}に ${buffDesc(b.mod)}`,
       get auto() { if (b.who !== 'pick') return true; const n = buffCands(b, src.k).length; return n > 0 && !b.upTo && n <= b.n; },
       run: async () => {
         let ks;
@@ -1606,7 +1612,8 @@
           if (!ks.length) return true;
         }
         const src0 = src.k && DMBattle.find(bt.state, src.k);
-        const mod = b.mod.dieAfterBattle ? { ...b.mod, dieAfterBattle: src0 ? card(src0.card.id).name : '効果' } : b.mod;
+        const { long, ...m0 } = b.mod;
+        const mod = { ...m0, ...(m0.dieAfterBattle ? { dieAfterBattle: src0 ? card(src0.card.id).name : '効果' } : {}), ...(long ? { until: bt.state.turn + 1 } : {}) };
         send({ t: 'buff', k: ks[0], more: ks.slice(1), src: src0 ? src0.card.id : undefined, ...mod });
         return true;
       },
@@ -1827,6 +1834,16 @@
   }
   function effectPlan0(e, text, src) {
     if (e.type === 'schedule') return delayPlan(e.text, text, src);
+    if (e.type === 'playerFx') {
+      const f0 = src.k && DMBattle.find(bt.state, src.k), srcId = f0 ? f0.card.id : undefined;
+      const me = bt.net.uid, opp = bt.state.order.find((u) => u !== me);
+      if (/文明を1つ選ぶ。次の自分のターンのはじめまで、自分はその文明を持つクリーチャーに攻撃されない/.test(text)) return { desc: '文明を選び、次の自分のターンのはじめまで、その文明のクリーチャーに攻撃されない', run: async () => {
+        const civ = await askOption('攻撃されないようにする文明を選んでください', ['光', '水', '闇', '火', '自然'].map((c) => [c, c])); if (!civ) return false;
+        send({ t: 'playerFx', kind: 'protect', target: me, civ, until: bt.state.turn + 1, src: srcId }); return true; } };
+      if (/次の自分のターンのはじめまで、相手は自身の手札をマナゾーンに置けない/.test(text)) return { desc: '次の自分のターンのはじめまで、相手は手札をマナゾーンに置けない', auto: true, run: async () => {
+        send({ t: 'playerFx', kind: 'noCharge', target: opp, until: bt.state.turn + 1, src: srcId }); return true; } };
+      return null;
+    }
     if (e.type === 'noUntap') {
       // 驚愕の化身：相手のタップされているクリーチャー1体は、次の相手のターンのはじめにアンタップできない
       const tg = { owner: 'opp', tapped: true, n: 1 };
@@ -1992,13 +2009,15 @@
     const costLine = (l) => l.optional && isCostLine(l.text) && ['selfDiscard', 'manaToGrave'].includes((l.effects[0] || {}).type) && l.effects.slice(1).every((e) => BUFF_TYPES.has(e.type)) && plannable(l) && (parseBuff(l.text) || {}).who === 'self';
     const revealLine = (l) => !!parseReveal(l.text) && plannable(l);
     const raceLine = (l) => /種族を1つ選/.test(l.text) && !!racePlan(l.text, { k: srcK });
+    const fxLine = (l) => /自分はその文明を持つクリーチャーに攻撃されない|相手は自身の手札をマナゾーンに置けない/.test(l.text);
     const noUntapLine = (l) => /相手は次の自分自身のターンのはじめに、そのクリーチャーをアンタップできない/.test(l.text);
     const forceLine = (l) => l.effects.length > 0 && l.effects.every((e) => e.type === 'mustAttack') && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
-    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l))) : [];
+    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l) || fxLine(l))) : [];
     for (const l0 of auto) {
       // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
-      let l = noUntapLine(l0) ? { ...l0, effects: [{ type: 'noUntap' }] }
+      let l = fxLine(l0) ? { ...l0, effects: [{ type: 'playerFx' }] }
+        : noUntapLine(l0) ? { ...l0, effects: [{ type: 'noUntap' }] }
         : raceLine(l0) ? { ...l0, effects: [{ type: 'chooseRace' }, ...l0.effects] }
         : buffLine(l0) && !l0.effects.some((e) => BUFF_TYPES.has(e.type)) ? { ...l0, effects: [{ type: 'grantKeyword' }, ...l0.effects] } : l0;
       if (l.delayed) l = { ...l, effects: [...l.effects, { type: 'schedule', text: l.delayed }] };
@@ -2118,7 +2137,7 @@
       gear ? ['ジェネレートする（バトルゾーンへ）', () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', { as: 'generate', pay }))] : null,
       evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.length] : null,
       !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）', evo ? () => mv(c.k, 'battle') : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', { as: 'summon', pay }))] : null,
-      ['マナチャージ', () => send({ t: 'charge', k: c.k }), !myTurn || me.charged],
+      ['マナチャージ' + (R.playerFxOf(s, bt.net.uid, 'noCharge').length ? '（効果で置けない）' : ''), () => send({ t: 'charge', k: c.k }), !myTurn || me.charged || R.playerFxOf(s, bt.net.uid, 'noCharge').length > 0],
       '-',
       ['相手に見せる', () => send({ t: 'reveal', k: c.k })],
       ['マナゾーンに置く（タップして）', () => mv(c.k, 'mana', { tapped: true })],
@@ -2397,6 +2416,8 @@
       h('b', null, h('i.dot', { class: online ? 'on' : '' }), p.name, mine ? '（あなた）' : ''),
       h('span.note', null, `「${p.deckName}」`), p.unowned ? h('span.chip.warn', null, '未所持カードを含む') : null,
       s.active === uid && !s.winner ? h('span.chip', null, 'ターン中') : null,
+      ...R.playerFxOf(s, uid, 'protect').map((x) => h('span.chip', { title: '次のターンのはじめまで' + (x.src ? `（「${card(x.src).name}」）` : '') }, `🛡 ${x.civ}のクリーチャーに攻撃されない`)),
+      R.playerFxOf(s, uid, 'noCharge').length ? h('span.chip.warn', { title: '次のターンのはじめまで' }, '手札をマナに置けない') : null,
       null);
     const main = h('div.side-main', null,
       mine ? [reveal, battle, h('div.zone-pair', null, shields, mana), hand] : [hand, h('div.zone-pair', null, shields, mana), battle, reveal]);
@@ -2490,7 +2511,7 @@
         ? (ai && ai.forced.length ? `可能であれば攻撃しなければならないクリーチャーがいます：${ai.forced.map((k) => '「' + card(DMBattle.find(s, k).card.id).name + '」').join('・')}を押してください`
           : ai && ai.canPlayer
           ? (ai.need ? `攻撃先を選んでください：ブレイクするシールドを${ai.need}枚選ぶ（${ai.breakers >= 2 ? ['', '', 'W・ブレイカー', 'T・ブレイカー'][ai.breakers] || ai.breakers + '枚ブレイク' : '1枚ブレイク'}）か、相手のタップされているクリーチャーを押す` : '相手のシールドはありません：ダイレクトアタックするか、相手のタップされているクリーチャーを押す')
-          : 'このクリーチャーはプレイヤーを攻撃できません：相手のタップされているクリーチャーを押してください')
+          : ai && ai.protect ? `${ai.protect}：相手のタップされているクリーチャーを押してください` : 'このクリーチャーはプレイヤーを攻撃できません：相手のタップされているクリーチャーを押してください')
         : { evolve: '進化元にするクリーチャーを選んでください', cross: 'クロスするクリーチャーを選んでください' }[bt.pick.kind]),
       h('div.row', { style: 'gap:8px' },
         ai && ai.canPlayer ? h('button.btn.primary', { disabled: ai.need > 0 && bt.pick.shields.length !== ai.need, onclick: () => pickTarget('player') },
