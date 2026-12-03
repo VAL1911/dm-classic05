@@ -57,6 +57,8 @@ function serve() {
     await A.locator('.deck-edit .cards .card').first().click(); await A.locator('.deck-edit .cards .card').first().click();
     check((await A.textContent('.deck-side')).includes('×1'), '制限カードは2枚目を入れられない');
     await A.click('.deck-row button.mini:has-text("−")');
+    await A.fill('.deck-edit input[type=search]', 'ルビー・グラス'); await A.waitForTimeout(400);
+    check((await A.textContent('.deck-edit .cards')).includes('紅玉草'), 'カード名の読み（ルビ）でも検索できる');
     await A.fill('.deck-edit input[type=search]', ''); await A.waitForTimeout(400);
     const tiles = A.locator('.deck-edit .cards .card');
     for (let i = 0; i < 12 && (await A.textContent('.deck-side b')).trim() !== '40 / 40枚'; i++) for (let k = 0; k < 4; k++) await tiles.nth(i).click();

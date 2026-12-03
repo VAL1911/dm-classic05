@@ -113,7 +113,7 @@
     const m = $('#modal');
     const box = h('div.box', { style: civStyle(c), onclick: (e) => e.stopPropagation() },
       h('div.row', null, h('span.rar', { class: c.rarity }, RAR_NAME[c.rarity]), h('span.note', null, c.id + '　' + setLabel(c))),
-      h('h2', null, c.name),
+      h('h2', null, c.name), c.ruby ? h('div.card-ruby', null, c.ruby) : null,
       h('dl', null,
         h('dt', null, '文明'), h('dd', null, c.civ.join(' / ') + (c.civ.length > 1 ? '（多色）' : '')),
         h('dt', null, 'コスト'), h('dd', null, c.cost),
@@ -321,7 +321,7 @@
       sel('owned', '表示', [['owned', '所持カードのみ'], ['all', '未所持も表示'], ['missing', '未所持のみ'], ['dupes', '2枚以上']]),
       sel('sort', '並び順', [...SORT_OPTIONS, ['rarity', 'レアリティ順'], ['count', '所持数順'], ['name', '名前順']]),
       h('div', null, h('div.label', null, '検索（名前・種族・効果）'),
-        h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー', oninput: (e) => { f.q = e.target.value; clearTimeout(renderCollection.t); renderCollection.t = setTimeout(() => { render(); const i = $('input[type=search]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); } })),
+        h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー（読みでも探せます）', oninput: (e) => { f.q = e.target.value; clearTimeout(renderCollection.t); renderCollection.t = setTimeout(() => { render(); const i = $('input[type=search]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); } })),
     ));
     const q = f.q.trim();
     // 弾指定なし：再録は初収録の1枚にまとめる／弾指定あり：その弾の版として表示
@@ -338,7 +338,7 @@
       if (f.rarity && c.rarity !== f.rarity) return false;
       if (f.type && c.type !== f.type) return false;
       if (f.cost && (f.cost === '8+' ? c.cost < 8 : c.cost !== +f.cost)) return false;
-      if (q && !(c.name + c.races.join() + c.text.join()).includes(q)) return false;
+      if (q && !(c.name + (c.ruby || '') + c.races.join() + c.text.join()).includes(q)) return false;
       return true;
     });
     const cmp = {
@@ -707,7 +707,7 @@
       if (f.civ === 'multi' ? c.civ.length < 2 : f.civ && !c.civ.includes(f.civ)) return false;
       if (f.type && c.type !== f.type) return false;
       if (f.cost && (f.cost === '8+' ? c.cost < 8 : c.cost !== +f.cost)) return false;
-      if (q && !(c.name + c.races.join() + c.text.join()).includes(q)) return false;
+      if (q && !(c.name + (c.ruby || '') + c.races.join() + c.text.join()).includes(q)) return false;
       return true;
     }).sort(cardSorter(f.sort));
     const sortEntries = (es) => { const cmp = cardSorter(f.sort); return es.slice().sort((a, b) => cmp(a.c, b.c)); };
@@ -765,7 +765,7 @@
       sel('cost', 'コスト', [['', 'すべて'], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)]), ['8+', '8以上']]),
       sel('sort', '並び順', SORT_OPTIONS),
       h('div', null, h('div.label', null, '検索（名前・種族・効果）'),
-        h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー', 'data-keep': 'decksearch', oninput: (e) => { f.q = e.target.value; f.page = 0; clearTimeout(renderDeckEditor.t); renderDeckEditor.t = setTimeout(render, 250); } })));
+        h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー（読みでも探せます）', 'data-keep': 'decksearch', oninput: (e) => { f.q = e.target.value; f.page = 0; clearTimeout(renderDeckEditor.t); renderDeckEditor.t = setTimeout(render, 250); } })));
     const pool = h('div.panel', null, filters,
       h('div.note', { style: 'margin-bottom:8px' }, `${list.length}件　カードを押すと1枚追加。薄いカードは未所持です`),
       pager(),
@@ -950,7 +950,7 @@
     if (!c) return;
     tip.style.cssText = civStyle(c);
     tip.replaceChildren(
-      h('div.tip-head', null, h('span.cost', null, c.cost), h('b', null, c.name)),
+      h('div.tip-head', null, h('span.cost', null, c.cost), h('b', null, c.name), c.ruby ? h('span.tip-ruby', null, c.ruby) : null),
       h('div.note', null, `${c.civ.join('/')}・${c.type}${c.races.length ? '・' + c.races.join(' / ') : ''}${c.power ? '・パワー' + c.power : ''}`),
       h('div.tip-text', null, c.text.length ? c.text.map((t) => h('p', null, t)) : h('p.note', null, '（能力なし）')));
     tip.classList.add('on');
