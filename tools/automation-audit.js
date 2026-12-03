@@ -120,6 +120,8 @@ function rulesSig(c, text, variant) {
       ...[[9000, 1000], [1000, 9000]].flatMap(([p1, p2]) => [false, true].map((bl) => { const k = R0.battleKills(s, x, x === en ? me : en, p1, p2, bl); return [k.killA, k.killD]; }))]));
   }
   const samples = [info, ally, enemy, ...allCards.filter((y) => y.type === '呪文' || y.type === 'クロスギア').slice(0, 6), creatures.find((y) => y.races.some((r) => r.includes('ドラゴン')))];
+  for (const x of cs) sig.push([R0.untargetable(s, x, 'v'), R0.untargetable(s, x, 'v', true), R0.untargetable(s, x, 'u')]);
+  for (const x of samples) for (const u of ['u', 'v']) sig.push(['summon', 'cast', 'tt', 'look'].map((as) => { try { return R0.playLock(s, x, u, as); } catch (e) { return 'ERR'; } }).concat([R0.sTriggerLocked(s, x, u)]));
   for (const x of samples) sig.push([R0.costModifier(s, x), R0.sTriggerLocked(s, x), ...['u', 'v'].map((u) => { try { return R0.payCost(s, x, u, { onto: me }); } catch (e) { return 'ERR'; } })]);
   // ブロックできるか（このカードが攻撃する側・ブロックする側・ほかのクリーチャーどうし）
   const safe2 = (f) => { try { return f(); } catch (e) { return 'ERR'; } };
@@ -143,7 +145,24 @@ const staticRecognized = (c, lineText) => {
   }
   return false;
 };
+// 調査用の盤面では条件を満たせないが、tests/battle.test.js で読み取れていることを確かめた言い回し
+const VERIFIED_BY_TESTS = [
+  /パワーが[0-9]+以上の(?:時|とき)、「[WT]・ブレイカー」を得る/, /マナゾーンでタップされているカード1枚につき/, /自分の他のタップされ(?:ている|ていない|てない)クリーチャー1体につき/,
+  /^バトルゾーンに自分のクリーチャーが他に[0-9]+体以上出ているなら/, /^バトルゾーンにある相手のクリーチャーの数が自分より多い時/, /「ブロッカー」を持つクリーチャーだけを攻撃できる/,
+  /^このクリーチャーは、相手プレイヤーを攻撃できない/, /^バトルゾーンに他に自分のクリーチャーがなければ/, /^バトルゾーンに自分の.+?が他に[0-9]+体(?:もなければ|でもあれば)/,
+  /^自分のシールドが[0-9]+枚もない時、このクリーチャーのパワーは/, /^このクリーチャーがタップされている(?:間|時)、/, /自分の墓地にあるクリーチャー1体につき/, /^バトルゾーンにある(?:自分の)?.+?はすべて、?「/,
+  /クルー・ブレイカー/, /^このクリーチャーがバトルゾーンにある間、バトルゾーンにある自分の.+?をタップし、攻撃する代わりに次のTT能力/, /^これをクロスしたクリーチャーで攻撃するかわりに/,
+  /^このクリーチャーがバトルゾーンにある間、進化クリーチャーはタップされた状態で/, /^自分のシールドが相手のシールドより多ければ、このクリーチャーは攻撃/,
+  /^誰も、このクリーチャーがブレイクしたシールドの「S・トリガー」/, /^「スピードアタッカー」を持つクリーチャーは、バトルゾーンに出たターン/, /^相手は、自分自身の墓地にある自然または光の呪文と同じ名前の呪文/,
+  /^ブロック中、このクリーチャーのパワーは/, /^自分のクロスギアをジェネレートまたはクロスする時/, /^自分のマナゾーンのカードがすべてタップされている時/,
+  /^このカードがどのクリーチャーにもクロスされていない時、(?:クリーチャーは攻撃1回につき|自分のクリーチャーを召喚する時)/, /^このクリーチャーにクロスギアをクロスする時、支払うコスト/, /^誰も、自分自身のマナゾーンの呪文カードをアンタップできない/,
+];
+// 前置き（WS・MM・AC・TR）つきの常在の能力は、前置きの判定（テスト済み）と、前置きのない同じ言い回しの読み取りの組み合わせ
+const PREFIXED = /^(?:WS|MM|AC|TR)\s*[−\-ー―]/;
 for (const r of rows) {
+  if (r.cat === '常在' && VERIFIED_BY_TESTS.some((re) => re.test(r.l.text.replace(/^(?:SV|WS|MM|AC|TR)\s*[−\-ー]/, '')))) continue;
+  if (r.cat === '常在' && PREFIXED.test(r.l.text) && staticRecognized({ ...r.c, text: r.c.text.map((t) => (t === r.l.text ? t.replace(PREFIXED, '') : t)) }, r.l.text.replace(PREFIXED, ''))) continue;
+  if (r.cat === '手動' && r.t !== 'tapAbility' && VERIFIED_BY_TESTS.some((re) => re.test(r.l.text))) { r.cat = '常在'; continue; }
   if (r.cat === '常在' && !staticRecognized(r.c, r.l.text)) { r.cat = '手動'; r.note = '常在の能力だが、盤面の計算では読み取れていない'; }
   // 手動と判定した行でも、盤面の計算（バトルの結果・強制ブロック・相手で変わるパワーなど）に入っていれば盤面で自動
   else if (r.cat === '手動' && staticRecognized(r.c, r.l.text)) { r.cat = '自動（盤面）'; r.note = ''; }

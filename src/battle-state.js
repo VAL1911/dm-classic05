@@ -137,22 +137,29 @@
     let zone = 'battle', body = m ? m[3] : spec, who = m && m[1];
     const zm = spec.match(/(自分の|相手の)?(墓地|シールドゾーン|マナゾーン)にある(.+)$/);
     if (zm) { zone = { 墓地: 'grave', シールドゾーン: 'shield', マナゾーン: 'mana' }[zm[2]]; who = zm[1] || '自分の'; body = zm[3]; }
+    if (/^すべての(墓地|マナゾーン)にある/.test(spec)) { who = null; zone = /墓地/.test(spec) ? 'grave' : 'mana'; body = spec.replace(/^すべての(?:墓地|マナゾーン)にある/, ''); }
     // 「自分の手札」「相手の手札」「自分と相手のシールド」「自分のシールド」
     const hm = spec.match(/^(自分と相手の|自分の|相手の)(手札|シールド)$/);
     if (hm) { zone = hm[2] === '手札' ? 'hand' : 'shield'; who = hm[1] === '自分と相手の' ? null : hm[1]; body = 'カード'; }
+    // 「相手のマナゾーンでタップされているカード」
+    const tm = spec.match(/^(自分の|相手の|すべての)マナゾーンで(タップされている)カード$/);
+    if (tm) { zone = 'mana'; who = tm[1] === 'すべての' ? null : tm[1]; body = 'タップされているカード'; }
     const uids = who === '自分の' ? [srcUid] : who === '相手の' ? s.order.filter((u) => u !== srcUid) : s.order;
     let n = 0;
     for (const u of uids) for (const c of s.players[u][zone]) {
       if (m && m[2] && c.k === src.k) continue;
       const info = s.infoOf(c.id);
       if (!info) continue;
-      if (/タップされている/.test(body) && !c.tapped) continue;
-      const b = body.replace(/^タップされている/, '');
+      if (/^タップされ(?:ていない|てない)/.test(body)) { if (c.tapped) continue; }
+      else if (/^タップされている/.test(body) && !c.tapped) continue;
+      const b = body.replace(/^タップされ(?:ている|ていない|てない)/, '');
       if (b === 'カード') { n++; continue; }
-      const cm = b.match(/^((?:光|水|闇|火|自然)(?:と(?:光|水|闇|火|自然))*)の(クリーチャー|カード)$/);
-      if (cm) { if (cm[1].split('と').some((cv) => info.civ.includes(cv)) && (cm[2] === 'カード' || info.type.includes('クリーチャー'))) n++; continue; }
+      const nm = b.match(/^《(.+)》$/);
+      if (nm) { if (info.name === nm[1]) n++; continue; }
+      const cm = b.match(/^((?:光|水|闇|火|自然)(?:(?:と|または)(?:光|水|闇|火|自然))*)の(クリーチャー|カード)$/);
+      if (cm) { if (cm[1].split(/と|または/).some((cv) => info.civ.includes(cv)) && (cm[2] === 'カード' || info.type.includes('クリーチャー'))) n++; continue; }
       if (b === 'クリーチャー') { if (info.type.includes('クリーチャー')) n++; continue; }
-      if (info.races.includes(b)) n++;
+      if (info.races.includes(b) || (b === 'ドラゴン' && info.races.some((r) => r.includes('ドラゴン')))) n++;
     }
     return n;
   }
@@ -184,6 +191,12 @@
     if ((m = cond.match(/^バトルゾーンにタップされていない(自分の)?クリーチャーが他に([0-9]+)体でもあれば/))) return (m[1] ? cre(uid) : s.order.flatMap(cre)).filter((c) => !c.tapped && (!src || c.k !== src.k)).length >= +m[2];
     if ((m = cond.match(/^バトルゾーンに自分のクリーチャーが他に([0-9]+)体以上出ているなら/))) return cre(uid).filter((c) => !src || c.k !== src.k).length >= +m[1];
     if (/^自分のシールドが相手のシールドより多ければ/.test(cond)) return !!op && p.shield.length > op.shield.length;
+    if (/^このクリーチャーがタップされている(?:時|間)/.test(cond)) return !!src && !!src.tapped;
+    if (/^バトルゾーンに他に自分のクリーチャーがなければ/.test(cond)) return cre(uid).filter((c) => !src || c.k !== src.k).length === 0;
+    if ((m = cond.match(/^バトルゾーンに自分の(.+?)が他に([0-9]+)体(もなければ|でもあれば|以上)/))) {
+      const n = battleCards(s, uid).filter((c) => (!src || c.k !== src.k) && specMatch(s, m[1], c, uid, src, uid)).length;
+      return m[3] === 'もなければ' ? n < +m[2] : n >= +m[2];
+    }
     return null;
   }
   /**
@@ -229,9 +242,14 @@
       let m;
       // 「ブロック中、このクリーチャーのパワーは+N」：ブロックしてバトルしている間（攻撃中でない時）
       if ((m = body.match(/^ブロック中、このクリーチャーのパワーは\+([0-9]+)/))) { if (s.pending && s.pending.blocker === c.k) add += +m[1]; continue; }
-      if ((m = body.match(/^(攻撃中、)?このクリーチャーのパワー(?:は|を)、(.+?)1(?:体|枚)につき\+([0-9]+)/))) {
+      // 「文明1つにつき」：自分のマナゾーンのカードの文明の数（エリクシア）・バトルゾーンにある文明の数（地脈の超人）
+      if ((m = body.match(/^このクリーチャーのパワーは、(自分のマナゾーンにあるカードの|バトルゾーンにある)文明1つにつき\+([0-9]+)/))) {
+        const cards = /マナ/.test(m[1]) ? s.players[uid].mana : s.order.flatMap((u) => s.players[u].battle);
+        add += new Set(cards.flatMap((x) => (s.infoOf(x.id) || { civ: [] }).civ)).size * +m[2]; continue;
+      }
+      if ((m = body.match(/^(攻撃中、)?このクリーチャーのパワー(?:は|を)、?(.+?)1(?:体|枚)につき、?([+\-−])([0-9]+)/))) {
         if (m[1] && !attacking) continue;
-        add += countSpec(s, m[2], uid, c) * +m[3]; continue;
+        add += countSpec(s, m[2], uid, c) * (m[3] === '+' ? 1 : -1) * +m[4]; continue;
       }
       // バトルの相手で変わる：「ドラゴンとバトルするとき、このクリーチャーのパワーは+6000される」
       if ((m = body.match(/^(.+?)とバトル(?:する(?:とき|時)|中)、このクリーチャーのパワー(?:は|を)\+([0-9]+)/))) {
@@ -239,7 +257,7 @@
         continue;
       }
       if (TEMPORARY.test(body)) continue;
-      if ((m = body.match(/^(?:(.+?)、)?(攻撃中、)?このクリーチャーのパワーは\+([0-9]+)/))) {
+      if ((m = body.match(/^(?:(.+?)、)?(攻撃中、)?このクリーチャーのパワーは、?\+([0-9]+)/))) {
         if (m[2] && !attacking) continue;
         const ok = m[1] ? condOK(s, m[1].replace(/、攻撃中$/, ''), uid, c) : true;
         if (ok) add += +m[3];
@@ -303,7 +321,7 @@
       for (const t of info.text) {
         const pm = t.match(PFX), pfx = pm && pm[1], body = (pm ? t.slice(pm[0].length) : t).replace(/｢/g, '「').replace(/｣/g, '」');
         if (pfx === 'SV' || !prefixActive(s, pfx, u, src) || TEMPORARY.test(body) || !body.includes(q)) continue;
-        const m = body.match(/^(?:(このクリーチャーがバトルゾーンにある間|このクリーチャーがタップされている時)、)?(?:バトルゾーンにある、?)?(.+?)(?:はすべて|すべて)?(?:のパワーは\+[0-9]+され、|は|に)「/);
+        const m = body.match(/^(?:(このクリーチャーがバトルゾーンにある間|このクリーチャーがタップされている(?:時|間))、)?(?:バトルゾーンにある、?)?(.+?)(?:すべて)?(?:のパワーは\+[0-9]+され、|はすべて、?|は|に)、?「/);
         if (!m || /^このクリーチャー/.test(m[2])) continue;
         if (m[1] && !condOK(s, m[1], u, src)) continue;
         if (specMatch(s, m[2].replace(/(?:はすべて|すべて)$/, ''), c, uid, src, u)) return true;
@@ -353,16 +371,69 @@
     return false;
   }
   /** S・トリガーを使えなくする効果（「誰も闇のカードの「S・トリガー」を使えない」）。使えなければ理由 */
-  function sTriggerLocked(s, info) {
+  function sTriggerLocked(s, info, user) {
+    user = user || (s.pending && s.pending.def);
     for (const u of s.order) for (const src of s.players[u].battle) {
       const si = s.infoOf(src.id);
       if (!si) continue;
       for (const t of si.text) {
         const m = t.match(/誰も((?:光|水|闇|火|自然))のカードの「S・トリガー」を使えない/);
         if (m && info.civ.includes(m[1])) return `「${si.name}」の効果で${m[1]}のカードのS・トリガーは使えません`;
+        if (/^このクリーチャーがバトルゾーンにある間、相手は「S・トリガー」を使えない/.test(t) && user && user !== u) return `「${si.name}」の効果でS・トリガーは使えません`;
+      }
+    }
+    // 闘匠メサイヤ：このクリーチャーがブレイクしたシールドの「S・トリガー」は使えない
+    const atk = s.pending && find(s, s.pending.k);
+    if (atk && has(s.infoOf(atk.card.id), /^誰も、このクリーチャーがブレイクしたシールドの「S・トリガー」を使うことはできない/)) return `「${s.nameOf(atk.card.id)}」がブレイクしたシールドのS・トリガーは使えません`;
+    return null;
+  }
+  /** 召喚・呪文・TT能力・山札を見ることの禁止。as：'summon'|'cast'|'tt'|'look'。禁止されていれば理由の文 */
+  function playLock(s, info, uid, as) {
+    if (!info) return null;
+    const isSpell = info.type === '呪文', isCreature = info.type.includes('クリーチャー');
+    if (as === 'summon' && isCreature && has(info, /^呪文を唱えたターンのみ、このクリーチャーを召喚(?:できる|することができる)/) && !((s.castThisTurn || {})[uid])) return 'このクリーチャーは、呪文を唱えたターンにだけ召喚できます';
+    for (const u of s.order) for (const src of s.players[u].battle) {
+      const si = s.infoOf(src.id);
+      if (!si) continue;
+      const by = `「${si.name}」の効果で`;
+      for (const t of si.text) {
+        if (as === 'cast' && isSpell && /^すべてのプレイヤーは、光ではない呪文を唱えられない/.test(t) && !info.civ.includes('光')) return by + '光ではない呪文は唱えられません';
+        if (/^誰も、光以外のクリーチャーを召喚したり、光以外の呪文を唱えることはできない/.test(t) && !info.civ.includes('光') && ((as === 'summon' && isCreature) || (as === 'cast' && isSpell))) return by + '光以外のクリーチャーの召喚・呪文はできません';
+        if (as === 'cast' && isSpell && u !== uid && /^相手は、自分自身の墓地にある自然または光の呪文と同じ名前の呪文を唱えることはできない/.test(t)
+          && s.players[uid].grave.some((g) => { const gi = s.infoOf(g.id); return gi && gi.type === '呪文' && gi.name === info.name && gi.civ.some((cv) => cv === '自然' || cv === '光'); })) return by + '墓地にある同じ名前の自然・光の呪文は唱えられません';
+        if (as === 'tt' && /^誰も、自分自身のクリーチャーのTT能力を使うことはできない/.test(t)) return by + 'TT能力は使えません';
+        if (as === 'look' && /^誰も山札を見ることはできない/.test(t)) return by + '山札を見ることはできません';
       }
     }
     return null;
+  }
+  /** 銀界の守護者ル・ギラ・レシール：進化クリーチャーはタップされた状態でバトルゾーンに出る */
+  const evoEntersTapped = (s) => s.order.some((u) => s.players[u].battle.some((b) => has(s.infoOf(b.id), /^このクリーチャーがバトルゾーンにある間、進化クリーチャーはタップされた状態でバトルゾーンに出る/)));
+  /** ほかのカードから使えるTT能力（グラザルド・エグゼキューター・クリムゾン・ライフルなど）。[{ src: TT能力を持つカード }] */
+  function grantedTT(s, c) {
+    const uid = ownerOf(s, c.k), info = s.infoOf(c.id), out = [];
+    if (!uid || !info || !info.type.includes('クリーチャー')) return out;
+    for (const src of s.players[uid].battle) {
+      if (src.k === c.k) continue;
+      const si = s.infoOf(src.id);
+      if (!si) continue;
+      for (const t of si.text) {
+        const m = t.match(/^このクリーチャーがバトルゾーンにある間、バトルゾーンにある自分の(.+?)をタップし、攻撃する代わりに次のTT能力を使ってもよい/);
+        if (m && specMatch(s, m[1], c, uid, src, uid)) out.push({ src });
+      }
+    }
+    for (const g of c.gears) if (has(s.infoOf(g.id), /^これをクロスしたクリーチャーで攻撃するかわりに、?タップして次のTT能力を使ってもよい/)) out.push({ src: g });
+    return out;
+  }
+  /** 相手の効果で選べないか（光器ペトローバ・聖皇エール・ソニアス・ペトリアル・フレーム）。tap なら「タップできない」（不屈のウレックス）も */
+  function untargetable(s, c, chooser, tap) {
+    const owner = ownerOf(s, c.k);
+    if (!owner || owner === chooser) return false;
+    const info = s.infoOf(c.id);
+    if (has(info, /^相手が(?:バトルゾーンにある)?クリーチャーを選ぶ時、このクリーチャー(?:は選べない|を選ぶことはできない)/)) return true;
+    if (gearInfos(s, c).some((g) => has(g, /^相手がバトルゾーンのクリーチャーを選ぶ時、これをクロスしてあるクリーチャーを選ぶことはできない/))) return true;
+    if (tap && has(info, /^相手はこのクリーチャーをタップできない/)) return true;
+    return false;
   }
   /** 召喚・呪文のコストの増減（「光のクリーチャーを召喚するコストと光の呪文を唱えるコストは、それぞれ+2される」） */
   function costModifier(s, info) {
@@ -650,9 +721,18 @@
       return n;
     },
     breakers(s, c) {
-      const info = s.infoOf(c.id);
-      const n = has(info, kw('T・ブレイカー')) || staticKeyword(s, c, 'T・ブレイカー') ? 3 : has(info, kw('W・ブレイカー')) || staticKeyword(s, c, 'W・ブレイカー') ? 2 : 1;
-      return n + gearInfos(s, c).filter((g) => has(g, /シールドを(?:さらに)?もう1(?:つ|枚)ブレイクする/)).length;
+      const info = s.infoOf(c.id), uid = ownerOf(s, c.k);
+      let n = has(info, kw('T・ブレイカー')) || staticKeyword(s, c, 'T・ブレイカー') ? 3 : has(info, kw('W・ブレイカー')) || staticKeyword(s, c, 'W・ブレイカー') ? 2 : 1;
+      n += gearInfos(s, c).filter((g) => has(g, /シールドを(?:さらに)?もう1(?:つ|枚)ブレイクする/)).length;
+      // クルー・ブレイカー：自分の他のXのクリーチャー1体につき、さらに1枚／超竜バハム：自分のドラゴノイド1体につき、さらに1枚
+      for (const t of info ? info.text : []) {
+        let m;
+        if ((m = t.match(/^クルー・ブレイカー：([^（(]+)/))) n += countSpec(s, `自分の他の${m[1].trim()}`, uid, c);
+        else if ((m = t.match(/^このクリーチャーは、バトルゾーンにある自分の(.+?)1体につき、シールドをさらにもう1枚ブレイクする/))) n += countSpec(s, `自分の${m[1]}`, uid, c);
+      }
+      // インパクト・アブソーバー（クロスされていない時）：クリーチャーは攻撃1回につきシールドを1枚しかブレイクできない
+      if (s.order.some((u) => s.players[u].battle.some((b) => (s.infoOf(b.id) || {}).type === 'クロスギア' && has(s.infoOf(b.id), /^このカードがどのクリーチャーにもクロスされていない時、クリーチャーは攻撃1回につきシールドを1枚しかブレイクできない/)))) n = 1;
+      return n;
     },
     /**
      * パワー：基本値＋クロスギア＋常在の能力＋「このターン」の一時効果（attacking なら攻撃中の増減とパワーアタッカーも）。
@@ -683,7 +763,7 @@
     isCreature: (info) => !!info && info.type.includes('クリーチャー'),
     /** 召喚酔い：このターンに出た進化でないクリーチャー（スピードアタッカーは除く） */
     sick: (s, c) => c.entered === s.turn && !c.evo && !has(s.infoOf(c.id), kw('スピードアタッカー')) && !staticKeyword(s, c, 'スピードアタッカー'),
-    cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier, payCost,
+    cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier, payCost, playLock, untargetable, grantedTT,
     /** 「このターン」の一時効果（なければ null） */
     tmp: tmpOf,
     /** 相手プレイヤーを攻撃できない効果を無視できるか（1：「攻撃できない」も無視　2：召喚酔いも無視） */
@@ -998,7 +1078,7 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
-        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
+        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift());
@@ -1008,7 +1088,7 @@
       }
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
-        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
+        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
@@ -1212,6 +1292,7 @@
       }
       case 'tap': {
         if (!(f.zone === 'mana' || f.zone === 'battle')) return false;
+        if (a.as === 'tt') { const why = playLock(s, s.infoOf(c.id), a.by, 'tt'); if (why) return warn(why); }
         c.tapped = !!a.v;
         log(a.as === 'tt' ? `${p.name} が${cn}をタップしてTT能力を使った` : `${p.name} が${whose(f.p)}${cn}を${a.v ? 'タップ' : 'アンタップ'}`, a.as === 'tt' ? { attack: true } : undefined); return true;
       }
@@ -1262,7 +1343,7 @@
         f.list.splice(f.idx, 1);
         const x = fresh(c);
         x.under = [fresh(t.card), ...t.card.under.map(fresh)];
-        x.gears = t.card.gears; x.tapped = t.card.tapped; x.entered = s.turn; x.evo = true;
+        x.gears = t.card.gears; x.tapped = t.card.tapped || evoEntersTapped(s); x.entered = s.turn; x.evo = true;
         t.list.splice(t.idx, 1, x);
         log(`${p.name} が${cn}を「${name(t.card.id)}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`); return true;
       }
@@ -1335,6 +1416,8 @@
       }
       case 'move': {
         if (!ZONES.includes(a.to)) return false;
+        if (a.as === 'summon' || a.as === 'cast') { const why = playLock(s, s.infoOf(c.id), a.by, a.as); if (why) return warn(why); }
+        if (a.as === 'cast') (s.castThisTurn ||= {})[a.by] = true;
         // バトルゾーンから墓地へ：「墓地に置くかわりに〜」の置き換え
         const repl = a.to === 'grave' && f.zone === 'battle' && !f.parent && !a.noReplace ? destroyReplace(s, c, f.p, a.as === 'destroy') : null;
         const to = repl ? repl.to : a.to;
@@ -1352,7 +1435,7 @@
         }
         for (const x of moving) {
           if (to === 'deck') { if (a.pos === 'bottom') dest.deck.push(x); else dest.deck.unshift(x); }
-          else { x.tapped = to === 'mana' && (!!a.tapped || isMulti(s, x.id)); if (to === 'battle') x.entered = s.turn; dest[to].push(x); }
+          else { x.tapped = to === 'mana' && (!!a.tapped || isMulti(s, x.id)); if (to === 'battle') { x.entered = s.turn; if ((s.infoOf(x.id) || { type: '' }).type.includes('進化') && evoEntersTapped(s)) x.tapped = true; } dest[to].push(x); }
         }
         const from = f.parent ? (f.sub === 'under' ? '進化元' : 'クロスギア') : ZONE_NAME[f.zone];
         const shown = PUBLIC[f.zone] || PUBLIC[to] || f.parent;

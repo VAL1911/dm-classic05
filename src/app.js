@@ -1204,7 +1204,8 @@
       // 攻撃されたクリーチャーの「攻撃された時」
       if (a.target && a.target !== 'player') addHint(idOf(a.target), 'attacked', ownerOf(a.target), a.target);
     }
-    if (a.t === 'tap' && a.as === 'tt') addHint(idOf(a.k), 'tapAbility', a.by, a.k);
+    // TT：ほかのカードから使ったTT能力（a.via）は、そのカードのTT能力を処理する
+    if (a.t === 'tap' && a.as === 'tt') { if (a.via && idOf(a.via)) addHint(idOf(a.via), 'tapAbility', a.by, a.via); else addHint(idOf(a.k), 'tapAbility', a.by, a.k); }
     // 盤面側で記録した出来事（シールドのブレイク・サイレントスキル）
     for (const ev of (s.events && s.events[a.id]) || []) {
       if (ev.t === 'break') addHint(idOf(ev.k), 'onShieldBreak', ev.by, ev.k);
@@ -1497,6 +1498,7 @@
         const x = card(c.id);
         if (z === 'battle' && x.type === 'クロスギア') continue;
         if (tg.other && c.k === srcK) continue;
+        if (z === 'battle' && R.untargetable(s, c, me, tg.forTap)) continue; // 相手の効果で選べない（ペトローバ・エール・ソニアス・ウレックスなど）
         if (tg.maxPower && R.power(s, c) > +tg.maxPower) continue;
         if (tg.minPower && R.power(s, c) < +tg.minPower) continue;
         if (tg.eqPower && R.power(s, c) !== +tg.eqPower) continue;
@@ -1918,14 +1920,16 @@
       case 'randomDiscard': return { desc: `相手の手札を見ないで${N}枚捨てさせる`, run: async () => { send({ t: 'randomDiscard', target: opp, n: N }); return true; } };
       case 'oppDiscardAll': return { desc: '相手の手札をすべて捨てさせる', run: async () => { send({ t: 'discardAll', target: opp }); return true; } };
       case 'peekDiscard': return { desc: '相手の手札を見て選ぶ（一覧から「捨てさせる」）', run: async () => { send({ t: 'peekHand', target: opp }); bt.modal = { kind: 'oppHand', uid: opp }; render(); return true; } };
-      case 'search': return { desc: '自分の山札を見て選ぶ（一覧からカードを移動）', run: async () => { send({ t: 'look' }); bt.modal = { kind: 'deck' }; render(); return true; } };
-      case 'topLook': return { desc: `山札の上から${N}枚を見る`, run: async () => { send({ t: 'look', n: N }); bt.modal = { kind: 'deckTop', ks: s.players[me].deck.slice(0, N).map((c) => c.k) }; render(); return true; } };
+      case 'search': if (R.playLock(s, { type: '', civ: [], text: [] }, me, 'look')) return { desc: R.playLock(s, { type: '', civ: [], text: [] }, me, 'look'), run: async () => { toast(R.playLock(bt.state, { type: '', civ: [], text: [] }, me, 'look')); return true; } };
+        return { desc: '自分の山札を見て選ぶ（一覧からカードを移動）', run: async () => { send({ t: 'look' }); bt.modal = { kind: 'deck' }; render(); return true; } };
+      case 'topLook': if (R.playLock(s, { type: '', civ: [], text: [] }, me, 'look')) return { desc: R.playLock(s, { type: '', civ: [], text: [] }, me, 'look'), run: async () => true };
+        return { desc: `山札の上から${N}枚を見る`, run: async () => { send({ t: 'look', n: N }); bt.modal = { kind: 'deckTop', ks: s.players[me].deck.slice(0, N).map((c) => c.k) }; render(); return true; } };
       case 'revealTop': return { desc: `山札の上から${N}枚を表向きにする`, run: async () => { send({ t: 'revealTop', n: N }); return true; } };
       case 'oppDeck': return { desc: '相手の山札を見る', run: async () => { send({ t: 'look', target: opp }); bt.modal = { kind: 'oppDeck', uid: opp }; render(); return true; } };
       case 'shuffle': return /相手/.test(text) && !/自分の山札/.test(text) ? null : { desc: '自分の山札をシャッフル', run: async () => { send({ t: 'shuffle' }); return true; } };
       case 'destroy': return pickAnd(['battle'], '破壊', (k) => mv(k, 'grave', { as: 'destroy' }));
       case 'bounce': return /自分の墓地|墓地から|マナゾーン/.test(text) ? null : pickAnd(['battle'], '手札に戻す', (k) => mv(k, 'hand'));
-      case 'tap': return pickAnd(['battle'], 'タップ', (k) => send({ t: 'tap', k, v: true }));
+      case 'tap': tg.forTap = true; return pickAnd(['battle'], 'タップ', (k) => send({ t: 'tap', k, v: true }));
       case 'untap': return pickAnd(/マナゾーンのカードをすべて/.test(text) ? ['mana'] : ['battle', 'mana'], 'アンタップ', (k) => send({ t: 'tap', k, v: false }));
       case 'selfDiscard': return /相手/.test(text) ? null : pickAnd(['hand'], '手札を捨てる', (k) => mv(k, 'grave'));
       case 'toDeckTop': return pickAnd(['battle'], '山札の上に置く', (k) => mv(k, 'deck', { pos: 'top' }));
@@ -2137,10 +2141,10 @@
     const s = bt.state, me = s.players[bt.net.uid], myTurn = s.active === bt.net.uid, x = card(c.id);
     const evo = x.type.includes('進化'), spell = x.type === '呪文', gear = x.type === 'クロスギア';
     openMenu(e, x.name, [
-      spell ? ['呪文を唱える（墓地へ）', () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', { as: 'cast', pay }))] : null,
+      spell ? ['呪文を唱える（墓地へ）' + (R.playLock(s, x, bt.net.uid, 'cast') ? `（${R.playLock(s, x, bt.net.uid, 'cast')}）` : ''), () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', { as: 'cast', pay })), !!R.playLock(s, x, bt.net.uid, 'cast')] : null,
       gear ? ['ジェネレートする（バトルゾーンへ）', () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', { as: 'generate', pay }))] : null,
       evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.length] : null,
-      !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）', evo ? () => mv(c.k, 'battle') : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', { as: 'summon', pay }))] : null,
+      !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）' + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle') : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', { as: 'summon', pay })), !evo && !!R.playLock(s, x, bt.net.uid, 'summon')] : null,
       ['マナチャージ' + (R.playerFxOf(s, bt.net.uid, 'noCharge').length ? '（効果で置けない）' : ''), () => send({ t: 'charge', k: c.k }), !myTurn || me.charged || R.playerFxOf(s, bt.net.uid, 'noCharge').length > 0],
       '-',
       ['相手に見せる', () => send({ t: 'reveal', k: c.k })],
@@ -2161,7 +2165,8 @@
       c.under.length ? ['進化元を見る', () => { bt.modal = { kind: 'under', k: c.k }; render(); }] : null,
       !gear ? ['一時効果を付ける…（このターン）', () => buffDialog(c)] : null,
       R.tmp(s, c) ? ['一時効果を外す', () => send({ t: 'buff', k: c.k, clear: true })] : null,
-      mine && linesAt(x, 'tapAbility').length ? (() => { const why = cantAttackReason(c); return [why && why !== '攻撃できないクリーチャーです' ? `TT能力を使う（${why}）` : 'TT能力を使う（攻撃するかわりにタップ）', () => send({ t: 'tap', k: c.k, v: true, as: 'tt' }), !!why && why !== '攻撃できないクリーチャーです']; })() : null,
+      ...(mine ? R.grantedTT(s, c).map(({ src }) => { const why = R.playLock(s, x, bt.net.uid, 'tt') || cantAttackReason(c); const ok = !why || why === '攻撃できないクリーチャーです'; return [`TT能力を使う（「${card(src.id).name}」の能力）${ok ? '' : `（${why}）`}`, () => send({ t: 'tap', k: c.k, v: true, as: 'tt', via: src.k }), !ok]; }) : []),
+      mine && linesAt(x, 'tapAbility').length ? (() => { const why = R.playLock(s, x, bt.net.uid, 'tt') || cantAttackReason(c); return [why && why !== '攻撃できないクリーチャーです' ? `TT能力を使う（${why}）` : 'TT能力を使う（攻撃するかわりにタップ）', () => send({ t: 'tap', k: c.k, v: true, as: 'tt' }), !!why && why !== '攻撃できないクリーチャーです']; })() : null,
       '-',
       ['破壊する（墓地へ）', () => mv(c.k, 'grave', { as: 'destroy' })],
       ['手札に戻す', () => mv(c.k, 'hand')],
@@ -2218,7 +2223,7 @@
       ['1枚ドロー', () => send({ t: 'draw', n: 1 }), empty],
       ['枚数を指定してドロー', async () => { const n = await askNumber('何枚引きますか？', 2, max); if (n) send({ t: 'draw', n }); }, empty],
       '-',
-      ['山札をすべて見る（選んで移動）', () => { send({ t: 'look' }); bt.modal = { kind: 'deck' }; render(); }, empty],
+      (() => { const lock = R.playLock(bt.state, { type: '', civ: [], text: [] }, bt.net.uid, 'look'); return ['山札をすべて見る（選んで移動）' + (lock ? `（${lock}）` : ''), () => { send({ t: 'look' }); bt.modal = { kind: 'deck' }; render(); }, empty || !!lock]; })(),
       ['上から枚数を指定して見る（選ぶ・並べ替える）', async () => {
         const n = await askNumber('山札の上から何枚見ますか？', 3, max); if (!n) return;
         send({ t: 'look', n }); bt.modal = { kind: 'deckTop', ks: me.deck.slice(0, n).map((c) => c.k) }; render();

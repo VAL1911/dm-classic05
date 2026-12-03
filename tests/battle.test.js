@@ -612,3 +612,48 @@ test('常在：攻撃の制限（攻撃されない文明・ドラゴン・グ�
   assert.strictEqual(B.rules.canAttackCreature(s, get('u', '戦男'), get('v', '青銅の鎧')), false, 'ブロッカーでないクリーチャーは攻撃できない');
   assert.strictEqual(B.rules.canAttackCreature(s, get('u', '戦男'), get('v', 'アクア・ガード')), true);
 });
+
+test('常在：数による増減・クルー・ブレイカー・選べない・召喚と呪文の禁止・S・トリガーの禁止', () => {
+  // 数による増減
+  let { s, get } = board(['キング・オクアノス', '聖断の精霊エリクシア', 'パターン・エッグ'], ['ボルシャック・ドラゴン'], { u: { mana: ['青銅の鎧', 'アクア・ガード', '解体人形ジェニー'] }, v: { mana: ['青銅の鎧', '青銅の鎧'] } });
+  s.players.v.mana[0].tapped = true;
+  const base = (nm) => +byName(nm).power.replace(/\D/g, '') || 0;
+  assert.strictEqual(B.rules.power(s, get('u', 'キング・オクアノス')), base('キング・オクアノス') + 2000, '相手のタップされたマナ1枚で+2000');
+  assert.strictEqual(B.rules.power(s, get('u', '聖断の精霊エリクシア')), base('聖断の精霊エリクシア') + 3 * 3000, 'マナの文明3つで+9000');
+  assert.strictEqual(B.rules.power(s, get('u', 'パターン・エッグ')), base('パターン・エッグ') - 1000, '火または自然のクリーチャー（相手のボルシャック）1体で-1000');
+  // クルー・ブレイカー
+  ({ s, get } = board(['アルティメット・ドラゴン', 'ボルシャック・ドラゴン', 'ボルシャック・ドラゴン'], []));
+  assert.strictEqual(B.rules.breakers(s, get('u', 'アルティメット・ドラゴン')), (B.rules.breakers(board(['アルティメット・ドラゴン'], []).s, board(['アルティメット・ドラゴン'], []).get('u', 'アルティメット・ドラゴン'))) + 2, '他のドラゴン2体で2枚多くブレイク');
+  // 選べない
+  ({ s, get } = board(['光器ペトローバ', '不屈のウレックス'], []));
+  assert.strictEqual(B.rules.untargetable(s, get('u', '光器ペトローバ'), 'v'), true, '相手は選べない');
+  assert.strictEqual(B.rules.untargetable(s, get('u', '光器ペトローバ'), 'u'), false, '自分は選べる');
+  assert.strictEqual(B.rules.untargetable(s, get('u', '不屈のウレックス'), 'v', true), true, '相手はタップできない');
+  assert.strictEqual(B.rules.untargetable(s, get('u', '不屈のウレックス'), 'v', false), false);
+  // 召喚・呪文の禁止
+  ({ s } = board(['聖霊王アルカディアス'], []));
+  assert.ok(B.rules.playLock(s, byName('デーモン・ハンド'), 'v', 'cast'), '光ではない呪文は唱えられない');
+  assert.strictEqual(B.rules.playLock(s, byName('ホーリー・スパーク'), 'v', 'cast'), null);
+  assert.ok(B.rules.playLock(s, byName('聖騎士ムーンティアー'), 'u', 'summon'), '呪文を唱えていないターンは召喚できない');
+  s.castThisTurn = { u: true };
+  assert.strictEqual(B.rules.playLock(s, byName('聖騎士ムーンティアー'), 'u', 'summon'), null);
+  // S・トリガーの禁止
+  ({ s } = board(['呪紋の化身'], []));
+  assert.ok(B.rules.sTriggerLocked(s, byName('ホーリー・スパーク'), 'v'), '相手はS・トリガーを使えない');
+  assert.strictEqual(B.rules.sTriggerLocked(s, byName('ホーリー・スパーク'), 'u'), null);
+});
+
+test('常在：条件つきで得る能力・タップ中に与える能力・TT能力を与える・進化はタップして出る', () => {
+  let { s, get } = board(['ガルザウルス'], []);
+  assert.strictEqual(B.rules.breakers(s, get('u', 'ガルザウルス')), 2, '他に自分のクリーチャーがなければW・ブレイカー');
+  ({ s, get } = board(['ガルザウルス', '青銅の鎧'], []));
+  assert.strictEqual(B.rules.breakers(s, get('u', 'ガルザウルス')), 1);
+  ({ s, get } = board(['トット・ピピッチ', ['ボルシャック・ドラゴン', { entered: 5 }]], []));
+  assert.strictEqual(B.rules.sick(s, get('u', 'ボルシャック・ドラゴン')), false, 'トット・ピピッチ：ドラゴンはスピードアタッカー');
+  ({ s, get } = board([['霊光の化身', { tapped: true }], '青銅の鎧'], []));
+  const br = get('u', '青銅の鎧');
+  assert.strictEqual(B.rules.power(s, br, true) - B.rules.power(s, br), 1500, '霊光の化身がタップされている間はパワーアタッカー+1500');
+  ({ s, get } = board(['甲冑神龍エグゼキューター', 'ボルシャック・ドラゴン', 'アクア・ガード'], []));
+  assert.strictEqual(B.rules.grantedTT(s, get('u', 'ボルシャック・ドラゴン')).length, 1, '火のクリーチャーはエグゼキューターのTT能力を使える');
+  assert.strictEqual(B.rules.grantedTT(s, get('u', 'アクア・ガード')).length, 0);
+});
