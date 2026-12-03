@@ -7,7 +7,8 @@
     "build:html": "node tools/build-html.js",
     "coverage": "node tools/effects-coverage.js",
     "test": "node --test tests/*.test.js",
-    "test:e2e": "node tests/e2e.js"
+    "test:e2e": "node tests/e2e.js",
+    "audit": "node tools/automation-audit.js"
   },
   "devDependencies": {
     "playwright": "^1.63.0"

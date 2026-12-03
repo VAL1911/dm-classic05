@@ -1,0 +1,220 @@
+// 効果の自動処理の実装状況を、画面と同じ判定で調べる：node tools/automation-audit.js
+//  docs/automation-status.md（要約と、手動のまま残っている行の一覧）を作る
+//  src/app.js の効果処理の部分を読み込み、盤面は空の状態で判定する（対象の数・条件の成否は「満たしている」とみなす）
+const fs = require('fs');
+const path = require('path');
+globalThis.window = globalThis;
+require(path.join(__dirname, '../src/effects.js'));
+require(path.join(__dirname, '../src/battle-state.js'));
+const E = globalThis.DMEffects, B = globalThis.DMBattle;
+const cards = require('../data/cards.json').cards.filter((c) => !c.reprintOf);
+const byId = Object.fromEntries(require('../data/cards.json').cards.map((c) => [c.id, c]));
+
+// ---- src/app.js の効果処理の部分を、空の盤面で動かす ----
+const src = fs.readFileSync(path.join(__dirname, '../src/app.js'), 'utf8');
+const from = src.indexOf('  // ---------- ターンの終わりの処理'), to = src.indexOf('  // ---------- 描画');
+const R = { ...B.rules };
+const condOrig = R.cond;
+R.cond = (...a) => { const v = condOrig(...a); return v === null ? null : true; }; // 条件は満たしているとみなす
+R.prefixActive = () => true; // WS・MM・AC・TR は有効とみなす
+const P0 = () => ({ deck: [], hand: [], mana: [], battle: [], shield: [], grave: [], reveal: [], name: '' });
+const bt = { state: { order: ['u', 'v'], players: { u: P0(), v: P0() }, active: 'u', turn: 3, firstPlayer: 'v', infoOf: (i) => byId[i], nameOf: (i) => byId[i] && byId[i].name, forced: [], scheduled: [], playerFx: [], brokeThisTurn: {}, attackersThisTurn: {} }, net: { uid: 'u' }, effQueue: [] };
+const localStorage = { getItem: () => null };
+const noop = () => {};
+const card = (i) => byId[i], send = noop, mv = noop, toast = noop, h = noop, render = noop, closeModal = noop, civStyle = () => '', askConfirm = async () => true;
+let pendingModal = null; // eslint-disable-line no-unused-vars
+const $ = () => ({ replaceChildren: noop, classList: { add: noop } });
+// eslint-disable-next-line no-eval
+eval(src.slice(from, to).replace(/^ {2}(const|let) /gm, '  var ').replace('function buffCondOK(', 'function buffCondOK_(') + '\nvar buffCondOK = () => true;');
+
+// ---- 1行ずつ分類する ----
+const AUTO = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
+const rows = [];
+for (const c of cards) {
+  const lines = E.classifyCard(c).lines.filter((l) => l.kind === 'ability');
+  // 誘発する行は、画面と同じ enqueueEffects で「自動の処理待ち」か「案内」かを見る
+  const queued = new Map(), hinted = new Set();
+  const timings = new Set(lines.map((l) => l.timing || (c.type === '呪文' ? 'spell' : null)).filter((t) => t && AUTO.has(t)));
+  for (const t of timings) {
+    bt.effQueue = [];
+    // そのカードをバトルゾーンに置いた状態で判定する（WS・MM・AC・TR の判定や「このクリーチャー」の効果のため）
+    bt.state.players.u.battle = c.type === '呪文' ? [] : [{ k: 'x', id: c.id, tapped: false, gears: [], under: [] }];
+    const hints = enqueueEffects(c.id, t, 'u', c.type === '呪文' ? null : 'x');
+    bt.state.players.u.battle = [];
+    for (const it of bt.effQueue) {
+      const k = it.line.orig || it.line.text;
+      const plans = it.line.effects.map((e) => effectPlan(e, it.line.text, { k: null }));
+      const prev = queued.get(k);
+      queued.set(k, { partial: plans.some((p) => !p) || (prev && prev.partial) || /手動/.test(plans.map((p) => (p ? p.desc : '')).join()), schedOnly: it.line.effects.length === 1 && it.line.effects[0].type === 'schedule' });
+    }
+    for (const x of hints) hinted.add(x);
+  }
+  for (const l of lines) {
+    const t = l.timing || (c.type === '呪文' ? 'spell' : null);
+    let cat, note = '';
+    const q = queued.get(l.text);
+    if (q && q.schedOnly && hinted.has(l.text)) { cat = '一部自動'; note = 'ターンの終わりの予約は自動。その場の部分は手動'; }
+    else if (q && !hinted.has(l.text)) cat = q.partial ? '一部自動' : '自動';
+    else if (isAutoReplace(l.text)) cat = '自動（盤面）';
+    else if (t === 'turnEnd') {
+      const me = { k: 'x', id: c.id, tapped: true, gears: [], under: [] };
+      bt.state.players.u.battle = [me];
+      bt.state.brokeThisTurn = { u: ['x'], v: ['y'] }; bt.state.attackersThisTurn = { u: 1, v: 1 };
+      const body = l.text.replace(/^(?:SV|WS|MM|AC|TR)\s*[−\-ー]/, '');
+      let it = endSpec(body, me, me, 'u');
+      if (!it) { bt.state.active = 'v'; it = endSpec(body, me, me, 'u'); bt.state.active = 'u'; }
+      bt.state.players.u.battle = [];
+      cat = it && !it.manual ? '自動（ターンの終わり）' : '手動';
+      if (cat === '手動') note = 'ターンの終わりの一覧に「手動」で表示';
+    } else if (/^相手のクリーチャーが攻撃した時、そのターンの終わりに|^自分のシールドを相手のクリーチャーがブレイクした時、そのターンの終わりに/.test(l.text)) {
+      cat = '自動（ターンの終わり）';
+    } else if (t === 'myTurnStart' || t === 'oppTurnStart' || /ターンのはじめに(?:カードを)?(?:引|アンタップ)/.test(l.text)) {
+      const me = { k: 'x', id: c.id, tapped: false, gears: [], under: [] };
+      bt.state.players[t === 'oppTurnStart' ? 'v' : 'u'].battle = [me];
+      const ok = startItems().length > 0;
+      bt.state.players.u.battle = []; bt.state.players.v.battle = [];
+      cat = ok ? '自動（ターンのはじめ）' : B.rules.battleKills && /アンタップ(?:されない|しない|できない)/.test(l.text) ? '自動（盤面）' : '手動';
+    } else if (!t || t === 'static') {
+      cat = E.automation(l) === 'static' ? '常在' : '手動';
+    } else if (hinted.has(l.text) || !AUTO.has(t)) cat = '手動';
+    else cat = '手動';
+    rows.push({ c, l, t, cat, note });
+  }
+}
+
+// 常在の行は、盤面の計算（battle-state.js の rules）で本当に読み取れているかを確かめる：
+// その行がある場合とない場合で、パワー・ブロッカー・攻撃の制限・コストなどの計算結果が変わるかを、いくつかの盤面で比べる
+const allCards = require('../data/cards.json').cards.filter((c) => !c.reprintOf);
+const CIVS = ['光', '水', '闇', '火', '自然'];
+const creatures = allCards.filter((c) => c.type === 'クリーチャー' && /^[0-9]+$/.test(String(c.power)));
+const pickAlly = (text, exclude) => {
+  const races = [...new Set(creatures.flatMap((c) => c.races))].filter((r) => text.includes(r)).sort((a, b) => b.length - a.length);
+  const civs = CIVS.filter((c) => text.includes(c));
+  const pool = creatures.filter((c) => c.id !== exclude && !c.text.length);
+  const out = [];
+  for (const r of races.slice(0, 2)) { const x = creatures.find((c) => c.id !== exclude && c.races.includes(r) && c.text.length <= 1); if (x) out.push(x); }
+  for (const v of civs.slice(0, 2)) { const x = pool.find((c) => c.civ.length === 1 && c.civ[0] === v); if (x) out.push(x); }
+  const dragon = creatures.find((c) => c.races.some((r) => r.includes('ドラゴン')) && c.id !== exclude);
+  out.push(pool[0], dragon);
+  return out.filter(Boolean);
+};
+function rulesSig(c, text, variant) {
+  const info = { ...c, text };
+  const ally = variant.ally, enemy = variant.enemy;
+  const infoOf = (id) => (id === c.id ? info : byId[id]);
+  const mk = (x, k, tapped) => ({ k, id: x.id, tapped: !!tapped, gears: [], under: [], entered: 1 });
+  const me = mk(c, 'me', variant.tapped), al = mk(ally, 'al', false), en = mk(enemy, 'en', true), en2 = mk(enemy, 'en2', false);
+  const manaCiv = variant.manaCiv;
+  const manaCard = allCards.find((x) => x.civ.length === 1 && x.civ[0] === manaCiv) || allCards[0];
+  const P = (b, mana, sh) => ({ deck: [], hand: [mk(ally, 'h1'), mk(enemy, 'h2')], mana: Array.from({ length: mana }, (_, i) => mk(manaCard, 'm' + i + b.length, false)), battle: b, shield: Array.from({ length: sh }, (_, i) => mk(ally, 's' + i + b.length)), grave: [mk(ally, 'g1'), mk(c, 'g2')], reveal: [], name: '' });
+  const s = { order: ['u', 'v'], players: { u: P(c.type === 'クロスギア' ? [{ ...al, gears: [me] }] : [me, al], variant.mana, variant.shield), v: P([en, en2], variant.mana, variant.shield) },
+    active: variant.active, turn: 5, infoOf, nameOf: (id) => infoOf(id) && infoOf(id).name, forced: [], scheduled: [], playerFx: [], brokeThisTurn: { u: ['al'] }, attackersThisTurn: {} };
+  const R0 = B.rules, sig = [];
+  const cs = c.type === 'クロスギア' ? [s.players.u.battle[0], en] : [me, al, en];
+  for (const x of cs) {
+    const safe = (f) => { try { return f(); } catch (e) { return 'ERR'; } };
+    sig.push(safe(() => [R0.power(s, x), R0.power(s, x, true), R0.power(s, x, false, en), R0.power(s, x, false, al), R0.blocker(s, x), R0.slayer(s, x), R0.cantAttack(s, x), R0.cantAttackPlayer(infoOf(x.id)), R0.cantAttackCreature(infoOf(x.id)),
+      R0.unblockable(s, x), R0.unblockable(s, x, en), R0.breakers(s, x), R0.sick(s, { ...x, entered: 5 }), R0.mustAttack(s, x), R0.mustBlock(s, x), R0.winsAll(s, x),
+      R0.cantBeAttacked(s, x, x === en ? me : en), R0.canAttackUntapped(s, x, x === en ? al : en2), R0.forcedTargets(s, x).length, R0.speedAttacker(infoOf(x.id)), R0.destroyReplace(s, x, true),
+      ...[[9000, 1000], [1000, 9000]].flatMap(([p1, p2]) => [false, true].map((bl) => { const k = R0.battleKills(s, x, x === en ? me : en, p1, p2, bl); return [k.killA, k.killD]; }))]));
+  }
+  for (const x of allCards.filter((y) => ['DM-01-001', 'DM-01-021', 'DM-01-041', 'DM-01-061', 'DM-01-081'].includes(y.id) || y.type === '呪文').slice(0, 12)) sig.push([R0.costModifier(s, x), R0.sTriggerLocked(s, x)]);
+  return JSON.stringify(sig);
+}
+const staticRecognized = (c, lineText) => {
+  const without = c.text.filter((t) => t !== lineText);
+  const enemies = [creatures.find((x) => x.races.some((r) => r.includes('ドラゴン'))), ...CIVS.map((v) => creatures.find((x) => x.civ.length === 1 && x.civ[0] === v && !x.text.length))].filter(Boolean);
+  for (const ally of pickAlly(lineText, c.id)) for (const enemy of enemies) for (const manaCiv of CIVS.filter((v) => lineText.includes(v)).concat(['光']).slice(0, 2)) for (const [mana, shield] of [[7, 5], [3, 0]]) for (const active of ['u', 'v']) for (const tapped of [false, true]) {
+    const v = { ally, enemy, manaCiv, mana, shield, active, tapped };
+    if (rulesSig(c, c.text, v) !== rulesSig(c, without, v)) return true;
+  }
+  return false;
+};
+for (const r of rows) {
+  if (r.cat === '常在' && !staticRecognized(r.c, r.l.text)) { r.cat = '手動'; r.note = '常在の能力だが、盤面の計算では読み取れていない'; }
+  // 手動と判定した行でも、盤面の計算（バトルの結果・強制ブロック・相手で変わるパワーなど）に入っていれば盤面で自動
+  else if (r.cat === '手動' && staticRecognized(r.c, r.l.text)) { r.cat = '自動（盤面）'; r.note = ''; }
+}
+// 盤面側で未対応と分かっているもの
+const STATIC_MANUAL = [
+  [/ターンのはじめにカードを引く時以外に、相手がカードを引いた時/, '天恵の精霊アステリア：相手がドローした時に同じ枚数引く'],
+];
+for (const r of rows) if (r.cat === '常在') for (const [re, n] of STATIC_MANUAL) if (re.test(r.l.text)) { r.cat = '手動'; r.note = n; }
+
+// ---- 出力 ----
+const count = (list, key) => { const m = {}; for (const r of list) { const k = key(r); m[k] = (m[k] || 0) + 1; } return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+const ORDER = ['自動', '自動（盤面）', '自動（ターンの終わり）', '自動（ターンのはじめ）', '常在', '一部自動', '手動'];
+const md = ['# 効果の自動処理の実装状況', '', '`node tools/automation-audit.js` で作り直せる。画面（src/app.js）と同じ判定で、能力1行ずつ調べた結果。', '',
+  '対象の数や条件の成否は「満たしている」とみなして判定している（実際の対戦では、条件を満たさなければ「効果なし」、対象を選ぶ必要があれば選択画面になる）。', ''];
+const total = rows.length;
+md.push('## 要約', '', `能力の行：${total}（${cards.length}種のうち能力のあるカード ${new Set(rows.map((r) => r.c.id)).size}種）`, '', '| 区分 | 行数 | 割合 | 意味 |', '|---|---:|---:|---|');
+const MEAN = {
+  '自動': '誘発した時に自動処理（対象を選ぶものは選択画面、選ぶもののないものは即時）',
+  '自動（盤面）': '盤面の処理そのものに組み込み（破壊の置き換え・アンタップを止める効果など）',
+  '自動（ターンの終わり）': 'ターン終了時の一覧で自動処理',
+  '自動（ターンのはじめ）': 'ターンのはじめの一覧で処理',
+  '常在': 'パワー・ブロッカー・攻撃制限・コストなどの計算に反映（キーワード能力を除く）',
+  '一部自動': '一部の手順だけ自動。残りは案内を見て手動',
+  '手動': '案内に表示するだけ（自分で操作する）',
+};
+const cc = Object.fromEntries(count(rows, (r) => r.cat));
+for (const k of ORDER) md.push(`| ${k} | ${cc[k] || 0} | ${((cc[k] || 0) / total * 100).toFixed(1)}% | ${MEAN[k]} |`);
+const byCard = {};
+for (const r of rows) (byCard[r.c.id] ||= []).push(r.cat);
+const cardAll = Object.values(byCard);
+const fullAuto = cardAll.filter((cs) => cs.every((x) => x !== '手動' && x !== '一部自動')).length;
+md.push('', `カード単位：すべての能力が自動か常在のカード ${fullAuto}種 / ${cardAll.length}種（${(fullAuto / cardAll.length * 100).toFixed(1)}%）`, '');
+const list = (cat, title) => {
+  const rs = rows.filter((r) => r.cat === cat);
+  md.push(`## ${title}（${rs.length}行）`, '');
+  for (const [t, n] of count(rs, (r) => E.TIMING_LABEL[r.t] || (r.t ? r.t : 'タイミングなし（常在など）'))) {
+    md.push(`### ${t}（${n}）`, '');
+    for (const r of rs.filter((x) => (E.TIMING_LABEL[x.t] || (x.t ? x.t : 'タイミングなし（常在など）')) === t)) md.push(`- **${r.c.name}**：${r.l.text}${r.note ? `（${r.note}）` : ''}`);
+    md.push('');
+  }
+};
+list('一部自動', '一部だけ自動');
+list('手動', '手動のまま');
+fs.writeFileSync(path.join(__dirname, '../docs/automation-status.md'), md.join('\n'));
+console.log(md.slice(0, 20).join('\n'));
+if (process.argv.includes('--static')) {
+  const st = rows.filter((r) => r.cat === '常在');
+  const g = count(st, (r) => r.l.text.replace(/^(?:SV|WS|MM|AC|TR)\s*[−\-ー]/, '').replace(/[0-9]+/g, 'N').replace(/（.*$/, '').slice(0, 26));
+  for (const [k, n] of g) console.log(n, k);
+}
+if (process.argv.includes('--unrec')) {
+  const st = rows.filter((r) => r.note === '常在の能力だが、盤面の計算では読み取れていない');
+  const g = count(st, (r) => r.l.text.replace(/^(?:SV|WS|MM|AC|TR)\s*[−\-ー]/, '').replace(/[0-9]+/g, 'N').replace(/（.*$/, '').slice(0, 34));
+  for (const [k, n] of g) console.log(n, k, '／例：' + st.find((r) => r.l.text.replace(/^(?:SV|WS|MM|AC|TR)\s*[−\-ー]/, '').replace(/[0-9]+/g, 'N').replace(/（.*$/, '').slice(0, 34) === k).c.name);
+}
+// 手動のまま残っている行を、理由ごとにまとめる
+const THEMES = [
+  ['G・ゼロ（コストを支払わずに召喚）', /G・ゼロ/],
+  ['セイバー（他のクリーチャーの身代わりに破壊）', /セイバー/],
+  ['ステルス（相手のマナに特定の文明があるとブロックされない）', /ステルス/],
+  ['シンパシー（コスト軽減）', /シンパシー/],
+  ['クルー・ブレイカー', /クルー・ブレイカー/],
+  ['コストの増減（召喚・呪文・クロスギア）', /コスト(?:を|は|が)?[0-9０-９]*(?:少な|多く|\+)|支払うコスト|召喚コスト/],
+  ['呪文・召喚・山札などの禁止', /唱えられない|唱えることはでき|召喚(?:できない|することはでき)|見ることはでき|使うことはでき|召喚できる|置けない|TT能力を使う/],
+  ['選ばれない・選び方の制限', /選ぶ時|選べない|選ぶとき/],
+  ['S・トリガーにかかわる効果', /S・トリガー/],
+  ['クロスギア特有（クロスされていない時・TTの代わり・ジェネレート）', /クロスされていない|クロスしたクリーチャーで攻撃するかわり|ジェネレート|クロスする時|クロスギアを/],
+  ['条件つきのパワー・能力（パワーがN以上の時・タップ中・枚数・数による）', /パワーがN以上|パワーが[0-9]+以上|タップされている(?:時|間)|につき|N体|[0-9]+体(?:以上|でも|もなけ)|もなければ|もない時|より多|すべて(?:光|水|闇|火|自然)の|がなければ|があれば|でもあれば/],
+  ['特定の相手への攻撃・ブロック制限', /攻撃またはブロック|にブロックされない|から攻撃|に攻撃されない|クリーチャーは攻撃できない|このクリーチャーを攻撃できない|だけを攻撃|ブロックされず/],
+  ['相手が選ぶ・プレイヤー全員が行う', /相手は|各プレイヤー|すべてのプレイヤー|そのプレイヤー|プレイヤーをひとり/],
+  ['山札・シールド・手札を操作する複雑な効果', /山札を見|シールドを|手札を|山札の上|山札に/],
+  ['破壊・バトル・ブロックに割り込む効果', /破壊される時|破壊された時|バトル(?!ゾーン)|ブロック/],
+  ['ほかのクリーチャーが出た時・捨てられた時など、まだ誘発させていないタイミング', /他のクリーチャーが|捨てられ|離れる|進化した/],
+];
+const manual = rows.filter((r) => r.cat === '手動');
+const themed = new Map(THEMES.map(([n]) => [n, []]));
+const other = [];
+for (const r of manual) { const t = THEMES.find(([, re]) => re.test(r.l.text)); if (t) themed.get(t[0]).push(r); else other.push(r); }
+const out = fs.readFileSync(path.join(__dirname, '../docs/automation-status.md'), 'utf8').split('\n');
+const at = out.findIndex((l) => l.startsWith('## 一部だけ自動'));
+const sec = ['## 手動のまま残っている行の内訳（理由別）', '', '| 理由 | 行数 | 例 |', '|---|---:|---|'];
+for (const [n, rs] of themed) if (rs.length) sec.push(`| ${n} | ${rs.length} | ${[...new Set(rs.map((r) => r.c.name))].slice(0, 4).join('、')} |`);
+sec.push(`| そのほか（個別の効果） | ${other.length} | ${[...new Set(other.map((r) => r.c.name))].slice(0, 4).join('、')} |`, '');
+out.splice(at, 0, ...sec);
+fs.writeFileSync(path.join(__dirname, '../docs/automation-status.md'), out.join('\n'));
+if (process.argv.includes('--themes')) console.log(sec.join('\n'));

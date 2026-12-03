@@ -3346,7 +3346,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     if (/^自分の墓地に置く/.test(body)) return { desc: 'このクリーチャーを墓地に置く', optional, run: async () => mv(c.k, 'grave') };
     if (/これをクロスしたクリーチャーをアンタップ/.test(body)) return untapSelf(host.k, 'これをクロスしたクリーチャーをアンタップ');
     if (/^(?:このクリーチャー|これ)をアンタップ/.test(body)) return untapSelf(c.k, 'このクリーチャーをアンタップ');
-    if (/^バトルゾーンにある自分のクリーチャーをすべてアンタップ/.test(body)) {
+    if (/^自分のクリーチャーをすべてアンタップ/.test(body)) {
       const ks = s.players[u].battle.filter((b) => b.tapped).map((b) => b.k);
       return ks.length ? { desc: '自分のクリーチャーをすべてアンタップ', optional, run: async () => { for (const k of ks) { send({ t: 'tap', k, v: false }); await sleep(60); } } } : null;
     }
@@ -4034,7 +4034,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const noUntapLine = (l) => /相手は次の自分自身のターンのはじめに、そのクリーチャーをアンタップできない/.test(l.text);
     const forceLine = (l) => l.effects.length > 0 && l.effects.every((e) => e.type === 'mustAttack') && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
-    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l) || fxLine(l))) : [];
+    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && (noUntapLine(l) || !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text)) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l) || fxLine(l))) : [];
     for (const l0 of auto) {
       // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
       let l = fxLine(l0) ? { ...l0, effects: [{ type: 'playerFx' }] }
