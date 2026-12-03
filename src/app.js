@@ -894,7 +894,7 @@
     const c = card(bc.id);
     const kind = c.type === '呪文' ? 'k-sp' : c.type === 'クロスギア' ? 'k-xg' : 'k-cr';
     return h('div.bcard', {
-      class: [kind, c.civ.length > 1 ? 'multi' : '', bc.tapped ? 'tapped' : '', opts.canAtk ? 'can-atk' : '', opts.playable === true ? 'playable' : opts.playable === false ? 'unplayable' : '',
+      class: [kind, c.civ.length > 1 ? 'multi' : '', bc.tapped ? 'tapped' : '', opts.canAtk ? 'can-atk' : '', opts.playable ? 'playable' : '',
         bt.detail && bt.detail.k === bc.k ? 'sel' : '', flashCls(bc), opts.cls || ''].join(' '),
       style: civStyle(c) + ';' + flashStyle(bc), 'data-cid': c.id, 'data-k': bc.k, onclick: opts.onclick, title: opts.canAtk ? '攻撃できます' : null,
     },
@@ -945,7 +945,7 @@
   const tip = $('#tip');
   document.addEventListener('mouseover', (e) => {
     const el = e.target.closest && e.target.closest('[data-cid]');
-    if (!el || el.closest('.duel-wrap')) { tip.classList.remove('on'); return; }
+    if (!el) { tip.classList.remove('on'); return; }
     const c = card(el.dataset.cid);
     if (!c) return;
     tip.style.cssText = civStyle(c);
@@ -2648,7 +2648,7 @@
       h('div.pile.clickable', { onclick: () => { bt.modal = { kind: 'grave', uid }; render(); } }, h('b', null, p.grave.length), h('span', null, '墓地'),
         p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null),
       mine ? bt.pileControls : null);
-    // 手札：いまのマナで使えるカードは光らせ、使えないカードは少し暗くする（自分のターン中だけ）
+    // 手札：いまのマナで使えるカードの縁を光らせる（自分のターン中だけ）。使えないカードは通常表示
     const freeMana = p.mana.filter((c) => !c.tapped), freeCivs = new Set(freeMana.flatMap((c) => card(c.id).civ));
     const playable = (c) => {
       if (!duel || !mine || !myTurn || s.pending) return null;

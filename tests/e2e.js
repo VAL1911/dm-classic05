@@ -130,6 +130,13 @@ function serve() {
     const hand = await P.textContent('.side.me .hand-zone .zone-label');
     await P.click('button:has-text("1手戻す")'); await P.waitForTimeout(200);
     check(await P.textContent('.side.me .hand-zone .zone-label') !== hand, '1手戻すでドローを取り消せる');
+    // 手札：使えないカードも薄くせず、使えるカードだけ縁を光らせる
+    const dim = await P.$$eval('.side.me .hand-zone .bcard', (els) => els.filter((e) => +getComputedStyle(e).opacity < 1).length);
+    check(dim === 0 && await P.locator('.side.me .hand-zone .bcard.unplayable').count() === 0, '手札の使えないカードも通常の明るさで表示される');
+    await P.hover('.side.me .hand-zone .bcard >> nth=0'); await P.waitForTimeout(150);
+    check(await P.isVisible('#tip.on'), '対戦中も手札にマウスを乗せると効果の吹き出しが出る');
+    if (process.env.SHOT) await P.screenshot({ path: process.env.SHOT });
+    await P.mouse.move(1, 1);
     await O.click('.log-head button:has-text("メニュー")'); await O.click('#bmenu button:has-text("投了")'); await O.click('#modal button:has-text("投了する")'); await P.waitForTimeout(250);
     check(await P.isVisible('.result-panel'), '投了で結果が出る');
     await P.click('.result-panel button:has-text("再戦する")'); await P.waitForTimeout(150);

@@ -378,9 +378,8 @@ body.duel .app > p.note{display:none}
 .bcard .sick{font-size:9px;color:#c9d3e6;background:#2b3650;border-radius:3px;padding:0 3px;white-space:nowrap}
 /* 攻撃できるクリーチャー：上の辺に黄色の帯 */
 .bcard.can-atk{box-shadow:inset 0 3px 0 #f2b544}
-/* 手札：いまのマナで使えるカードを光らせる */
-.bcard.playable{box-shadow:0 0 0 1px #f2b544,0 0 8px rgba(242,181,68,.45)}
-.bcard.unplayable{opacity:.55}
+/* 手札：いまのマナで召喚・使用できるカードの縁を光らせる（使えないカードは通常の明るさのまま） */
+.bcard.playable{box-shadow:0 0 0 2px #f2b544,0 0 10px rgba(242,181,68,.6)}
 .bcard.sel{outline:2px solid #8fd3ff;outline-offset:1px}
 .bcard.flash{animation:cardFlash 3s ease-out both}
 @keyframes cardFlash{0%,40%{box-shadow:0 0 0 3px #ff7a59,0 0 16px rgba(255,122,89,.85)}100%{box-shadow:0 0 0 0 rgba(255,122,89,0)}}
