@@ -580,11 +580,25 @@
    */
   function untapForTurnStart(s, uid) {
     const p = s.players[uid], ss = [];
+    // ターンのはじめのアンタップを止める効果
+    const allBattle = s.order.flatMap((u) => s.players[u].battle);
+    const anyHas = (re) => allBattle.some((c) => has(s.infoOf(c.id), re));
+    const noMana = p.battle.some((c) => has(s.infoOf(c.id), /^自分のターンのはじめに、自分のマナゾーンにあるカードをアンタップできない/)); // 緑神龍クスダルフ
+    const noSpellMana = anyHas(/^誰も、自分自身のマナゾーンの呪文カードをアンタップできない/); // ガイアクラッシュ・クロウラー
+    const noCreature = anyHas(/^バトルゾーンにあるクリーチャーは、ターンのはじめにアンタップされない/); // ルナ・フォートレス
+    const kept = [];
     for (const z of ['mana', 'battle']) for (const c of p[z]) {
-      if (z === 'battle' && c.tapped && hasSilentSkill(s, c.id)) ss.push(c.k);
+      const info = s.infoOf(c.id) || { text: [], type: '' };
+      let keep = false;
+      if (z === 'mana') keep = noMana || (noSpellMana && info.type === '呪文');
+      else keep = (noCreature && info.type.includes('クリーチャー')) || has(info, /^ターンのはじめにアンタップする時、このクリーチャーはアンタップしない/) || c.noUntapTurn === s.turn;
+      if (keep) { if (c.tapped && z === 'battle') kept.push(s.nameOf(c.id) || '?'); }
+      else if (z === 'battle' && c.tapped && hasSilentSkill(s, c.id)) ss.push(c.k);
       else c.tapped = false;
       for (const g of c.gears) g.tapped = false;
     }
+    if (noMana) s.log.push({ by: uid, text: '（緑神龍クスダルフの効果で、マナゾーンのカードはアンタップされない）' });
+    if (kept.length) s.log.push({ by: uid, text: `（効果でアンタップされない：${kept.map((n) => '「' + n + '」').join('')}）` });
     s.ssPending = ss.length ? { uid, ks: ss } : null;
     if (ss.length) s.log.push({ by: uid, text: `（サイレントスキル：タップされている${ss.length}体は、アンタップするかSS能力を使うかを選びます）` });
   }
@@ -1061,6 +1075,12 @@
         if (!f.parent || f.sub !== 'gears') return false;
         f.list.splice(f.idx, 1); s.players[f.p].battle.push(fresh(c));
         log(`${p.name} が${cn}のクロスを外した`); return true;
+      }
+      case 'noUntap': {
+        // 驚愕の化身：次のそのプレイヤーのターンのはじめにアンタップできない
+        if (f.zone !== 'battle' || f.parent) return false;
+        c.noUntapTurn = a.turn | 0 || s.turn + 1;
+        log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${cn}は次のターンのはじめにアンタップできない`); return true;
       }
       case 'chooseRace': {
         if (f.zone !== 'battle' || f.parent) return false;

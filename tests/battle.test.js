@@ -485,3 +485,33 @@ test('バトルの後の効果：自分を破壊・文明スレイヤー・勝�
   s = r.add(P, 'resolve', { destroy: [am] });
   assert.strictEqual(B.find(s, dc).zone, 'hand', 'アメーバの効果でダーク・クラウンは手札へ');
 });
+
+test('ターンのはじめのアンタップを止める効果：クスダルフ・ルナ・フォートレス・ドミニカ・驚愕の化身', () => {
+  const names = ['緑神龍クスダルフ', 'ルナ・フォートレス', '光器ドミニカ', ...DECK.filter((n) => n !== 'アクア・ガード').slice(0, 7)];
+  const r = room(names);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm, to = 'battle') => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to }); return c.k; };
+  const card = (k) => B.find(s, k).card;
+  const tapAll = (u) => { for (const z of ['mana', 'battle']) for (const c of s.players[u][z]) s = r.add(u, 'tap', { k: c.k, v: true }); };
+  // ドミニカと、驚愕の化身で止めたクリーチャー
+  const dm = put(P, '光器ドミニカ'), br = put(P, '青銅の鎧'), m1 = put(P, '汽車男', 'mana');
+  const ot = put(O, '青銅の鎧');
+  tapAll(P);
+  s = r.add(O, 'noUntap', { k: br, turn: s.turn + 2 });
+  s = r.add(P, 'end'); s = r.add(O, 'end');
+  assert.strictEqual(card(dm).tapped, true, 'ドミニカはアンタップしない');
+  assert.strictEqual(card(br).tapped, true, '驚愕の化身で選ばれたクリーチャーはアンタップしない');
+  assert.strictEqual(card(m1).tapped, false, 'マナはアンタップ');
+  // クスダルフ：自分のマナがアンタップされない
+  put(P, '緑神龍クスダルフ');
+  tapAll(P);
+  s = r.add(P, 'end'); s = r.add(O, 'end');
+  assert.strictEqual(card(m1).tapped, true, 'クスダルフがいるとマナはアンタップされない');
+  assert.strictEqual(card(br).tapped, false, '次のターンにはアンタップされる');
+  // ルナ・フォートレス：クリーチャーはアンタップされない（相手のクリーチャーも）
+  put(O, 'ルナ・フォートレス');
+  s = r.add(O, 'tap', { k: ot, v: true });
+  s = r.add(P, 'end');
+  assert.strictEqual(card(ot).tapped, true, 'ルナ・フォートレスがいるとクリーチャーはアンタップされない');
+});

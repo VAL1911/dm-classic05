@@ -1194,11 +1194,25 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
    */
   function untapForTurnStart(s, uid) {
     const p = s.players[uid], ss = [];
+    // ターンのはじめのアンタップを止める効果
+    const allBattle = s.order.flatMap((u) => s.players[u].battle);
+    const anyHas = (re) => allBattle.some((c) => has(s.infoOf(c.id), re));
+    const noMana = p.battle.some((c) => has(s.infoOf(c.id), /^自分のターンのはじめに、自分のマナゾーンにあるカードをアンタップできない/)); // 緑神龍クスダルフ
+    const noSpellMana = anyHas(/^誰も、自分自身のマナゾーンの呪文カードをアンタップできない/); // ガイアクラッシュ・クロウラー
+    const noCreature = anyHas(/^バトルゾーンにあるクリーチャーは、ターンのはじめにアンタップされない/); // ルナ・フォートレス
+    const kept = [];
     for (const z of ['mana', 'battle']) for (const c of p[z]) {
-      if (z === 'battle' && c.tapped && hasSilentSkill(s, c.id)) ss.push(c.k);
+      const info = s.infoOf(c.id) || { text: [], type: '' };
+      let keep = false;
+      if (z === 'mana') keep = noMana || (noSpellMana && info.type === '呪文');
+      else keep = (noCreature && info.type.includes('クリーチャー')) || has(info, /^ターンのはじめにアンタップする時、このクリーチャーはアンタップしない/) || c.noUntapTurn === s.turn;
+      if (keep) { if (c.tapped && z === 'battle') kept.push(s.nameOf(c.id) || '?'); }
+      else if (z === 'battle' && c.tapped && hasSilentSkill(s, c.id)) ss.push(c.k);
       else c.tapped = false;
       for (const g of c.gears) g.tapped = false;
     }
+    if (noMana) s.log.push({ by: uid, text: '（緑神龍クスダルフの効果で、マナゾーンのカードはアンタップされない）' });
+    if (kept.length) s.log.push({ by: uid, text: `（効果でアンタップされない：${kept.map((n) => '「' + n + '」').join('')}）` });
     s.ssPending = ss.length ? { uid, ks: ss } : null;
     if (ss.length) s.log.push({ by: uid, text: `（サイレントスキル：タップされている${ss.length}体は、アンタップするかSS能力を使うかを選びます）` });
   }
@@ -1675,6 +1689,12 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
         if (!f.parent || f.sub !== 'gears') return false;
         f.list.splice(f.idx, 1); s.players[f.p].battle.push(fresh(c));
         log(`${p.name} が${cn}のクロスを外した`); return true;
+      }
+      case 'noUntap': {
+        // 驚愕の化身：次のそのプレイヤーのターンのはじめにアンタップできない
+        if (f.zone !== 'battle' || f.parent) return false;
+        c.noUntapTurn = a.turn | 0 || s.turn + 1;
+        log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${cn}は次のターンのはじめにアンタップできない`); return true;
       }
       case 'chooseRace': {
         if (f.zone !== 'battle' || f.parent) return false;
@@ -2776,6 +2796,10 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
       if (ui.tab === 'battle') { closeMenu(); render(); }
       if (bt.effQueue && bt.effQueue.length) setTimeout(runImmediate, 0);
+      // 入室より前に始まっていたターンには出さない
+      const lastTurnAct = [...bt.actions].reverse().find((x) => ['end', 'extraTurn', 'start'].includes(x.t));
+      if (!fresh && !(lastTurnAct && typeof lastTurnAct.at === 'number' && lastTurnAct.at >= bt.enteredAt - 2000)) { if (bt.state && bt.state.active) bt.startDone = bt.state.turn; }
+      else setTimeout(startTurnFlow, 0);
     }, 16);
   }
   const myName = () => localStorage.getItem('dm-name') || '';
@@ -3190,10 +3214,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     }
     const destroyed = a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : [];
     for (const k of destroyed) addHint(idOf(k), 'destroyed', ownerOf(k), k);
-    if (a.t === 'end' || a.t === 'extraTurn') {
-      const act = s.active;
-      for (const u of s.order) for (const c of s.players[u].battle) addHint(c.id, u === act ? 'myTurnStart' : 'oppTurnStart', u, c.k);
-    }
+    // ターンのはじめの効果は「ターンのはじめの処理」パネルで扱う（startTurnFlow）
   }
 
   function hintsPanel() {
@@ -3334,12 +3355,15 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   }
   /** ターンの終わりの処理の一覧。実行する任意の項目の key の配列、戻るなら null */
   function askEndItems(items) {
+    return askItems('⏰ ターンの終わりの処理', '上から順に処理してからターンを終了します。「〜してもよい」はチェックを外すと行いません。手動の項目は、戻って処理してから終了してください。', items, '処理してターン終了', '戻る');
+  }
+  function askItems(title, note, items, okLabel, cancelLabel) {
     return new Promise((resolve) => {
       let sel = items.filter((it) => it.optional).map((it) => it.key);
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const draw = () => {
         const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
-          h('p', { style: 'margin-top:0' }, h('b', null, '⏰ ターンの終わりの処理'), h('br'), h('span.note', null, '上から順に処理してからターンを終了します。「〜してもよい」はチェックを外すと行いません。手動の項目は、戻って処理してから終了してください。')),
+          h('p', { style: 'margin-top:0' }, h('b', null, title), h('br'), h('span.note', null, note)),
           h('div.pay-list', null, items.map((it) => {
             const c = it.cardId && card(it.cardId);
             const on = !it.optional || sel.includes(it.key);
@@ -3348,14 +3372,87 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
               c ? h('b', null, `「${c.name}」`) : null, ' ', it.desc, it.sid ? h('span.note', null, '（予約）') : null);
           })),
           h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' },
-            h('button.btn', { onclick: () => done(null) }, '戻る'),
-            h('button.btn.primary', { onclick: () => done(sel) }, '処理してターン終了')));
+            cancelLabel ? h('button.btn', { onclick: () => done(null) }, cancelLabel) : null,
+            h('button.btn.primary', { onclick: () => done(sel) }, okLabel)));
         $('#modal').replaceChildren(box); $('#modal').classList.add('on');
       };
       draw();
       pendingModal = () => resolve(null);
     });
   }
+  // ---------- ターンのはじめの処理 ----------
+  /** 選択肢のボタンから1つ選ぶ。選んだ値、やめたら null */
+  function askChoice(msg, options) {
+    return new Promise((resolve) => {
+      const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
+      const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+        h('p', { style: 'margin-top:0' }, msg),
+        h('div.row', { style: 'flex-wrap:wrap;gap:6px;justify-content:flex-end' }, options.map(([label, v]) => h('button.btn', { onclick: () => done(v) }, label))));
+      $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+      pendingModal = () => resolve(null);
+    });
+  }
+  /** 自分のターンのはじめに処理するもの（{ key, cardId, desc, optional, manual, run }） */
+  function startItems() {
+    const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me), items = [];
+    if (s.active !== me || s.winner) return items;
+    const P = () => bt.state.players[me];
+    const drew = !(s.turn === 1 && s.firstPlayer === me);
+    const myCreatures = () => P().battle.filter((c) => card(c.id).type !== 'クロスギア');
+    const has = (c, re) => card(c.id).text.some((t) => re.test(t));
+    const add = (c, it) => items.push({ key: c.k + ':' + items.length, cardId: c.id, ...it });
+    const draws = [], after = [];
+    for (const u of s.order) for (const c of s.players[u].battle) {
+      const mine = u === me;
+      if (mine && drew && has(c, /自分のターンのはじめにカードを1枚引くとき、もう1枚余分に引いてもよい/)) draws.push([c, { desc: 'カードをもう1枚余分に引く', optional: true, run: async () => send({ t: 'draw' }) }]);
+      if (mine && drew && has(c, /^自分のターンのはじめにカードを1枚引く時、バトルゾーンにある自分の一番パワーの大きいクリーチャーが相手のどのクリーチャーよりも大きければ/)) {
+        const mx = (u2) => Math.max(-1, ...s.players[u2].battle.filter((b) => card(b.id).type !== 'クロスギア').map((b) => R.power(s, b)));
+        if (mx(me) > mx(opp)) draws.push([c, { desc: '自分の一番パワーの大きいクリーチャーが相手のどれよりも大きいので、もう1枚余分に引く', optional: true, run: async () => send({ t: 'draw' }) }]);
+      }
+      if (mine && drew && has(c, /^ターンのはじめにカードを引く時、2枚まで余分に引く/)) draws.push([c, { desc: 'カードを2枚まで余分に引く', run: async () => { const n = await askChoice('余分に何枚引きますか？（アクア・オフィサー）', [['引かない', 0], ['1枚', 1], ['2枚', 2]]); for (let i = 0; i < (n || 0); i++) { send({ t: 'draw' }); await sleep(60); } } }]);
+      if (drew && has(c, /^プレイヤーがターンのはじめにカードを引いた時、そのプレイヤーは自分自身の手札を1枚、持ち主のマナゾーンに置いてもよい/)) after.push([c, { desc: '手札を1枚マナゾーンに置く', optional: true, run: async () => {
+        const cs = P().hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand' }));
+        const ks = cs.length ? await askPick('マナゾーンに置く手札を選んでください（1枚まで）', cs, 0, 1) : [];
+        for (const k of ks || []) mv(k, 'mana'); } }]);
+      if (has(c, /^各プレイヤーは、自分のターンのはじめに、自身のクリーチャーを1体破壊する/)) after.push([c, { desc: '自分のクリーチャーを1体破壊する', run: async () => {
+        const cs = myCreatures().map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'battle' }));
+        if (!cs.length) return;
+        const ks = cs.length === 1 ? [cs[0].k] : await askPick('破壊する自分のクリーチャーを選んでください（鬼面超人エル・アンドレ）', cs, 1, 1);
+        for (const k of ks || []) mv(k, 'grave', { as: 'destroy' }); } }]);
+      if (!mine && has(c, /^相手のターンのはじめに、相手はバトルゾーンにある自分自身の攻撃できるクリーチャーを1体選ぶ/)) {
+        const cs = myCreatures().filter((x) => !R.cantAttack(s, x));
+        if (cs.length) after.push([c, { desc: '自分の攻撃できるクリーチャーを1体選び、このターン「可能であれば攻撃する」にする（相手のポゼスト・マフラー）', run: async () => {
+          const ks = cs.length === 1 ? [cs[0].k] : await askPick('このターン攻撃させるクリーチャーを選んでください（ポゼスト・マフラー）', cs.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'battle' })), 1, 1);
+          for (const k of ks || []) send({ t: 'force', k, turn: bt.state.turn, src: c.id }); } }]);
+      }
+      if (has(c, /^各プレイヤーは、自分のターンのはじめにカードをアンタップした時、自分自身のマナゾーンのカードを好きな枚数タップしてもよい/)) after.push([c, { desc: 'マナを2枚タップするごとに、自分のクリーチャーを1体アンタップ', optional: true, run: async () => {
+        const mana = P().mana.filter((x) => !x.tapped), cs = myCreatures().filter((x) => x.tapped).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'battle' }));
+        const n = Math.min(Math.floor(mana.length / 2), cs.length);
+        if (!n) { toast('アンタップできるクリーチャーかマナが足りません'); return; }
+        const ks = await askPick(`アンタップするクリーチャーを選んでください（${n}体まで。1体につきマナを2枚タップ）`, cs, 0, n);
+        for (const [i, k] of (ks || []).entries()) { send({ t: 'tap', k: mana[i * 2].k, v: true }); send({ t: 'tap', k: mana[i * 2 + 1].k, v: true }); send({ t: 'tap', k, v: false }); await sleep(60); } } }]);
+    }
+    for (const [c, it] of [...draws, ...after]) add(c, it);
+    return items;
+  }
+  /** 自分のターンが始まったら、ターンのはじめの処理を出す */
+  async function startTurnFlow() {
+    const s = bt.state, me = bt.net.uid;
+    if (s.active !== me || s.winner || s.pending || (s.ssPending && s.ssPending.uid === me) || bt.startDone === s.turn || bt.startBusy) return;
+    bt.startDone = s.turn;
+    const items = startItems();
+    if (!items.length) return;
+    bt.startBusy = true;
+    try {
+      const sel = await askItems('🌅 ターンのはじめの処理', '上から順に処理します。「〜してもよい」はチェックを外すと行いません。', items, '処理する', null);
+      for (const it of items) {
+        if (it.manual || (it.optional && !(sel || []).includes(it.key))) continue;
+        await it.run();
+        await sleep(80);
+      }
+    } finally { bt.startBusy = false; }
+  }
+
   /** 自分のターン中、ターンの終わりに処理するものがあれば、ターン終了ボタンの近くに出す */
   function turnEndReminder() {
     const s = bt.state, me = bt.net.uid;
@@ -3730,6 +3827,17 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
   }
   function effectPlan0(e, text, src) {
     if (e.type === 'schedule') return delayPlan(e.text, text, src);
+    if (e.type === 'noUntap') {
+      // 驚愕の化身：相手のタップされているクリーチャー1体は、次の相手のターンのはじめにアンタップできない
+      const tg = { owner: 'opp', tapped: true, n: 1 };
+      return { desc: '相手のタップされているクリーチャーを1体選び、次のターンのはじめにアンタップできなくする', get auto() { return candidates(tg, ['battle'], src.k).length === 1; }, run: async () => {
+        const cs = candidates(tg, ['battle'], src.k);
+        if (!cs.length) { toast('相手のタップされているクリーチャーがいません'); return true; }
+        const ks = cs.length === 1 ? [cs[0].k] : await askPick('次のターンのはじめにアンタップできなくするクリーチャーを選んでください', cs, 1, 1); if (!ks) return false;
+        const f0 = src.k && DMBattle.find(bt.state, src.k);
+        for (const k of ks) send({ t: 'noUntap', k, turn: bt.state.turn + 1, src: f0 ? f0.card.id : undefined });
+        return true; } };
+    }
     if (e.type === 'extraTurn') return { desc: '（追加ターンは「EXターン開始」ボタンで始める）', run: async () => true };
     const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
     // 「種族を1つ選ぶ」は、行の中の最初の効果でまとめて処理する
@@ -3884,12 +3992,14 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const costLine = (l) => l.optional && isCostLine(l.text) && ['selfDiscard', 'manaToGrave'].includes((l.effects[0] || {}).type) && l.effects.slice(1).every((e) => BUFF_TYPES.has(e.type)) && plannable(l) && (parseBuff(l.text) || {}).who === 'self';
     const revealLine = (l) => !!parseReveal(l.text) && plannable(l);
     const raceLine = (l) => /種族を1つ選/.test(l.text) && !!racePlan(l.text, { k: srcK });
+    const noUntapLine = (l) => /相手は次の自分自身のターンのはじめに、そのクリーチャーをアンタップできない/.test(l.text);
     const forceLine = (l) => l.effects.length > 0 && l.effects.every((e) => e.type === 'mustAttack') && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
-    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l))) : [];
+    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l))) : [];
     for (const l0 of auto) {
       // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
-      let l = raceLine(l0) ? { ...l0, effects: [{ type: 'chooseRace' }, ...l0.effects] }
+      let l = noUntapLine(l0) ? { ...l0, effects: [{ type: 'noUntap' }] }
+        : raceLine(l0) ? { ...l0, effects: [{ type: 'chooseRace' }, ...l0.effects] }
         : buffLine(l0) && !l0.effects.some((e) => BUFF_TYPES.has(e.type)) ? { ...l0, effects: [{ type: 'grantKeyword' }, ...l0.effects] } : l0;
       if (l.delayed) l = { ...l, effects: [...l.effects, { type: 'schedule', text: l.delayed }] };
       bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: l, step: 0, asked: false });
