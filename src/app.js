@@ -1381,8 +1381,8 @@
     });
   }
   // ---------- ターンのはじめの処理 ----------
-  /** 選択肢のボタンから1つ選ぶ。選んだ値、やめたら null */
-  function askChoice(msg, options) {
+  /** 選択肢のボタンから1つ選ぶ（options：[表示, 値]）。選んだ値、やめたら null */
+  function askOption(msg, options) {
     return new Promise((resolve) => {
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
@@ -1409,7 +1409,7 @@
         const mx = (u2) => Math.max(-1, ...s.players[u2].battle.filter((b) => card(b.id).type !== 'クロスギア').map((b) => R.power(s, b)));
         if (mx(me) > mx(opp)) draws.push([c, { desc: '自分の一番パワーの大きいクリーチャーが相手のどれよりも大きいので、もう1枚余分に引く', optional: true, run: async () => send({ t: 'draw' }) }]);
       }
-      if (mine && drew && has(c, /^ターンのはじめにカードを引く時、2枚まで余分に引く/)) draws.push([c, { desc: 'カードを2枚まで余分に引く', run: async () => { const n = await askChoice('余分に何枚引きますか？（アクア・オフィサー）', [['引かない', 0], ['1枚', 1], ['2枚', 2]]); for (let i = 0; i < (n || 0); i++) { send({ t: 'draw' }); await sleep(60); } } }]);
+      if (mine && drew && has(c, /^ターンのはじめにカードを引く時、2枚まで余分に引く/)) draws.push([c, { desc: 'カードを2枚まで余分に引く', run: async () => { const n = await askOption('余分に何枚引きますか？（アクア・オフィサー）', [['引かない', 0], ['1枚', 1], ['2枚', 2]]); for (let i = 0; i < (n || 0); i++) { send({ t: 'draw' }); await sleep(60); } } }]);
       if (drew && has(c, /^プレイヤーがターンのはじめにカードを引いた時、そのプレイヤーは自分自身の手札を1枚、持ち主のマナゾーンに置いてもよい/)) after.push([c, { desc: '手札を1枚マナゾーンに置く', optional: true, run: async () => {
         const cs = P().hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand' }));
         const ks = cs.length ? await askPick('マナゾーンに置く手札を選んでください（1枚まで）', cs, 0, 1) : [];
