@@ -293,6 +293,57 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .dock-dot.on{background:var(--accent);box-shadow:0 0 8px var(--accent);animation:dockPulse 1.2s ease-in-out infinite}
 @keyframes dockPulse{50%{opacity:.35}}
 .toast{bottom:70px}
+/* ---- 対戦中の画面（盤面を画面いっぱいに。スクロールしない） ---- */
+.controls-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.controls-row .controls{margin:0}
+.controls-row .check{margin-left:auto}
+body.duel{overflow:hidden}
+body.duel .app{max-width:none;height:100vh;padding:8px;box-sizing:border-box}
+body.duel header.top,body.duel nav.tabs{display:none}
+body.duel #view{height:100%}
+.duel-wrap{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:10px;height:100%;align-items:stretch}
+.duel-wrap .board{height:100%;min-height:0;gap:6px}
+.duel-wrap .side{flex:1 1 0;min-height:0;overflow:auto;padding:6px 8px}
+.duel-wrap .side-head{padding:0 2px 4px;gap:8px}
+.duel-wrap .side.me .side-head{padding:4px 2px 0}
+.duel-wrap .side-body{gap:8px}
+.duel-wrap .side.me .side-body{grid-template-columns:minmax(0,1fr) 128px}
+.duel-wrap .side-main{gap:6px}
+.duel-wrap .zone{padding:4px 6px}
+.duel-wrap .zone-label{margin-bottom:2px}
+.duel-wrap .battle-zone .zone-cards{min-height:78px}
+.duel-wrap .bcard{width:94px;min-height:74px;font-size:11px}
+.duel-wrap .bcard.back{width:38px;min-height:52px}
+.duel-wrap .hand-zone.opp .bcard.back{width:26px;min-height:36px}
+.duel-wrap .zone-cards.small .bcard:not(.back){width:84px;min-height:44px}
+.duel-wrap .board-mid{flex:none;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;padding:4px 8px;font-size:15px}
+.duel-wrap .board-mid .turnend-note{margin:0;padding:2px 8px;font-size:12px;font-weight:400;letter-spacing:0}
+.duel-wrap .log-panel{position:static;margin:0;height:100%;min-height:0;display:flex;flex-direction:column;padding:10px}
+.duel-wrap .log-panel .battle-log{flex:1;min-height:0;max-height:none}
+.log-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.piles.with-controls .controls{display:flex;flex-direction:column;gap:6px;margin:6px 0 0}
+.piles.with-controls .controls .btn{width:100%;padding:7px 6px;font-size:13px}
+.duel-wrap .pile{padding:6px}
+body.duel .pick-bar{position:fixed;top:8px;left:50%;transform:translateX(-50%);width:min(980px,92vw);margin:0;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.result-float{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;width:min(520px,92vw);box-shadow:0 16px 48px rgba(0,0,0,.65)}
+.result-float .panel{margin:0}
+@media(max-width:1100px){.duel-wrap{grid-template-columns:minmax(0,1fr) 220px}}
+body.duel .app > p.note{display:none}
+.duel-wrap .side.opp{flex:0 1 auto}
+.duel-wrap .side.me{flex:1 1 0}
+.piles.with-controls{gap:6px}
+.piles.with-controls .pile{padding:4px}
+.piles.with-controls .pile b{font-size:17px}
+.piles.with-controls .controls{gap:4px}
+.piles.with-controls .controls .btn{padding:5px 4px;font-size:12px}
+/* 余った高さは両方のバトルゾーンに分ける */
+.duel-wrap .side.opp,.duel-wrap .side.me{flex:1 1 auto;display:flex;flex-direction:column}
+.duel-wrap .side-body{flex:1;min-height:0}
+.duel-wrap .side-main{min-height:0}
+.duel-wrap .battle-zone{flex:1}
+.duel-wrap .board > .pick-bar{position:static;transform:none;width:auto;margin:0;box-shadow:none;flex:none;padding:6px 10px}
+.duel-wrap .board > .pick-bar .row{flex-wrap:nowrap}
+.duel-wrap .board > .pick-bar .btn{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -4890,10 +4941,11 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const mana = h('div.zone.mana-zone', null,
       h('div.zone-label', null, `マナ ${p.mana.length}（使用可 ${p.mana.filter((c) => !c.tapped).length}）`),
       h('div.zone-cards.small', null, p.mana.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuMana(e, c, mine)) }))));
-    const piles = h('div.piles', null,
+    const piles = h('div.piles', { class: mine && bt.pileControls ? 'with-controls' : '' },
       h('div.pile.clickable', { onclick: (e) => (pick ? null : mine ? menuDeck(e) : menuOppDeck(e, uid)) }, h('b', null, p.deck.length), h('span', null, '山札')),
       h('div.pile.clickable', { onclick: () => { bt.modal = { kind: 'grave', uid }; render(); } }, h('b', null, p.grave.length), h('span', null, '墓地'),
-        p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null));
+        p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null),
+      mine ? bt.pileControls : null);
     const hand = mine
       ? h('div.zone.hand-zone', null, h('div.zone-label', null, `手札 ${p.hand.length}`, h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuMyHandAll(e) }, '手札全体の操作')),
         h('div.zone-cards', null, p.hand.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuHand(e, c)) }))))
@@ -4975,6 +5027,8 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       s.mode === 'owned' && decks.some((d) => deckLack(d) && !deckIssues(d).length) ? h('p.note', null, 'この部屋は「所持カードのみ」なので、未所持カードを含むデッキは選べません') : null) : null;
     const started = s.order.length === 2;
     const myTurn = s.active === me && !s.winner;
+    const duel = started && seated; // 対戦中：盤面だけを画面いっぱいに出す
+    // 操作ボタン：対戦中は自分の山札・墓地の列に縦に並べる
     const controls = started && seated ? h('div.controls', null,
       h('button.btn.primary', { disabled: !myTurn, onclick: () => endTurnFlow('end'), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
       s.exReady && s.exReady.uid === me && myTurn ? h('button.btn.ex', {
@@ -4984,9 +5038,17 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
       h('button.btn', { onclick: () => send({ t: 'draw', n: 1 }), disabled: !!s.winner }, 'ドロー'),
       h('button.btn', { onclick: () => send({ t: 'untapAll' }), disabled: !!s.winner }, '全アンタップ'),
       h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
-      h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了'),
-      h('label.check', { style: 'margin-left:auto', title: '召喚・呪文・S・トリガーなどで、対象を選ぶ必要がない効果（例：青銅の鎧）は「実行」を押さずにすぐ処理します' },
-        h('input', { type: 'checkbox', checked: immediateOn(), onchange: (e) => { localStorage.setItem('dm-auto-immediate', e.target.checked ? 'on' : 'off'); render(); if (e.target.checked) runImmediate(); } }), ' 選ぶもののない効果はすぐ処理')) : null;
+      h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了')) : null;
+    bt.pileControls = duel ? controls : null;
+    // 部屋の情報・設定（対戦中は ☰ のメニューから）
+    const roomMenu = (e) => openMenu(e, `部屋 ${bt.room.code}・${MODE_LABEL[s.mode]}・第${s.game}戦${scoreText(s) ? '・' + scoreText(s) : ''}`, [
+      ['招待URLをコピー', () => { navigator.clipboard && navigator.clipboard.writeText(invite); toast('招待URLをコピーしました'); }],
+      [`${immediateOn() ? '☑' : '☐'} 選ぶもののない効果はすぐ処理`, () => { localStorage.setItem('dm-auto-immediate', immediateOn() ? 'off' : 'on'); render(); if (immediateOn()) runImmediate(); }],
+      [`参加者：${Object.values(bt.players).map((p) => p.name + (p.online ? '' : '（離席）')).join('、') || '—'}`, () => {}, true],
+      [`同期チェック：${DMBattle.digest(s)}`, () => {}, true],
+      '-',
+      ['退出', leaveRoom],
+    ]);
     const ai = attackInfo();
     const resultPanel = s.winner ? h('div.panel.result-panel', null,
       h('div.result-title', null, s.winner === me ? '🏆 あなたの勝ち！' : seated ? '敗北…' : `勝者：${s.players[s.winner].name}`),
@@ -5010,15 +5072,25 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     const others = s.order.filter((u) => u !== me), mineFirst = seated ? [me] : [];
     const board = started ? h('div.board', null,
       (seated ? others : s.order.slice(1)).map(sideView),
-      h('div.board-mid', { class: s.winner ? 'win' : s.active === me ? 'mine' : 'theirs' },
-        s.winner ? `勝者：${s.players[s.winner].name}`
+      // 対戦中に攻撃先などを選んでいる間は、ターン表示の場所に選び方の案内を出す
+      duel && pickBar ? pickBar : h('div.board-mid', { class: s.winner ? 'win' : s.active === me ? 'mine' : 'theirs' },
+        h('span', null, s.winner ? `勝者：${s.players[s.winner].name}`
           : s.active === me ? `▶ あなたのターン（ターン${s.turn}）`
             : `${s.players[s.active].name} のターン（ターン${s.turn}）`),
+        duel ? turnEndReminder() : null, duel ? asksNote() : null),
       (seated ? mineFirst : s.order.slice(0, 1)).map(sideView))
       : h('div.panel.note', null, '2人が着席すると対戦が始まります');
-    const logPanel = h('div.panel.log-panel', null, chatIn, h('div.battle-log', null, renderLog(s, me)));
+    const logPanel = h('div.panel.log-panel', null,
+      duel ? h('div.log-head', null, h('b', null, `部屋 ${bt.room.code}`), h('span.note', null, `第${s.game}戦`), h('span', { 'data-digest': '', hidden: true }, DMBattle.digest(s)), h('span', { style: 'flex:1' }), h('button.btn.mini-btn', { onclick: roomMenu, title: '招待URL・設定・退出' }, '☰ メニュー')) : null,
+      chatIn, h('div.battle-log', null, renderLog(s, me)));
     if (bt.modal) battleModal();
-    return [header, resultPanel, seatPanel, pickBar, controls, turnEndReminder(), asksNote(), h('div.table-wrap', null, board, logPanel), processDock()];
+    if (duel) {
+      document.body.classList.add('duel');
+      return [h('div.table-wrap.duel-wrap', null, board, logPanel), resultPanel ? h('div.result-float', null, resultPanel) : null, processDock()];
+    }
+    const immediateBox = controls ? h('label.check', { title: '召喚・呪文・S・トリガーなどで、対象を選ぶ必要がない効果（例：青銅の鎧）は「実行」を押さずにすぐ処理します' },
+      h('input', { type: 'checkbox', checked: immediateOn(), onchange: (e) => { localStorage.setItem('dm-auto-immediate', e.target.checked ? 'on' : 'off'); render(); if (e.target.checked) runImmediate(); } }), ' 選ぶもののない効果はすぐ処理') : null;
+    return [header, resultPanel, seatPanel, pickBar, controls ? h('div.controls-row', null, controls, immediateBox) : null, turnEndReminder(), asksNote(), h('div.table-wrap', null, board, logPanel), processDock()];
   }
 
   // ---------- 描画 ----------
@@ -5028,6 +5100,7 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
     // 再描画で入力中の欄（data-keep を付けたもの）のフォーカスとカーソル位置を保つ
     const ae = document.activeElement, keep = ae && ae.dataset && ae.dataset.keep;
     const sel = keep && 'selectionStart' in ae ? [ae.selectionStart, ae.selectionEnd] : null;
+    document.body.classList.remove('duel'); // 対戦中の画面（renderBattle が付け直す）
     const view = { open: renderOpen, collection: renderCollection, deck: renderDeck, battle: renderBattle, history: renderHistory, stats: renderStats }[ui.tab]();
     $('#view').replaceChildren(...view.flat().filter((x) => x != null && x !== false));
     if (keep) { const el = $(`[data-keep="${keep}"]`); if (el) { el.focus(); if (sel) try { el.setSelectionRange(...sel); } catch { /* 範囲指定できない欄 */ } } }

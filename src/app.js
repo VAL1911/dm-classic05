@@ -2560,10 +2560,11 @@
     const mana = h('div.zone.mana-zone', null,
       h('div.zone-label', null, `マナ ${p.mana.length}（使用可 ${p.mana.filter((c) => !c.tapped).length}）`),
       h('div.zone-cards.small', null, p.mana.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuMana(e, c, mine)) }))));
-    const piles = h('div.piles', null,
+    const piles = h('div.piles', { class: mine && bt.pileControls ? 'with-controls' : '' },
       h('div.pile.clickable', { onclick: (e) => (pick ? null : mine ? menuDeck(e) : menuOppDeck(e, uid)) }, h('b', null, p.deck.length), h('span', null, '山札')),
       h('div.pile.clickable', { onclick: () => { bt.modal = { kind: 'grave', uid }; render(); } }, h('b', null, p.grave.length), h('span', null, '墓地'),
-        p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null));
+        p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null),
+      mine ? bt.pileControls : null);
     const hand = mine
       ? h('div.zone.hand-zone', null, h('div.zone-label', null, `手札 ${p.hand.length}`, h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuMyHandAll(e) }, '手札全体の操作')),
         h('div.zone-cards', null, p.hand.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuHand(e, c)) }))))
@@ -2645,6 +2646,8 @@
       s.mode === 'owned' && decks.some((d) => deckLack(d) && !deckIssues(d).length) ? h('p.note', null, 'この部屋は「所持カードのみ」なので、未所持カードを含むデッキは選べません') : null) : null;
     const started = s.order.length === 2;
     const myTurn = s.active === me && !s.winner;
+    const duel = started && seated; // 対戦中：盤面だけを画面いっぱいに出す
+    // 操作ボタン：対戦中は自分の山札・墓地の列に縦に並べる
     const controls = started && seated ? h('div.controls', null,
       h('button.btn.primary', { disabled: !myTurn, onclick: () => endTurnFlow('end'), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
       s.exReady && s.exReady.uid === me && myTurn ? h('button.btn.ex', {
@@ -2654,9 +2657,17 @@
       h('button.btn', { onclick: () => send({ t: 'draw', n: 1 }), disabled: !!s.winner }, 'ドロー'),
       h('button.btn', { onclick: () => send({ t: 'untapAll' }), disabled: !!s.winner }, '全アンタップ'),
       h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
-      h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了'),
-      h('label.check', { style: 'margin-left:auto', title: '召喚・呪文・S・トリガーなどで、対象を選ぶ必要がない効果（例：青銅の鎧）は「実行」を押さずにすぐ処理します' },
-        h('input', { type: 'checkbox', checked: immediateOn(), onchange: (e) => { localStorage.setItem('dm-auto-immediate', e.target.checked ? 'on' : 'off'); render(); if (e.target.checked) runImmediate(); } }), ' 選ぶもののない効果はすぐ処理')) : null;
+      h('button.btn.danger', { disabled: !!s.winner, onclick: async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); } }, '投了')) : null;
+    bt.pileControls = duel ? controls : null;
+    // 部屋の情報・設定（対戦中は ☰ のメニューから）
+    const roomMenu = (e) => openMenu(e, `部屋 ${bt.room.code}・${MODE_LABEL[s.mode]}・第${s.game}戦${scoreText(s) ? '・' + scoreText(s) : ''}`, [
+      ['招待URLをコピー', () => { navigator.clipboard && navigator.clipboard.writeText(invite); toast('招待URLをコピーしました'); }],
+      [`${immediateOn() ? '☑' : '☐'} 選ぶもののない効果はすぐ処理`, () => { localStorage.setItem('dm-auto-immediate', immediateOn() ? 'off' : 'on'); render(); if (immediateOn()) runImmediate(); }],
+      [`参加者：${Object.values(bt.players).map((p) => p.name + (p.online ? '' : '（離席）')).join('、') || '—'}`, () => {}, true],
+      [`同期チェック：${DMBattle.digest(s)}`, () => {}, true],
+      '-',
+      ['退出', leaveRoom],
+    ]);
     const ai = attackInfo();
     const resultPanel = s.winner ? h('div.panel.result-panel', null,
       h('div.result-title', null, s.winner === me ? '🏆 あなたの勝ち！' : seated ? '敗北…' : `勝者：${s.players[s.winner].name}`),
@@ -2680,15 +2691,25 @@
     const others = s.order.filter((u) => u !== me), mineFirst = seated ? [me] : [];
     const board = started ? h('div.board', null,
       (seated ? others : s.order.slice(1)).map(sideView),
-      h('div.board-mid', { class: s.winner ? 'win' : s.active === me ? 'mine' : 'theirs' },
-        s.winner ? `勝者：${s.players[s.winner].name}`
+      // 対戦中に攻撃先などを選んでいる間は、ターン表示の場所に選び方の案内を出す
+      duel && pickBar ? pickBar : h('div.board-mid', { class: s.winner ? 'win' : s.active === me ? 'mine' : 'theirs' },
+        h('span', null, s.winner ? `勝者：${s.players[s.winner].name}`
           : s.active === me ? `▶ あなたのターン（ターン${s.turn}）`
             : `${s.players[s.active].name} のターン（ターン${s.turn}）`),
+        duel ? turnEndReminder() : null, duel ? asksNote() : null),
       (seated ? mineFirst : s.order.slice(0, 1)).map(sideView))
       : h('div.panel.note', null, '2人が着席すると対戦が始まります');
-    const logPanel = h('div.panel.log-panel', null, chatIn, h('div.battle-log', null, renderLog(s, me)));
+    const logPanel = h('div.panel.log-panel', null,
+      duel ? h('div.log-head', null, h('b', null, `部屋 ${bt.room.code}`), h('span.note', null, `第${s.game}戦`), h('span', { 'data-digest': '', hidden: true }, DMBattle.digest(s)), h('span', { style: 'flex:1' }), h('button.btn.mini-btn', { onclick: roomMenu, title: '招待URL・設定・退出' }, '☰ メニュー')) : null,
+      chatIn, h('div.battle-log', null, renderLog(s, me)));
     if (bt.modal) battleModal();
-    return [header, resultPanel, seatPanel, pickBar, controls, turnEndReminder(), asksNote(), h('div.table-wrap', null, board, logPanel), processDock()];
+    if (duel) {
+      document.body.classList.add('duel');
+      return [h('div.table-wrap.duel-wrap', null, board, logPanel), resultPanel ? h('div.result-float', null, resultPanel) : null, processDock()];
+    }
+    const immediateBox = controls ? h('label.check', { title: '召喚・呪文・S・トリガーなどで、対象を選ぶ必要がない効果（例：青銅の鎧）は「実行」を押さずにすぐ処理します' },
+      h('input', { type: 'checkbox', checked: immediateOn(), onchange: (e) => { localStorage.setItem('dm-auto-immediate', e.target.checked ? 'on' : 'off'); render(); if (e.target.checked) runImmediate(); } }), ' 選ぶもののない効果はすぐ処理') : null;
+    return [header, resultPanel, seatPanel, pickBar, controls ? h('div.controls-row', null, controls, immediateBox) : null, turnEndReminder(), asksNote(), h('div.table-wrap', null, board, logPanel), processDock()];
   }
 
   // ---------- 描画 ----------
@@ -2698,6 +2719,7 @@
     // 再描画で入力中の欄（data-keep を付けたもの）のフォーカスとカーソル位置を保つ
     const ae = document.activeElement, keep = ae && ae.dataset && ae.dataset.keep;
     const sel = keep && 'selectionStart' in ae ? [ae.selectionStart, ae.selectionEnd] : null;
+    document.body.classList.remove('duel'); // 対戦中の画面（renderBattle が付け直す）
     const view = { open: renderOpen, collection: renderCollection, deck: renderDeck, battle: renderBattle, history: renderHistory, stats: renderStats }[ui.tab]();
     $('#view').replaceChildren(...view.flat().filter((x) => x != null && x !== false));
     if (keep) { const el = $(`[data-keep="${keep}"]`); if (el) { el.focus(); if (sel) try { el.setSelectionRange(...sel); } catch { /* 範囲指定できない欄 */ } } }

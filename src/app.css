@@ -287,3 +287,54 @@ label.check{display:flex;align-items:center;gap:6px;cursor:pointer}
 .dock-dot.on{background:var(--accent);box-shadow:0 0 8px var(--accent);animation:dockPulse 1.2s ease-in-out infinite}
 @keyframes dockPulse{50%{opacity:.35}}
 .toast{bottom:70px}
+/* ---- 対戦中の画面（盤面を画面いっぱいに。スクロールしない） ---- */
+.controls-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.controls-row .controls{margin:0}
+.controls-row .check{margin-left:auto}
+body.duel{overflow:hidden}
+body.duel .app{max-width:none;height:100vh;padding:8px;box-sizing:border-box}
+body.duel header.top,body.duel nav.tabs{display:none}
+body.duel #view{height:100%}
+.duel-wrap{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:10px;height:100%;align-items:stretch}
+.duel-wrap .board{height:100%;min-height:0;gap:6px}
+.duel-wrap .side{flex:1 1 0;min-height:0;overflow:auto;padding:6px 8px}
+.duel-wrap .side-head{padding:0 2px 4px;gap:8px}
+.duel-wrap .side.me .side-head{padding:4px 2px 0}
+.duel-wrap .side-body{gap:8px}
+.duel-wrap .side.me .side-body{grid-template-columns:minmax(0,1fr) 128px}
+.duel-wrap .side-main{gap:6px}
+.duel-wrap .zone{padding:4px 6px}
+.duel-wrap .zone-label{margin-bottom:2px}
+.duel-wrap .battle-zone .zone-cards{min-height:78px}
+.duel-wrap .bcard{width:94px;min-height:74px;font-size:11px}
+.duel-wrap .bcard.back{width:38px;min-height:52px}
+.duel-wrap .hand-zone.opp .bcard.back{width:26px;min-height:36px}
+.duel-wrap .zone-cards.small .bcard:not(.back){width:84px;min-height:44px}
+.duel-wrap .board-mid{flex:none;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;padding:4px 8px;font-size:15px}
+.duel-wrap .board-mid .turnend-note{margin:0;padding:2px 8px;font-size:12px;font-weight:400;letter-spacing:0}
+.duel-wrap .log-panel{position:static;margin:0;height:100%;min-height:0;display:flex;flex-direction:column;padding:10px}
+.duel-wrap .log-panel .battle-log{flex:1;min-height:0;max-height:none}
+.log-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.piles.with-controls .controls{display:flex;flex-direction:column;gap:6px;margin:6px 0 0}
+.piles.with-controls .controls .btn{width:100%;padding:7px 6px;font-size:13px}
+.duel-wrap .pile{padding:6px}
+body.duel .pick-bar{position:fixed;top:8px;left:50%;transform:translateX(-50%);width:min(980px,92vw);margin:0;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.result-float{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;width:min(520px,92vw);box-shadow:0 16px 48px rgba(0,0,0,.65)}
+.result-float .panel{margin:0}
+@media(max-width:1100px){.duel-wrap{grid-template-columns:minmax(0,1fr) 220px}}
+body.duel .app > p.note{display:none}
+.duel-wrap .side.opp{flex:0 1 auto}
+.duel-wrap .side.me{flex:1 1 0}
+.piles.with-controls{gap:6px}
+.piles.with-controls .pile{padding:4px}
+.piles.with-controls .pile b{font-size:17px}
+.piles.with-controls .controls{gap:4px}
+.piles.with-controls .controls .btn{padding:5px 4px;font-size:12px}
+/* 余った高さは両方のバトルゾーンに分ける */
+.duel-wrap .side.opp,.duel-wrap .side.me{flex:1 1 auto;display:flex;flex-direction:column}
+.duel-wrap .side-body{flex:1;min-height:0}
+.duel-wrap .side-main{min-height:0}
+.duel-wrap .battle-zone{flex:1}
+.duel-wrap .board > .pick-bar{position:static;transform:none;width:auto;margin:0;box-shadow:none;flex:none;padding:6px 10px}
+.duel-wrap .board > .pick-bar .row{flex-wrap:nowrap}
+.duel-wrap .board > .pick-bar .btn{white-space:nowrap}
