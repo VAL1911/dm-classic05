@@ -137,6 +137,9 @@
     let zone = 'battle', body = m ? m[3] : spec, who = m && m[1];
     const zm = spec.match(/(自分の|相手の)?(墓地|シールドゾーン|マナゾーン)にある(.+)$/);
     if (zm) { zone = { 墓地: 'grave', シールドゾーン: 'shield', マナゾーン: 'mana' }[zm[2]]; who = zm[1] || '自分の'; body = zm[3]; }
+    // 「自分の手札」「相手の手札」「自分と相手のシールド」「自分のシールド」
+    const hm = spec.match(/^(自分と相手の|自分の|相手の)(手札|シールド)$/);
+    if (hm) { zone = hm[2] === '手札' ? 'hand' : 'shield'; who = hm[1] === '自分と相手の' ? null : hm[1]; body = 'カード'; }
     const uids = who === '自分の' ? [srcUid] : who === '相手の' ? s.order.filter((u) => u !== srcUid) : s.order;
     let n = 0;
     for (const u of uids) for (const c of s.players[u][zone]) {
@@ -175,6 +178,12 @@
     if (/^バトルゾーンに自分のクリーチャーが1体でも/.test(cond)) return battleCards(s, uid).some((c) => s.infoOf(c.id).type.includes('クリーチャー'));
     if (/^相手のターン中$/.test(cond)) return s.active !== uid;
     if (/^自分のターン中$/.test(cond)) return s.active === uid;
+    const cre = (u) => battleCards(s, u).filter((c) => (s.infoOf(c.id) || { type: '' }).type.includes('クリーチャー'));
+    if ((m = cond.match(/^相手にシールドが([0-9]+)枚もなければ/))) return !!op && op.shield.length < +m[1];
+    if (/^バトルゾーンにある相手のクリーチャーの数が自分より多い/.test(cond)) return !!opp && cre(opp).length > cre(uid).length;
+    if ((m = cond.match(/^バトルゾーンにタップされていない(自分の)?クリーチャーが他に([0-9]+)体でもあれば/))) return (m[1] ? cre(uid) : s.order.flatMap(cre)).filter((c) => !c.tapped && (!src || c.k !== src.k)).length >= +m[2];
+    if ((m = cond.match(/^バトルゾーンに自分のクリーチャーが他に([0-9]+)体以上出ているなら/))) return cre(uid).filter((c) => !src || c.k !== src.k).length >= +m[1];
+    if (/^自分のシールドが相手のシールドより多ければ/.test(cond)) return !!op && p.shield.length > op.shield.length;
     return null;
   }
   /**
@@ -214,9 +223,12 @@
     let add = 0;
     // 自分の能力
     for (const { t, src } of abilityLines(s, c, uid)) {
-      const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
+      const pm = t.match(PFX), pfx = pm && pm[1];
+      let body = (pm ? t.slice(pm[0].length) : t).replace(/＋/g, '+').replace(/^(?:このクリーチャーがバトルゾーンにある間|バトルゾーンにある間)、/, '');
       if (!prefixActive(s, pfx, uid, c)) continue;
       let m;
+      // 「ブロック中、このクリーチャーのパワーは+N」：ブロックしてバトルしている間（攻撃中でない時）
+      if ((m = body.match(/^ブロック中、このクリーチャーのパワーは\+([0-9]+)/))) { if (s.pending && s.pending.blocker === c.k) add += +m[1]; continue; }
       if ((m = body.match(/^(攻撃中、)?このクリーチャーのパワー(?:は|を)、(.+?)1(?:体|枚)につき\+([0-9]+)/))) {
         if (m[1] && !attacking) continue;
         add += countSpec(s, m[2], uid, c) * +m[3]; continue;
@@ -256,15 +268,30 @@
   }
 
   /** 常在の能力で得ているキーワード能力（「ブロッカー」「スレイヤー」など）か */
+  let powerDepth = 0; // パワーで決まる能力の判定中（パワーの計算と互いに呼び合わないように）
+  /** 「パワーがN以上の時」の判定 */
+  const powerAtLeast = (s, c, n) => {
+    if (powerDepth > 0) return false;
+    powerDepth++;
+    try { return rules.power(s, c) >= n; } finally { powerDepth--; }
+  };
   function staticKeyword(s, c, kwName) {
     const uid = ownerOf(s, c.k);
     if (!uid) return false;
     if (tmpKw(s, c, kwName)) return true;
     const q = '「' + kwName;
+    // クロスギアで得る能力：「これをクロスしたクリーチャーは（、パワーがN以上の時、）「W・ブレイカー」を得る」
+    for (const g of gearInfos(s, c)) for (const t of g.text) {
+      const m = t.match(/^これをクロスしたクリーチャーは(?:、パワーが([0-9]+)以上の(?:時|とき)、)?(.+?)を得/);
+      if (m && m[2].includes(q) && (!m[1] || powerAtLeast(s, c, +m[1]))) return true;
+    }
     for (const { t } of abilityLines(s, c, uid)) {
       const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
       if (!prefixActive(s, pfx, uid, c)) continue;
       if (pfx && body.startsWith(kwName)) return true; // SV−ブロッカー など
+      // 「このクリーチャーは、パワーが6000以上の時、「W・ブレイカー」を得る」
+      const pw = body.match(/^このクリーチャーは、パワーが([0-9]+)以上の(?:時|とき)、「(.+?)」を得る/);
+      if (pw) { if (pw[2] === kwName && powerAtLeast(s, c, +pw[1])) return true; continue; }
       if (TEMPORARY.test(body) || !body.includes(q)) continue;
       const m = body.match(/^(?:(.+?)、)?このクリーチャー(?:のパワーは\+[0-9]+され、|は)/);
       if (m && /を得/.test(body) && (!m[1] || condOK(s, m[1], uid, c))) return true;
@@ -288,14 +315,21 @@
   /** 攻撃されないか（attacker が攻撃しようとしているとき） */
   function cantBeAttacked(s, target, attacker) {
     const ti = s.infoOf(target.id), ai = s.infoOf(attacker.id);
-    if (!ti) return false;
-    for (const t of ti.text) {
+    if (!ti || !ai) return false;
+    const tu = ownerOf(s, target.k);
+    const lines = [...ti.text, ...gearInfos(s, target).flatMap((g) => g.text.map((t) => t.replace(/^これをクロスしたクリーチャーは/, 'このクリーチャーは')))];
+    for (const t of lines) {
       const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
-      if (pm && !prefixActive(s, pm[1], ownerOf(s, target.k), target)) continue;
+      if (pm && !prefixActive(s, pm[1], tu, target)) continue;
       if (/^このクリーチャーは攻撃されない/.test(body)) return true;
-      const m = body.match(/^このクリーチャーは、((?:光|水|闇|火|自然)(?:または(?:光|水|闇|火|自然))*)のクリーチャー(?:から|に)攻撃されない/);
-      if (m && ai && m[1].split('または').some((cv) => ai.civ.includes(cv))) return true;
+      let m = body.match(/^このクリーチャーは、((?:光|水|闇|火|自然)(?:または(?:光|水|闇|火|自然))*)のクリーチャー(?:から|に)攻撃(?:またはブロック)?されない/);
+      if (m && m[1].split('または').some((cv) => ai.civ.includes(cv))) return true;
+      if ((m = body.match(/^このクリーチャーは、パワー([0-9]+)以下のクリーチャーに攻撃(?:またはブロック)?されない/)) && rules.power(s, attacker, true) <= +m[1]) return true;
+      if (/^このクリーチャーは、進化ではないクリーチャーから攻撃またはブロックされない/.test(body) && !ai.type.includes('進化')) return true;
+      if (/^ドラゴンは、このクリーチャーを攻撃できない/.test(body) && ai.races.some((r) => r.includes('ドラゴン'))) return true;
     }
+    // 電脳聖霊グラリス：自分のクリーチャーは、同じ文明のクリーチャーから攻撃されない
+    if (s.players[tu].battle.some((b) => has(s.infoOf(b.id), /^自分のクリーチャーは、同じ文明のクリーチャーから攻撃されない/)) && ti.civ.some((cv) => ai.civ.includes(cv))) return true;
     return false;
   }
   /** タップされていないクリーチャーを攻撃できるか（target のクリーチャーに対して） */
@@ -344,6 +378,56 @@
     return add;
   }
 
+  /**
+   * 支払うコスト（常在の能力による増減を含む）。uid：支払うプレイヤー。opts.onto：クロスする先のクリーチャー
+   *   増える：〇〇のクリーチャーを召喚するコストと〇〇の呪文を唱えるコストは+N・水または闇の呪文は2多く・闇以外のクリーチャーは2多く
+   *   減る：シンパシー・自分のクリーチャー／呪文／ドラゴン／すべてのクリーチャー／クロスギアのコスト軽減・クロスする先・フェアリー・ギフト
+   */
+  function payCost(s, info, uid, opts = {}) {
+    if (!info) return 0;
+    const isCreature = info.type.includes('クリーチャー'), isSpell = info.type === '呪文', isGear = info.type === 'クロスギア';
+    let cost = (+info.cost || 0) + (isGear ? 0 : costModifier(s, info));
+    const cuts = []; // [減らす数, 下限]
+    const floorOf = (t) => { const m = t.match(/コストは([0-9]+)(より少なく|以下に)(?:は)?ならない/); return m ? (m[2] === '以下に' ? +m[1] + 1 : +m[1]) : 1; };
+    // シンパシー（このカード自身）
+    for (const t of info.text) {
+      const m = t.match(/^シンパシー：(.+?)(?:（(.*)）|$)/);
+      if (!m || !isCreature || !uid) continue;
+      const races = m[1].replace(/^自分の/, '').split(/および|と|または/).map((r) => r.replace(/・?クリーチャー$/, '').trim()).filter(Boolean);
+      const n = s.players[uid].battle.filter((b) => { const bi = s.infoOf(b.id); return bi && bi.type.includes('クリーチャー') && bi.races.some((r) => races.includes(r)); }).length;
+      if (n) cuts.push([n, floorOf(m[2] || '')]);
+    }
+    for (const u of s.order) for (const src of s.players[u].battle) for (const card of [src, ...src.gears]) {
+      const si = s.infoOf(card.id);
+      if (!si) continue;
+      const mine = u === uid, uncrossed = card === src && si.type === 'クロスギア';
+      for (const t of si.text) {
+        let m;
+        if (/^水または闇の呪文を唱える時、支払うコストは2多くなる/.test(t) && isSpell && info.civ.some((c) => c === '水' || c === '闇')) cost += 2;
+        if (/^闇以外のクリーチャーを召喚する時、支払うコストは2多くなる/.test(t) && isCreature && !info.civ.includes('闇')) cost += 2;
+        if (!mine && !/^すべてのクリーチャーの召喚コスト/.test(t)) continue;
+        if ((m = t.match(/^(このカードがどのクリーチャーにもクロスされていない時、)?自分のクリーチャーを召喚する時、?支払うコストは([0-9]+)少なくなる/)) && isCreature && (!m[1] || uncrossed)) cuts.push([+m[2], floorOf(t)]);
+        else if ((m = t.match(/^自分の呪文を唱えるコストを([0-9]+)少なくする/)) && isSpell) cuts.push([+m[1], floorOf(t)]);
+        else if ((m = t.match(/^自分のドラゴンの召喚コストを([0-9]+)少なくする/)) && isCreature && info.races.some((r) => r.includes('ドラゴン'))) cuts.push([+m[1], floorOf(t)]);
+        else if ((m = t.match(/^すべてのクリーチャーの召喚コストを([0-9]+)少なくする/)) && isCreature) cuts.push([+m[1], floorOf(t)]);
+        else if ((m = t.match(/^自分のクロスギアをジェネレートまたはクロスする時、支払うコストは([0-9]+)少なくなる/)) && isGear) cuts.push([+m[1], floorOf(t)]);
+      }
+    }
+    if (isGear && opts.onto) for (const t of (s.infoOf(opts.onto.id) || { text: [] }).text) {
+      const m = t.match(/^このクリーチャーにクロスギアをクロスする時、支払うコストは([0-9]+)少なくなる/);
+      if (m) cuts.push([+m[1], floorOf(t)]);
+    }
+    // フェアリー・ギフト：次に召喚する自分のクリーチャー1体
+    if (isCreature && uid) for (const x of playerFxOf(s, uid, 'discount')) cuts.push([x.n || 0, 1]);
+    if (cuts.length) {
+      const floor = Math.max(...cuts.map(([, f]) => f));
+      const before = cost;
+      cost -= cuts.reduce((a, [n]) => a + n, 0);
+      if (cost < floor) cost = Math.min(before, floor);
+    }
+    return Math.max(0, cost);
+  }
+
   /** 常在の能力で得ているパワーアタッカーの値（なければ 0） */
   function grantedPA(s, c) {
     const uid = ownerOf(s, c.k);
@@ -351,6 +435,7 @@
     let best = 0;
     const take = (t) => { const m = t.match(/パワーアタッカー\+([0-9]+)/); if (m) best = Math.max(best, +m[1]); };
     for (const k of (tmpOf(s, c) || {}).kws || []) take(k);
+    for (const g of gearInfos(s, c)) for (const t of g.text) if (/^これをクロスしたクリーチャーは「パワーアタッカー\+/.test(t)) take(t);
     for (const { t } of abilityLines(s, c, uid)) {
       const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
       if (pm && pm[1] !== 'SV' && !prefixActive(s, pm[1], uid, c)) continue;
@@ -363,6 +448,47 @@
     return best;
   }
 
+  /** 「光と闇のクリーチャー」「サイバーロードとヘドリアン」「水のクリーチャー」「リキッド・ピープル」に info が合うか */
+  function specList(spec, info) {
+    const parts = spec.replace(/のクリーチャー$/, '').replace(/クリーチャー$/, '').split(/と|または/).map((x) => x.replace(/の$/, '').trim()).filter((x) => x !== '');
+    if (!parts.length) return info.type.includes('クリーチャー');
+    return parts.some((x) => (['光', '水', '闇', '火', '自然'].includes(x) ? info.civ.includes(x) : x === '多色' ? info.civ.length > 1 : info.races.some((r) => r === x || r.includes(x))));
+  }
+  /** 文明・種族つきのブロッカー（「火・自然ブロッカー」「ドラゴン・ブロッカー」「光ブロッカー」）が attacker をブロックできるか。該当しなければ null */
+  function limitedBlocker(s, b, attacker) {
+    const bi = s.infoOf(b.id), ai = s.infoOf(attacker.id);
+    if (!bi || !ai) return null;
+    for (const t of bi.text) {
+      const m = t.match(/^((?:光|水|闇|火|自然|ドラゴン)(?:・(?:光|水|闇|火|自然))*)・?ブロッカー/);
+      if (m) return m[1].split('・').some((x) => (x === 'ドラゴン' ? ai.races.some((r) => r.includes('ドラゴン')) : ai.civ.includes(x)));
+    }
+    return null;
+  }
+  /** blocker が attacker の攻撃をブロックできるか（target：攻撃先） */
+  function canBlock(s, attacker, blocker, target) {
+    if (blocker.tapped || (target && target !== 'player' && target.k === blocker.k)) return false;
+    const lb = limitedBlocker(s, blocker, attacker);
+    if (!(rules.blocker(s, blocker) || lb === true)) return false;
+    const ub = rules.unblockable(s, attacker, target);
+    if (ub === true || (ub && rules.power(s, blocker) <= ub)) return false;
+    const ai = s.infoOf(attacker.id), bi = s.infoOf(blocker.id), uid = ownerOf(s, attacker.k);
+    const lines = [...abilityLines(s, attacker, uid).map(({ t }) => t), ...gearInfos(s, attacker).flatMap((g) => g.text.map((t) => t.replace(/^これをクロスしたクリーチャーは/, 'このクリーチャーは')))];
+    for (const t of lines) {
+      const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
+      if (pm && !prefixActive(s, pm[1], uid, attacker)) continue;
+      const cm = body.match(/^(.+?(?:なら|あれば|ならば|時))、このクリーチャー/);
+      if (cm && !/^このクリーチャー/.test(cm[1]) && condOK(s, cm[1], uid, attacker) !== true) continue;
+      let m;
+      if ((m = body.match(/((?:光|水|闇|火|自然)(?:または(?:光|水|闇|火|自然))*)のクリーチャーに(?:攻撃または)?ブロックされない/)) && m[1].split('または').some((cv) => bi.civ.includes(cv))) return false;
+      if ((m = body.match(/パワー([0-9]+)以上のクリーチャーに(?:攻撃または)?ブロックされない/)) && rules.power(s, blocker) >= +m[1]) return false;
+      if (/パワーがこのクリーチャーより小さいクリーチャーにブロックされない/.test(body) && rules.power(s, blocker) < rules.power(s, attacker, true)) return false;
+      if (/進化ではないクリーチャーから攻撃またはブロックされない/.test(body) && !bi.type.includes('進化')) return false;
+    }
+    void ai;
+    return true;
+  }
+
+  const canBlock_ = (...a) => canBlock(...a);
   const MUST_ATK = /^このクリーチャーは、?可能(?:であれば|なら)毎ターン攻撃する/;
   /** 「可能であれば攻撃する」が今かかっているか */
   function mustAttack(s, c) {
@@ -389,6 +515,7 @@
     if (!ti || !ai || ti.type === 'クロスギア' || ownerOf(s, target.k) === ownerOf(s, attacker.k)) return false;
     if (has(ai, /^このクリーチャーは、クリーチャーを攻撃できない。$/)) return false;
     if (cantBeAttacked(s, target, attacker)) return false;
+    if (has(ai, /^このクリーチャーは、「ブロッカー」を持つクリーチャーだけを攻撃できる/) && !rules.blocker(s, target)) return false; // 戦男
     return !!target.tapped || canAttackUntapped(s, attacker, target);
   }
   /** 攻撃しなければならないクリーチャー（アバス・ノナリス、不落の超人、戦いの化身）。攻撃できるものだけ。なければ [] */
@@ -454,16 +581,73 @@
     speedAttacker: (info) => has(info, kw('スピードアタッカー')),
     blocker: (s, c) => has(s.infoOf(c.id), kw('ブロッカー')) || gearInfos(s, c).some((g) => has(g, /「ブロッカー」を得る/)) || staticKeyword(s, c, 'ブロッカー'),
     slayer: (s, c) => has(s.infoOf(c.id), kw('スレイヤー')) || staticKeyword(s, c, 'スレイヤー'),
-    cantAttack: (s, c) => has(s.infoOf(c.id), /^このクリーチャーは攻撃(することが)?できない。$/) || gearInfos(s, c).some((g) => has(g, /^これをクロスしたクリーチャーは攻撃することができない。$/)),
-    cantAttackPlayer: (info) => has(info, /^このクリーチャーは、?相手プレイヤーを攻撃できない。$/),
+    /** 攻撃できないか（条件つき・ほかのカードの効果も） */
+    cantAttack: (s, c) => {
+      const info = s.infoOf(c.id), uid = ownerOf(s, c.k);
+      if (!info) return false;
+      const negated = has(info, /^MM−このクリーチャーの「このクリーチャーは攻撃することができない」という効果を無効にする/) && prefixActive(s, 'MM', uid, c);
+      if (!negated && (has(info, /^このクリーチャーは攻撃(することが)?できない。$/) || gearInfos(s, c).some((g) => has(g, /^これをクロスしたクリーチャーは攻撃することができない。$/)))) return true;
+      for (const t of info.text) {
+        const m = t.match(/^(.+?)、このクリーチャーは攻撃することができない/);
+        // 「〜を墓地に置かなければ」「手札を捨てなければ」は攻撃のためのコストなので、ここでは止めない（案内で手動）
+        if (m && !/(?:置か|捨て)なければ$/.test(m[1]) && condOK(s, m[1], uid, c) === true) return true;
+      }
+      for (const u of s.order) for (const src of s.players[u].battle) {
+        const si = s.infoOf(src.id);
+        if (!si) continue;
+        for (const t of si.text) {
+          let m;
+          if ((m = t.match(/^パワー([0-9]+)以上のクリーチャーは攻撃できない/)) && rules.power(s, c) >= +m[1]) return true; // 予言者マリエル
+          if (/^「スピードアタッカー」を持つクリーチャーは、バトルゾーンに出たターン、攻撃できない/.test(t) && c.entered === s.turn && (has(info, kw('スピードアタッカー')) || staticKeyword(s, c, 'スピードアタッカー'))) return true; // ディオーネ
+        }
+      }
+      return false;
+    },
+    cantAttackPlayer: (info) => has(info, /^このクリーチャーは、?相手プレイヤーを攻撃できない。$/) || has(info, /^このクリーチャーは、「ブロッカー」を持つクリーチャーだけを攻撃できる/),
     cantAttackCreature: (info) => has(info, /^このクリーチャーは、クリーチャーを攻撃できない。$/),
     /** ブロックされない：true、パワーN以下にブロックされない：N、なし：0 */
+    /**
+     * ブロックされないか：true（ブロックされない）、数値 N（パワーN以下にブロックされない）、0（ブロックされる）。target：攻撃先（'player' かクリーチャー）。
+     * ブロックするクリーチャーによって変わるもの（文明・パワーN以上・進化でない など）は canBlock で判定する
+     */
     unblockable(s, c, target) {
-      const info = s.infoOf(c.id), tm = tmpOf(s, c) || {};
-      if (has(info, /^このクリーチャーはブロックされない。$/) || gearInfos(s, c).some((g) => has(g, /ブロックされない/)) || tm.ub === true) return true;
-      if (tm.ubCreature && target && target !== 'player') return true; // クリーチャーを攻撃する時ブロックされない
-      const m = info && info.text.map((t) => t.match(/^このクリーチャーは、パワー(\d+)以下のクリーチャーにブロックされない。$/)).find(Boolean);
-      return Math.max(m ? +m[1] : 0, typeof tm.ub === 'number' ? tm.ub : 0);
+      const info = s.infoOf(c.id), tm = tmpOf(s, c) || {}, uid = ownerOf(s, c.k);
+      if (!info) return 0;
+      if (tm.ub === true) return true;
+      if (tm.ubCreature && target && target !== 'player') return true;
+      let n = typeof tm.ub === 'number' ? tm.ub : 0;
+      const vsCreature = target && target !== 'player';
+      // 自分の能力（SV の共有・前置き・条件つきも）とクロスギア
+      const lines = [...abilityLines(s, c, uid).map(({ t }) => t), ...gearInfos(s, c).flatMap((g) => g.text.filter((t) => /^これをクロスしたクリーチャー/.test(t)).map((t) => t.replace(/^これをクロスしたクリーチャー(?:は|の)/, 'このクリーチャーは')))];
+      for (const t of lines) {
+        const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
+        if (pm && !prefixActive(s, pm[1], uid, c)) continue;
+        if (TEMPORARY.test(body) && !/^クリーチャーを攻撃中/.test(body)) continue;
+        let m;
+        // 条件つき：「〇〇なら、このクリーチャーはブロックされない」
+        const cm = body.match(/^(.+?(?:なら|あれば|ならば|時))、このクリーチャー(?:のパワーは|は)/);
+        if (cm && !/^このクリーチャー|^クリーチャーを攻撃中|^攻撃中/.test(cm[1]) && condOK(s, cm[1], uid, c) !== true) continue;
+        if (/(?:このクリーチャーは、?|され、)ブロックされ(?:ない|ず)/.test(body)) return true;
+        if (/^(?:クリーチャーを攻撃中、このクリーチャーはブロックされない|このクリーチャーは、クリーチャーを攻撃するときブロックされない)/.test(body) && vsCreature) return true;
+        if ((m = body.match(/パワー([0-9]+)以下のクリーチャーに(?:攻撃または)?ブロックされない/))) n = Math.max(n, +m[1]);
+      }
+      // ステルス：相手のマナゾーンにその文明のカードがあればブロックされない（「闇ステルス」を得る、も）
+      const opp = s.order.find((u) => u !== uid);
+      for (const cv of ['光', '水', '闇', '火', '自然']) {
+        const st = has(info, new RegExp('^' + cv + 'ステルス')) || staticKeyword(s, c, cv + 'ステルス');
+        if (st && opp && s.players[opp].mana.some((m) => (s.infoOf(m.id) || { civ: [] }).civ.includes(cv))) return true;
+      }
+      // ほかのカードの能力：「自分の光と闇のクリーチャーはブロックされない」「すべてのリキッド・ピープルはブロックされない」
+      for (const u of s.order) for (const src of s.players[u].battle) {
+        const si = s.infoOf(src.id);
+        if (!si) continue;
+        for (const t of si.text) {
+          const m = t.match(/^(?:このクリーチャーがバトルゾーンにある間、)?(?:バトルゾーンにある)?(自分の|すべての)(他の)?(.+?)はブロックされない/);
+          if (!m || (m[1] === '自分の' && u !== uid) || (m[2] && src.k === c.k)) continue;
+          if (specList(m[3], info)) return true;
+        }
+      }
+      return n;
     },
     breakers(s, c) {
       const info = s.infoOf(c.id);
@@ -499,7 +683,7 @@
     isCreature: (info) => !!info && info.type.includes('クリーチャー'),
     /** 召喚酔い：このターンに出た進化でないクリーチャー（スピードアタッカーは除く） */
     sick: (s, c) => c.entered === s.turn && !c.evo && !has(s.infoOf(c.id), kw('スピードアタッカー')) && !staticKeyword(s, c, 'スピードアタッカー'),
-    cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier,
+    cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier, payCost,
     /** 「このターン」の一時効果（なければ null） */
     tmp: tmpOf,
     /** 相手プレイヤーを攻撃できない効果を無視できるか（1：「攻撃できない」も無視　2：召喚酔いも無視） */
@@ -508,7 +692,7 @@
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
-    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf,
+    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock,
     /** attacker がプレイヤー target を攻撃できないようにする効果（調和と繁栄の罠）。あれば理由の文 */
     protectedFrom: (s, attacker, target) => {
       const ai = s.infoOf(attacker.id);
@@ -766,8 +950,9 @@
     switch (a.t) {
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
-        if (!['protect', 'noCharge'].includes(a.kind) || !s.players[a.target]) return false;
-        const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null };
+        if (!['protect', 'noCharge', 'discount'].includes(a.kind) || !s.players[a.target]) return false;
+        const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)) };
+        if (x.kind === 'discount') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、次に召喚するクリーチャー1体のコストを${x.n}少なくする`); return true; }
         (s.playerFx ||= []).push(x);
         const who = s.players[x.uid].name;
         log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：次の${p.name}のターンのはじめまで、${who}は${x.kind === 'protect' ? `${x.civ}のクリーチャーに攻撃されない` : '手札をマナゾーンに置けない'}`);
@@ -1049,7 +1234,7 @@
         const oppUid = s.order.find((u) => u !== a.by);
         // ブロックできるクリーチャーがいるか（アンタップのブロッカー。「ブロックされない」も考える）
         const ub = rules.unblockable(s, c, t ? t.card : 'player');
-        const canBlock = ub === true ? [] : opp.battle.filter((b) => !b.tapped && rules.blocker(s, b) && !(ub && rules.power(s, b) <= ub) && (!t || b.k !== t.card.k));
+        const canBlock = opp.battle.filter((b) => canBlock_(s, c, b, t ? t.card : 'player'));
         const breaks = !t && Array.isArray(a.breaks) ? a.breaks.slice(0, 10) : null;
         s.pending = { by: a.by, def: oppUid, k: c.k, target: a.target, stage: canBlock.length ? 'block' : 'resolve', blocker: null, broken: [], breaks };
         log(t ? `${p.name} の${cn}が ${owner(t.p)} の「${name(t.card.id)}」を攻撃`
@@ -1181,6 +1366,8 @@
           : `${whose(f.p)}${from}の${label}を${to === 'deck' ? (a.pos === 'bottom' ? '山札の下' : '山札の上') : ZONE_NAME[to]}へ${a.tapped && to === 'mana' ? '（タップして）' : ''}`;
         if (repl && repl.shuffle) dest.deck = shuffled(dest.deck, (s.seed ^ strHash(a.id)) >>> 0);
         const replNote = repl ? `（「${repl.by}」の効果で墓地に置くかわりに${{ hand: '手札に戻した', mana: 'マナゾーンに置いた', shield: 'シールドに加えた', deck: '山札に戻してシャッフル' }[to]}）` : '';
+        // フェアリー・ギフト：次に召喚するクリーチャー1体のコスト軽減は、召喚したら使い切る
+        if (a.as === 'summon') { const i = (s.playerFx || []).findIndex((x) => x.uid === a.by && x.kind === 'discount' && s.turn <= x.until); if (i >= 0) s.playerFx.splice(i, 1); }
         log(`${p.name} が${verb}${replNote}${extra}${paid.length ? `（マナ${paid.length}枚をタップ）` : a.as === 'summon' || a.as === 'cast' || a.as === 'generate' ? '（コストを支払わずに）' : ''}`); return true;
       }
       default: return false;

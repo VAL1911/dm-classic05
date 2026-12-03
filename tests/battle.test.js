@@ -535,3 +535,80 @@ test('次の自分のターンのはじめまで：攻撃されない文明・�
   assert.strictEqual(B.rules.protectedFrom(s, B.find(s, bol).card, P), null, '自分のターンが来たら消える');
   assert.strictEqual(B.rules.playerFxOf(s, O, 'noCharge').length, 0);
 });
+
+// ---- 常在の能力：盤面を直接組んで確かめる ----
+const ALL = require('../data/cards.json').cards;
+function board(mine, theirs, opt = {}) {
+  let n = 0;
+  const mk = (x) => { const [nm, o = {}] = Array.isArray(x) ? x : [x, {}]; const c = byName(nm); return { k: 'c' + (n++), id: c.id, tapped: !!o.tapped, gears: (o.gears || []).map((g) => ({ k: 'g' + (n++), id: byName(g).id, tapped: false, gears: [], under: [] })), under: [], entered: o.entered || 1, name: nm }; };
+  const P = (b, o) => ({ deck: [], hand: [], mana: (o.mana || []).map(mk), battle: b.map(mk), shield: Array.from({ length: o.shield ?? 5 }, () => mk('青銅の鎧')), grave: [], reveal: [], name: '' });
+  const byId = Object.fromEntries(ALL.map((c) => [c.id, c]));
+  const s = { order: ['u', 'v'], players: { u: P(mine, opt.u || {}), v: P(theirs, opt.v || {}) }, active: 'u', turn: 5, infoOf: (id) => byId[id], nameOf: (id) => byId[id] && byId[id].name, forced: [], scheduled: [], playerFx: [], brokeThisTurn: {}, attackersThisTurn: {} };
+  const get = (u, nm) => s.players[u].battle.find((c) => c.name === nm);
+  return { s, get };
+}
+
+test('常在：ステルス・条件つきW・T・ブレイカー・クロスギアで得る能力', () => {
+  let { s, get } = board(['超巨岩獣ヴォルクラウザー'], [], { v: { mana: ['アクア・ガード'] } });
+  assert.strictEqual(B.rules.unblockable(s, get('u', '超巨岩獣ヴォルクラウザー')), true, '相手のマナに水があれば水ステルスでブロックされない');
+  ({ s, get } = board(['超巨岩獣ヴォルクラウザー'], [], { v: { mana: ['青銅の鎧'] } }));
+  assert.strictEqual(B.rules.unblockable(s, get('u', '超巨岩獣ヴォルクラウザー')), 0, '水がなければブロックされる');
+  ({ s, get } = board([['青銅の鎧', { gears: ['ヘル・ダブルクロー'] }]], []));
+  assert.strictEqual(B.rules.breakers(s, get('u', '青銅の鎧')), 2, 'ヘル・ダブルクローでW・ブレイカー');
+  ({ s, get } = board([['ボルシャック・ドラゴン', { gears: ['パワード・スタリオン'] }]], []));
+  assert.strictEqual(B.rules.breakers(s, get('u', 'ボルシャック・ドラゴン')), 2, 'パワー6000以上でW・ブレイカー（もとからW）');
+  ({ s, get } = board([['青銅の鎧', { gears: ['パワード・スタリオン'] }]], []));
+  assert.strictEqual(B.rules.breakers(s, get('u', '青銅の鎧')), 1, 'パワーが足りなければ得ない');
+});
+
+test('常在：コストの増減（シンパシー・コスト軽減・下限・フェアリー・ギフト）', () => {
+  const info = (nm) => byName(nm);
+  let { s } = board(['念仏エルフィン'], []);
+  assert.strictEqual(B.rules.payCost(s, info('ボルシャック・ドラゴン'), 'u'), 5, '念仏エルフィンで6→5');
+  assert.strictEqual(B.rules.payCost(s, info('青銅の鎧'), 'u'), 2, '下限（1より少なくならない）');
+  assert.strictEqual(B.rules.payCost(s, info('ボルシャック・ドラゴン'), 'v'), 6, '相手には効かない');
+  ({ s } = board(['念仏エルフィン', 'コッコ・ルピア'], ['フィーバー・ナッツ']));
+  assert.strictEqual(B.rules.payCost(s, info('ボルシャック・ドラゴン'), 'u'), 2, '念仏-1・コッコ-2（ドラゴン）・フィーバー-1（相手のカードでも）で6→2');
+  assert.strictEqual(B.rules.payCost(s, info('青銅の鎧'), 'u'), 1, '念仏-1・フィーバー-1で3→1（ドラゴンでないのでコッコの下限は関係ない）');
+  ({ s } = board(['悪魔聖霊アウゼス', '悪魔聖霊アウゼス'], []));
+  assert.strictEqual(B.rules.payCost(s, info('悪魔聖霊アウゼス'), 'u'), 4, 'シンパシー：エンジェル・コマンド／デーモン・コマンド2体で6→4');
+  ({ s } = board([], []));
+  s.playerFx.push({ kind: 'discount', uid: 'u', n: 3, until: 5 });
+  assert.strictEqual(B.rules.payCost(s, info('ボルシャック・ドラゴン'), 'u'), 3, 'フェアリー・ギフトで3少なく');
+});
+
+test('常在：ブロックの制限（文明・パワー・文明つきブロッカー・パワーがより小さい）', () => {
+  let { s, get } = board(['いにしえの超人'], ['アクア・ガード', '解体人形ジェニー']);
+  const at = get('u', 'いにしえの超人');
+  assert.strictEqual(B.rules.canBlock(s, at, get('v', 'アクア・ガード'), 'player'), true);
+  ({ s, get } = board(['乱雲の使徒カルゴ'], ['アクア・ガード', ['ボルシャック・ドラゴン']]));
+  assert.strictEqual(B.rules.canBlock(s, get('u', '乱雲の使徒カルゴ'), get('v', 'アクア・ガード'), 'player'), true, 'パワー2000のブロッカーはブロックできる');
+  ({ s, get } = board(['ボルシャック・ドラゴン', 'アクア・ガード'], ['バウンサー・イール']));
+  assert.strictEqual(B.rules.canBlock(s, get('u', 'ボルシャック・ドラゴン'), get('v', 'バウンサー・イール'), 'player'), true, '火・自然ブロッカーは火をブロックできる');
+  assert.strictEqual(B.rules.canBlock(s, get('u', 'アクア・ガード'), get('v', 'バウンサー・イール'), 'player'), false, '水はブロックできない');
+  ({ s, get } = board(['エレキチューブ・マンタ', '光器マーシャ'], ['アクア・ガード']));
+  assert.strictEqual(B.rules.unblockable(s, get('u', '光器マーシャ')), true, 'エレキチューブ・マンタ：自分の光のクリーチャーはブロックされない');
+  ({ s, get } = board(['トロピコ', '青銅の鎧'], []));
+  assert.strictEqual(B.rules.unblockable(s, get('u', 'トロピコ')), 0, '他に1体ではブロックされる');
+  ({ s, get } = board(['トロピコ', '青銅の鎧', 'アクア・ガード'], []));
+  assert.strictEqual(B.rules.unblockable(s, get('u', 'トロピコ')), true, '他に2体以上ならブロックされない');
+});
+
+test('常在：攻撃の制限（攻撃されない文明・ドラゴン・グラリス・マリエル・シールドがなければ・戦男）', () => {
+  let { s, get } = board(['解体人形ジェニー', 'ボルシャック・ドラゴン'], [['神速の守護者グラン・リエス', { tapped: true }], ['光器マーシャ', { tapped: true }], ['電脳聖霊グラリス', { tapped: true }], ['アクア・ガード', { tapped: true }]]);
+  const je = get('u', '解体人形ジェニー'), bol = get('u', 'ボルシャック・ドラゴン');
+  assert.strictEqual(B.rules.canAttackCreature(s, je, get('v', '神速の守護者グラン・リエス')), false, '闇のクリーチャーに攻撃されない');
+  assert.strictEqual(B.rules.canAttackCreature(s, bol, get('v', '神速の守護者グラン・リエス')), true);
+  assert.strictEqual(B.rules.canAttackCreature(s, bol, get('v', '光器マーシャ')), false, 'ドラゴンはマーシャを攻撃できない');
+  ({ s, get } = board(['アクア・ソルジャー'], [['電脳聖霊グラリス'], ['アクア・ガード', { tapped: true }]]));
+  assert.strictEqual(B.rules.canAttackCreature(s, get('u', 'アクア・ソルジャー'), get('v', 'アクア・ガード')), false, 'グラリス：同じ文明（水）のクリーチャーから攻撃されない');
+  ({ s, get } = board(['ボルシャック・ドラゴン', '青銅の鎧'], ['予言者マリエル']));
+  assert.strictEqual(B.rules.cantAttack(s, get('u', 'ボルシャック・ドラゴン')), true, 'マリエル：パワー3000以上は攻撃できない');
+  assert.strictEqual(B.rules.cantAttack(s, get('u', '青銅の鎧')), false);
+  ({ s, get } = board(['剣舞の修羅ヴァシュナ'], [], { v: { shield: 0 } }));
+  assert.strictEqual(B.rules.cantAttack(s, get('u', '剣舞の修羅ヴァシュナ')), true, '相手にシールドがなければ攻撃できない');
+  ({ s, get } = board(['戦男'], [['アクア・ガード', { tapped: true }], ['青銅の鎧', { tapped: true }]]));
+  assert.ok(B.rules.cantAttackPlayer(byName('戦男')), '戦男はプレイヤーを攻撃できない');
+  assert.strictEqual(B.rules.canAttackCreature(s, get('u', '戦男'), get('v', '青銅の鎧')), false, 'ブロッカーでないクリーチャーは攻撃できない');
+  assert.strictEqual(B.rules.canAttackCreature(s, get('u', '戦男'), get('v', 'アクア・ガード')), true);
+});

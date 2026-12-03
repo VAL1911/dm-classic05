@@ -991,17 +991,18 @@
     return { n: cards.length, civOk, ok: cards.length === payCost(x) && Object.values(civOk).every(Boolean) };
   }
   /** 支払うコスト（常在の能力によるコストの増加を含む） */
-  const payCost = (x) => x.cost + (bt.state && x.type !== 'クロスギア' ? R.costModifier(bt.state, x) : 0);
+  const payCost = (x) => (bt.state ? R.payCost(bt.state, x, bt.net.uid, { onto: bt.modal && bt.modal.onto ? (DMBattle.find(bt.state, bt.modal.onto) || {}).card : null }) : x.cost);
   /**
    * コストを支払ってから実行する。doIt(pay) の pay はタップするマナの k の配列（支払わないときは undefined）。
    * 画面は bt.modal = { kind: 'pay', ... } で描く（盤面が変わっても作り直せるように）
    */
-  function payThen(k, verb, doIt) {
+  function payThen(k, verb, doIt, onto) {
     const me = bt.state.players[bt.net.uid];
     const c = DMBattle.find(bt.state, k);
     if (!c) return;
     const x = card(c.card.id);
-    bt.modal = { kind: 'pay', k, verb, doIt, sel: autoPay(me.mana, x) };
+    bt.modal = { kind: 'pay', k, verb, doIt, onto, sel: [] };
+    bt.modal.sel = autoPay(me.mana, x);
     render();
   }
   function payModal() {
@@ -1013,7 +1014,7 @@
     const untapped = me.mana.filter((mm) => !mm.tapped);
     const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: civStyle(x) },
       h('h2', { style: 'margin-top:0' }, `「${x.name}」を${m.verb}`),
-      h('p', { style: 'margin-top:-6px' }, payCost(x) !== x.cost ? `コスト ${payCost(x)}（元は${x.cost}。常在の能力で+${payCost(x) - x.cost}）・文明 ` : `コスト ${x.cost}・文明 `, x.civ.map((cv) => h('span.chip', { class: st.civOk[cv] ? 'ok' : 'warn', style: 'margin-right:4px' }, (st.civOk[cv] ? '✓ ' : '✗ ') + cv)),
+      h('p', { style: 'margin-top:-6px' }, payCost(x) !== x.cost ? `コスト ${payCost(x)}（元は${x.cost}。常在の能力で${payCost(x) > x.cost ? '+' : ''}${payCost(x) - x.cost}）・文明 ` : `コスト ${x.cost}・文明 `, x.civ.map((cv) => h('span.chip', { class: st.civOk[cv] ? 'ok' : 'warn', style: 'margin-right:4px' }, (st.civOk[cv] ? '✓ ' : '✗ ') + cv)),
         h('span.note', null, `　選んだマナ ${st.n}枚（使えるマナ ${untapped.length}枚）`)),
       untapped.length ? h('div.pay-list', null, untapped.map((mm) => {
         const mc = card(mm.id), on = m.sel.includes(mm.k);
@@ -1076,7 +1077,7 @@
     if (pd.stage === 'block') {
       if (me === pd.def) {
         const ub = R.unblockable(s, atk.card, tgt ? tgt.card : 'player');
-        const all = dp.battle.filter((b) => !b.tapped && R.blocker(s, b) && !(ub && R.power(s, b) <= ub) && (!tgt || b.k !== tgt.card.k));
+        const all = dp.battle.filter((b) => R.canBlock(s, atk.card, b, tgt ? tgt.card : 'player'));
         // 「可能であればブロックする」クリーチャーがいれば、そのどれかでブロックする
         const must = all.filter((b) => R.mustBlock(s, b));
         const blockers = must.length ? must : all;
@@ -1840,6 +1841,9 @@
       if (/文明を1つ選ぶ。次の自分のターンのはじめまで、自分はその文明を持つクリーチャーに攻撃されない/.test(text)) return { desc: '文明を選び、次の自分のターンのはじめまで、その文明のクリーチャーに攻撃されない', run: async () => {
         const civ = await askOption('攻撃されないようにする文明を選んでください', ['光', '水', '闇', '火', '自然'].map((c) => [c, c])); if (!civ) return false;
         send({ t: 'playerFx', kind: 'protect', target: me, civ, until: bt.state.turn + 1, src: srcId }); return true; } };
+      const fg = text.match(/このターン、次に召喚する自分のクリーチャー1体のコストを([0-9]+)少なくする/);
+      if (fg) return { desc: `このターン、次に召喚するクリーチャー1体のコストを${fg[1]}少なくする`, auto: true, run: async () => {
+        send({ t: 'playerFx', kind: 'discount', target: me, n: +fg[1], until: bt.state.turn, src: srcId }); return true; } };
       if (/次の自分のターンのはじめまで、相手は自身の手札をマナゾーンに置けない/.test(text)) return { desc: '次の自分のターンのはじめまで、相手は手札をマナゾーンに置けない', auto: true, run: async () => {
         send({ t: 'playerFx', kind: 'noCharge', target: opp, until: bt.state.turn + 1, src: srcId }); return true; } };
       return null;
@@ -2009,7 +2013,7 @@
     const costLine = (l) => l.optional && isCostLine(l.text) && ['selfDiscard', 'manaToGrave'].includes((l.effects[0] || {}).type) && l.effects.slice(1).every((e) => BUFF_TYPES.has(e.type)) && plannable(l) && (parseBuff(l.text) || {}).who === 'self';
     const revealLine = (l) => !!parseReveal(l.text) && plannable(l);
     const raceLine = (l) => /種族を1つ選/.test(l.text) && !!racePlan(l.text, { k: srcK });
-    const fxLine = (l) => /自分はその文明を持つクリーチャーに攻撃されない|相手は自身の手札をマナゾーンに置けない/.test(l.text);
+    const fxLine = (l) => /自分はその文明を持つクリーチャーに攻撃されない|相手は自身の手札をマナゾーンに置けない|次に召喚する自分のクリーチャー1体のコストを/.test(l.text);
     const noUntapLine = (l) => /相手は次の自分自身のターンのはじめに、そのクリーチャーをアンタップできない/.test(l.text);
     const forceLine = (l) => l.effects.length > 0 && l.effects.every((e) => e.type === 'mustAttack') && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
@@ -2282,7 +2286,7 @@
     const p = bt.pick; bt.pick = null;
     if (p.kind === 'attack') send(target === 'player' ? { t: 'attack', k: p.k, target, breaks: p.shields } : { t: 'attack', k: p.k, target });
     else if (p.kind === 'evolve') payThen(p.k, '進化させる', (pay) => send({ t: 'evolve', k: p.k, onto: target, pay }));
-    else if (p.kind === 'cross') payThen(p.k, 'クロスする', (pay) => send({ t: 'cross', k: p.k, onto: target, pay }));
+    else if (p.kind === 'cross') payThen(p.k, 'クロスする', (pay) => send({ t: 'cross', k: p.k, onto: target, pay }), target);
     render();
   }
 

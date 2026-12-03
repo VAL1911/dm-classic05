@@ -87,6 +87,7 @@ for (const c of cards) {
 const allCards = require('../data/cards.json').cards.filter((c) => !c.reprintOf);
 const CIVS = ['光', '水', '闇', '火', '自然'];
 const creatures = allCards.filter((c) => c.type === 'クリーチャー' && /^[0-9]+$/.test(String(c.power)));
+const BLOCKERS = [...CIVS.map((v) => creatures.find((c) => c.civ.length === 1 && c.civ[0] === v && c.text.length === 1 && /^ブロッカー/.test(c.text[0]))), creatures.filter((c) => c.text.some((t) => /^ブロッカー/.test(t))).sort((a, b) => +b.power - +a.power)[0], creatures.find((c) => c.type === '進化クリーチャー' && c.text.some((t) => /^ブロッカー/.test(t)))].filter(Boolean);
 const pickAlly = (text, exclude) => {
   const races = [...new Set(creatures.flatMap((c) => c.races))].filter((r) => text.includes(r)).sort((a, b) => b.length - a.length);
   const civs = CIVS.filter((c) => text.includes(c));
@@ -106,7 +107,7 @@ function rulesSig(c, text, variant) {
   const me = mk(c, 'me', variant.tapped), al = mk(ally, 'al', false), en = mk(enemy, 'en', true), en2 = mk(enemy, 'en2', false);
   const manaCiv = variant.manaCiv;
   const manaCard = allCards.find((x) => x.civ.length === 1 && x.civ[0] === manaCiv) || allCards[0];
-  const P = (b, mana, sh) => ({ deck: [], hand: [mk(ally, 'h1'), mk(enemy, 'h2')], mana: Array.from({ length: mana }, (_, i) => mk(manaCard, 'm' + i + b.length, false)), battle: b, shield: Array.from({ length: sh }, (_, i) => mk(ally, 's' + i + b.length)), grave: [mk(ally, 'g1'), mk(c, 'g2')], reveal: [], name: '' });
+  const P = (b, mana, sh) => ({ deck: [], hand: [mk(ally, 'h1'), mk(enemy, 'h2'), mk(ally, 'h3')], mana: Array.from({ length: mana }, (_, i) => mk(manaCard, 'm' + i + b.length, false)), battle: b, shield: Array.from({ length: sh }, (_, i) => mk(ally, 's' + i + b.length)), grave: [mk(ally, 'g1'), mk(c, 'g2')], reveal: [], name: '' });
   const s = { order: ['u', 'v'], players: { u: P(c.type === 'クロスギア' ? [{ ...al, gears: [me] }] : [me, al], variant.mana, variant.shield), v: P([en, en2], variant.mana, variant.shield) },
     active: variant.active, turn: 5, infoOf, nameOf: (id) => infoOf(id) && infoOf(id).name, forced: [], scheduled: [], playerFx: [], brokeThisTurn: { u: ['al'] }, attackersThisTurn: {} };
   const R0 = B.rules, sig = [];
@@ -118,7 +119,19 @@ function rulesSig(c, text, variant) {
       R0.cantBeAttacked(s, x, x === en ? me : en), R0.canAttackUntapped(s, x, x === en ? al : en2), R0.forcedTargets(s, x).length, R0.speedAttacker(infoOf(x.id)), R0.destroyReplace(s, x, true),
       ...[[9000, 1000], [1000, 9000]].flatMap(([p1, p2]) => [false, true].map((bl) => { const k = R0.battleKills(s, x, x === en ? me : en, p1, p2, bl); return [k.killA, k.killD]; }))]));
   }
-  for (const x of allCards.filter((y) => ['DM-01-001', 'DM-01-021', 'DM-01-041', 'DM-01-061', 'DM-01-081'].includes(y.id) || y.type === '呪文').slice(0, 12)) sig.push([R0.costModifier(s, x), R0.sTriggerLocked(s, x)]);
+  const samples = [info, ally, enemy, ...allCards.filter((y) => y.type === '呪文' || y.type === 'クロスギア').slice(0, 6), creatures.find((y) => y.races.some((r) => r.includes('ドラゴン')))];
+  for (const x of samples) sig.push([R0.costModifier(s, x), R0.sTriggerLocked(s, x), ...['u', 'v'].map((u) => { try { return R0.payCost(s, x, u, { onto: me }); } catch (e) { return 'ERR'; } })]);
+  // ブロックできるか（このカードが攻撃する側・ブロックする側・ほかのクリーチャーどうし）
+  const safe2 = (f) => { try { return f(); } catch (e) { return 'ERR'; } };
+  const myB = { ...me, tapped: false };
+  sig.push(safe2(() => [R0.canBlock(s, en2, myB, 'player'), R0.canBlock(s, en2, { ...al, tapped: false }, 'player')]));
+  // 文明ごとのブロッカーと、パワーの大きいブロッカー
+  for (const b of BLOCKERS) {
+    const bk = mk(b, 'b' + b.id, false);
+    s.players.v.battle.push(bk);
+    sig.push(safe2(() => [R0.canBlock(s, me, bk, 'player'), R0.canBlock(s, me, bk, en), R0.canBlock(s, al, bk, 'player')]));
+    s.players.v.battle.pop();
+  }
   return JSON.stringify(sig);
 }
 const staticRecognized = (c, lineText) => {
