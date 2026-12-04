@@ -154,14 +154,15 @@
     });
   }
   /** 名前を入力してもらう。やめたら null */
-  function askName(msg, value) {
+  function askName(msg, value, suggestions) {
     return new Promise((resolve) => {
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
-      const input = h('input.text', { value, maxlength: 40 });
+      const input = h('input.text', { value: value || '', maxlength: 40, list: suggestions ? 'ask-name-list' : null });
+      const dl = suggestions ? h('datalist', { id: 'ask-name-list' }, suggestions.map((n) => h('option', { value: n }))) : null;
       const ok = () => { const v = input.value.trim(); if (v) done(v); else input.focus(); };
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) ok(); });
       const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
-        h('p', { style: 'margin-top:0' }, msg), input,
+        h('p', { style: 'margin-top:0' }, msg), input, dl,
         h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' }, h('button.btn', { onclick: () => done(null) }, 'やめる'), h('button.btn.primary', { onclick: ok }, '決定')));
       $('#modal').replaceChildren(box); $('#modal').classList.add('on');
       pendingModal = () => resolve(null);
@@ -2128,7 +2129,7 @@
     [/^(?:MM\s*[−\-ー]\s*)?相手の手札を相手自身が選んで捨てるかわりに、自分が相手の手札を見て1枚選び、捨てさせる/, '相手の手札を見て1枚選び、捨てさせる（MM）', async () => {
       const opp = bt.state.order.find((u) => u !== bt.net.uid), hand = bt.state.players[opp].hand;
       if (!hand.length) { toast('相手の手札がありません'); return; }
-      const ks = await askPick('捨てさせる相手の手札を1枚選んでください', hand.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'hand', label: '相手の手札' })), 1, 1); if (!ks) return false;
+      const ks = await askPick('捨てさせる相手の手札を1枚選んでください', hand.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'hand', label: '相手の手札', open: true })), 1, 1); if (!ks) return false;
       mv(ks[0], 'grave'); }],
     // ---- 「それが〜であれば」 ----
     [/^バトルゾーンにある相手のクリーチャーを1体選び、タップする。それがドラゴンであれば、自分の山札の上から1枚目を裏向きのまま自分のシールドに加える/, '相手のクリーチャーを1体タップ。ドラゴンなら山札の上から1枚をシールドへ', async () => {
@@ -2160,7 +2161,7 @@
     }],
     // ---- そのほか ----
     [/^自分の山札を見る。その中から自然以外のカードを1枚選び、自分のマナゾーンに置いてもよい。その後、山札をシャッフルする/, '山札から自然以外のカードを1枚マナゾーンへ（その後シャッフル）', async () => {
-      const me = bt.net.uid, cs = bt.state.players[me].deck.filter((x) => !card(x.id).civ.includes('自然')).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札' }));
+      const me = bt.net.uid, cs = bt.state.players[me].deck.filter((x) => !card(x.id).civ.includes('自然')).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
       const ks = cs.length ? await askPick('マナゾーンに置く自然以外のカードを選んでください（置かなくてもよい）', cs, 0, 1) : [];
       if (!ks) return false; for (const k of ks) mv(k, 'mana');
       await sleep(80); send({ t: 'shuffle' }); }],
@@ -2182,6 +2183,75 @@
       const cs = mine.map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'battle', label: 'バトルゾーン' }));
       const ks = cs.length <= ds.length ? cs.map((c) => c.k) : await askPick(`「W・ブレイカー」を得るクリーチャーを${ds.length}体選んでください`, cs, ds.length, ds.length);
       if (ks && ks.length) send({ t: 'buff', k: ks[0], more: ks.slice(1), kws: ['W・ブレイカー'], ...srcOf(src) }); }],
+    // ---- バトルゾーンに出た時 ----
+    [/^このクリーチャーがバトルゾーンに出たとき、バトルゾーンにある自分の他のクリーチャー2体を自分の墓地に置く。そうしなければ、このクリーチャーを自分の墓地に置く/, '自分の他のクリーチャー2体を墓地へ（置かなければこのクリーチャーを墓地へ）', async (src) => {
+      const me = bt.net.uid, cs = myCreatures().filter((c) => c.k !== src.k).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'battle', label: '自分' }));
+      const ks = cs.length >= 2 ? await askPick('墓地に置く自分の他のクリーチャーを2体選んでください（選ばなければこのクリーチャーを墓地へ）', cs, 0, 2) : [];
+      if (ks === null) return false;
+      if (ks.length === 2) { for (const k of ks) { mv(k, 'grave'); await sleep(60); } } else { toast('2体を置けないので、このクリーチャーを墓地に置きます'); mv(src.k, 'grave'); } }],
+    [/^このクリーチャーがバトルゾーンに出たとき、相手のシールドをすべて見る。その後、そのシールドを元の場所に戻す/, '相手のシールドをすべて見る', () => showShields(oppOf())],
+    [/^このクリーチャーがバトルゾーンに出たとき、自分のシールドをすべて見てもよい。その後、それを元に戻す/, '自分のシールドをすべて見る（見なくてもよい）', async () => {
+      if (await askConfirm('自分のシールドをすべて見ますか？', '見る', '見ない')) await showShields(bt.net.uid); }],
+    [/^(?:MM\s*[−\-ー]\s*)?このクリーチャーをバトルゾーンに出した時、プレイヤー1人のシールドをすべて見てもよい。その後、そのシールドを元に戻す/, 'プレイヤー1人のシールドをすべて見る（見なくてもよい）', async () => {
+      const who = await askOption('どちらのシールドを見ますか？', [['相手', oppOf()], ['自分', bt.net.uid], ['見ない', 'none']]);
+      if (who && who !== 'none') await showShields(who); }],
+    [/^このクリーチャーをバトルゾーンに出した時、相手の手札を見る。その中から1枚選び、持ち主のマナゾーンに置いてもよい。そうした場合、相手のマナゾーンからカードを1枚選び、持ち主の手札に戻す/, '相手の手札を見て1枚をマナゾーンへ（してもよい）。そうしたら相手のマナを1枚手札へ', async () => {
+      const opp = oppOf(), pl = bt.state.players[opp];
+      if (!pl.hand.length) { toast('相手の手札がありません'); return; }
+      const ks = await askPick('相手の手札：マナゾーンに置くカードを1枚選んでください（置かなくてもよい）', pl.hand.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'hand', label: '相手の手札', open: true })), 0, 1);
+      if (!ks) return false; if (!ks.length) return;
+      mv(ks[0], 'mana'); await sleep(150);
+      const mana = bt.state.players[opp].mana.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'mana', label: '相手のマナ' }));
+      const back = await askPick('相手のマナゾーンから手札に戻すカードを1枚選んでください', mana, 1, 1);
+      if (back && back.length) mv(back[0], 'hand'); }],
+    [/^このクリーチャーをバトルゾーンに出した時、自分のマナゾーンでタップされているカードをすべて自分の手札に戻す/, '自分のマナゾーンのタップされているカードをすべて手札へ', async () => {
+      for (const m of bt.state.players[bt.net.uid].mana.filter((x) => x.tapped)) { mv(m.k, 'hand'); await sleep(50); } }],
+    [/^このクリーチャーをバトルゾーンに出した時、カード名を1つ選んで言う。自分の山札の上から1枚目を表向きにする。それが選んだカードであれば、自分の手札に加える。それ以外のカードであれば、自分のマナゾーンに置く/, 'カード名を言い、山札の上を表向きに。当たれば手札、外れればマナゾーンへ', async () => {
+      const top = bt.state.players[bt.net.uid].deck[0];
+      if (!top) { toast('山札がありません'); return; }
+      const nm = await askName('カード名を1つ言ってください', '', [...new Set(CARDS.map((c) => c.name))]);
+      if (nm === null) return false;
+      const hit = card(top.id).name === nm.trim();
+      send({ t: 'chat', text: `カード名「${nm.trim()}」と言った` }); await sleep(60);
+      send({ t: 'deckTop', to: hit ? 'hand' : 'mana', n: 1 });
+      toast(hit ? `「${card(top.id).name}」：当たり！手札に加えます` : `「${card(top.id).name}」：外れ。マナゾーンに置きます`); }],
+    [/^このクリーチャーをバトルゾーンに出した時、バトルゾーンにある自分の、ミステリー・トーテム以外の種族1種類につき1枚、カードを引いてもよい/, '自分のクリーチャーの種族（ミステリー・トーテム以外）1種類につき1枚引く（引かなくてもよい）', async () => {
+      const races = new Set(myCreatures().flatMap((c) => card(c.id).races).filter((r) => r !== 'ミステリー・トーテム'));
+      const n = races.size;
+      if (!n) { toast('数える種族がありません'); return; }
+      const k = await askOption(`種族は${n}種類です。何枚引きますか？`, [...Array.from({ length: n }, (_, i) => [`${n - i}枚`, n - i]), ['引かない', 0]]);
+      if (k === null) return false; if (k > 0) send({ t: 'draw', n: k }); }],
+    [/^このクリーチャーが出た時、自分の手札をすべて捨てる/, '自分の手札をすべて捨てる', async () => {
+      for (const x of bt.state.players[bt.net.uid].hand.slice()) { mv(x.k, 'grave'); await sleep(40); } }],
+    [/^このクリーチャーが出た時、進化ではないドラゴン・クリーチャーを1体、自分のマナゾーンから出してもよい/, 'マナゾーンから進化ではないドラゴンを1体出す（出さなくてもよい）', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].mana.filter((x) => { const i = card(x.id); return R.isCreature(i) && !i.type.includes('進化') && i.races.some((r) => r.includes('ドラゴン')); }).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
+      if (!cs.length) { toast('マナゾーンに出せるドラゴンがありません'); return; }
+      const ks = await askPick('マナゾーンから出すドラゴンを選んでください（出さなくてもよい）', cs, 0, 1); if (!ks) return false;
+      for (const k of ks) mv(k, 'battle'); }],
+    [/^このクリーチャーをバトルゾーンに出した時、クロスギアを1枚、自分のマナゾーンまたは墓地からバトルゾーンに出してもよい。そのクロスギアをこのクリーチャーに、コストを支払わずにクロスする/, 'マナゾーンか墓地のクロスギアを1枚出して、このクリーチャーにクロス（しなくてもよい）', async (src) => {
+      const me = bt.net.uid, pl = bt.state.players[me];
+      const cs = [...pl.mana.map((x) => [x, 'mana', 'マナ']), ...pl.grave.map((x) => [x, 'grave', '墓地'])].filter(([x]) => card(x.id).type === 'クロスギア').map(([x, z, l]) => ({ k: x.k, id: x.id, uid: me, zone: z, label: l }));
+      if (!cs.length) { toast('マナゾーンと墓地にクロスギアがありません'); return; }
+      const ks = await askPick('出してクロスするクロスギアを選んでください（しなくてもよい）', cs, 0, 1); if (!ks) return false; if (!ks.length) return;
+      mv(ks[0], 'battle'); await sleep(150);
+      if (src.k) send({ t: 'cross', k: ks[0], onto: src.k }); }],
+    // ---- 一部だけ自動だったもの ----
+    [/^このクリーチャーがバトルゾーンに出たとき、自分の手札を山札に戻してシャッフルし、その枚数と同じ枚数のカードを引く/, '手札を山札に戻してシャッフルし、同じ枚数引く', async () => {
+      const hand = bt.state.players[bt.net.uid].hand.slice();
+      for (const x of hand) { mv(x.k, 'deck'); await sleep(40); }
+      send({ t: 'shuffle' }); await sleep(60);
+      if (hand.length) send({ t: 'draw', n: hand.length }); }],
+    [/^このクリーチャーをバトルゾーンに出した時、自分の山札の上から1枚目を裏向きのまま自分のシールドに加え、相手のシールドを1枚見てから元の場所に戻す/, '山札の上から1枚をシールドへ。相手のシールドを1枚見る', async () => {
+      send({ t: 'deckTop', to: 'shield', n: 1 }); await sleep(80);
+      const opp = oppOf(), sh = bt.state.players[opp].shield;
+      if (!sh.length) return;
+      const ks = await askPick('見る相手のシールドを1枚選んでください', sh.map((x, i) => ({ k: x.k, id: x.id, uid: opp, zone: 'shield', label: `シールド${i + 1}` })), 1, 1);
+      if (ks && ks.length) { const x = sh.find((y) => y.k === ks[0]); await askChoice(`相手のシールド：「${card(x.id).name}」`, [['ok', '元の場所に戻す', true]]); } }],
+    [/^このクリーチャーがバトルゾーンに出た時、自分の山札の上から1枚目をマナゾーンに置き、その後さらにもう1枚を裏向きのまま、新しいシールドとしてシールドゾーンに置く/, '山札の上から1枚をマナゾーン、もう1枚をシールドへ', async () => {
+      send({ t: 'deckTop', to: 'mana', n: 1 }); await sleep(80); send({ t: 'deckTop', to: 'shield', n: 1 }); }],
+    [/^このクリーチャーが出た時、闇ではないクリーチャーをすべて破壊する。その後、各プレイヤーは闇ではないカードをすべて、自身のマナゾーンから墓地に置く/, '闇ではないクリーチャーをすべて破壊。その後、各プレイヤーは闇ではないマナをすべて墓地へ', async () => {
+      for (const c of allCreatures().filter((x) => !card(x.id).civ.includes('闇'))) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); }
+      for (const u of bt.state.order) for (const m of bt.state.players[u].mana.filter((x) => !card(x.id).civ.includes('闇'))) { mv(m.k, 'grave'); await sleep(40); } }],
     // 唱える条件（満たしていなければ、唱える時に止める）
     [/^相手のシールドが自分のより多ければ、この呪文を唱えることができる/, '（唱える条件：相手のシールドが自分より多い）', () => {}],
   ];
@@ -2190,6 +2260,14 @@
     const sp = specialOf(text);
     if (!sp) return null;
     return { desc: sp[1], auto: true, run: async () => (await sp[2](src)) !== false };
+  }
+  const oppOf = () => bt.state.order.find((u) => u !== bt.net.uid);
+  /** シールドをすべて見る（自分だけに見える。元の場所に戻す） */
+  async function showShields(uid) {
+    const sh = bt.state.players[uid].shield;
+    if (!sh.length) { toast('シールドがありません'); return; }
+    send({ t: 'chat', text: `${uid === bt.net.uid ? '自分' : '相手'}のシールドを見た` });
+    await askChoice(`${uid === bt.net.uid ? '自分' : '相手'}のシールド：\n${sh.map((x, i) => `${i + 1}. 「${card(x.id).name}」`).join('\n')}`, [['ok', '元に戻す', true]]);
   }
   const isDragon = (c) => card(c.id).races.some((r) => r.includes('ドラゴン'));
   /** バトルゾーンのクリーチャーから選ぶ（pred(c, 持ち主)）。候補がなければ []、やめたら null */
@@ -2446,7 +2524,8 @@
           h('div.pay-list', null, cands.map((c) => {
             const x = card(c.id), on = sel.includes(c.k), pl = bt.state.players[c.uid];
             // 裏向きのカード（シールド・山札・相手の手札）は中身を見せない
-            const hidden = c.zone === 'shield' || c.zone === 'deck' || (c.zone === 'hand' && c.uid !== bt.net.uid);
+            // open：効果で見てよいカード（「相手の手札を見る」「山札を見る」）は表向きで出す
+            const hidden = !c.open && (c.zone === 'shield' || c.zone === 'deck' || (c.zone === 'hand' && c.uid !== bt.net.uid));
             if (hidden) {
               const i = pl[c.zone].findIndex((y) => y.k === c.k) + 1;
               return h('label.pay-item', { class: on ? 'on' : '' },

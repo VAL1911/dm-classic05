@@ -157,7 +157,7 @@ function serve() {
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
 
     // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
-    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-04-030': 4, 'DM-08-031': 4, 'DM-07-045': 4, 'DM-06-087': 4, 'DM-12-017': 4 };
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-14-065': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-04-030': 4, 'DM-08-031': 4, 'DM-07-045': 4, 'DM-06-087': 4, 'DM-12-017': 4 };
     for (const pg of [A, B]) {
       await pg.evaluate((cards) => {
         const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
@@ -241,6 +241,10 @@ function serve() {
     check(await P2.locator('.side.me .battle-zone .bcard:has-text("アクア・ソルジャー")').count() === 0 && !(await P2.isVisible('#modal.on')),
       '呪文の自動処理：ウェーブ・ランスで選んだクリーチャーが手札に戻る（ドラゴンでなければ引くか聞かない）');
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '呪文の後も2人の盤面が一致');
+    // ---- バトルゾーンに出た時（怨念怪人ギャスカ：自分の手札をすべて捨てる） ----
+    await putOut('怨念怪人ギャスカ'); await P2.waitForTimeout(600);
+    check(await P2.locator('.side.me .hand-zone .bcard').count() === 0, 'バトルゾーンに出た時の自動処理：ギャスカで手札をすべて捨てる');
+    check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'ギャスカの後も2人の盤面が一致');
   } catch (e) {
     console.error(e); failures++;
     if (process.env.FAILSHOT) for (const [i, pg] of ctx.pages().entries()) await pg.screenshot({ path: `${process.env.FAILSHOT}-${i}.png` }).catch(() => {});
