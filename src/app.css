@@ -534,3 +534,14 @@ body.duel .app > p.note{display:none}
 .bcard.back.peek{cursor:help}
 .bcard.back.peek:hover{border-color:#8fd3ff;box-shadow:0 0 8px rgba(143,211,255,.5)}
 .step-chip.spect-chip{background:#2b3650;color:#8fd3ff}
+/* 攻撃（調整版）：対象の縁が黄色く光る → 攻撃するカードがタップして前後する。ブロッカーには盾が重なる */
+.mv-slot{flex:none;visibility:hidden}
+.mv-aim{z-index:3;border-radius:8px;animation-name:mvAim;animation-timing-function:ease}
+@keyframes mvAim{0%{box-shadow:0 0 0 0 rgba(242,181,68,0)}15%,75%{box-shadow:0 0 0 3px #f2b544,0 0 14px rgba(242,181,68,.75)}100%{box-shadow:0 0 0 0 rgba(242,181,68,0)}}
+.mv-atk{animation-name:mvAtk;animation-timing-function:ease-in-out;z-index:2}
+@keyframes mvAtk{0%{transform:rotate(var(--r0))}40%{transform:rotate(13deg)}47%{transform:rotate(8deg)}
+  70%{transform:translateY(var(--ny)) rotate(8deg);filter:drop-shadow(0 0 2px #f2b544) drop-shadow(0 0 12px rgba(242,181,68,.8))}
+  85%{transform:translateY(calc(var(--ny) * -.25)) rotate(8deg)}100%{transform:rotate(8deg);opacity:.62;filter:none}}
+.mv-guard{animation-name:mvGuard;animation-timing-function:ease-out}
+.mv-guard svg{width:72%;height:72%;filter:drop-shadow(0 0 8px rgba(143,211,255,.8))}
+@keyframes mvGuard{0%{transform:scale(.6);opacity:0}25%{transform:scale(1.05);opacity:.85}35%{transform:scale(.92);opacity:1}45%{transform:scale(1)}80%{opacity:.75}100%{transform:scale(1);opacity:0}}

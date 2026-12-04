@@ -162,7 +162,7 @@ function serve() {
     while (await O.isVisible('.pending-panel button:has-text("使わない")')) { await O.click('.pending-panel button:has-text("使わない") >> nth=0'); await P.waitForTimeout(200); }
     check(await O.locator('.side.me .shield-zone .bcard').count() === 5 - need, `攻撃で選んだシールド${need}枚がブレイクされる`);
     check(slot >= 1 || !need, 'ブレイクしたシールドは、砕け終わるまで場所を空けておく（残りがすぐ並び直さない）');
-    check(await mvN(P, 'dash') >= 1 && await mvN(O, 'dash') >= 1 && await mvN(O, 'crack') >= need, '攻撃が当たると、攻撃したカードが飛び込み、シールドが砕ける動きが出る');
+    check(await mvN(P, 'atk') >= 1 && await mvN(O, 'atk') >= 1 && await mvN(O, 'aim') >= need && await mvN(O, 'crack') >= need && !(await mvN(P, 'dash')), '攻撃が当たると、対象の縁が光り、攻撃したカードがタップして前後し、シールドが砕ける（対象へ飛ぶ動きはない）');
     // 1手戻す・投了・再戦
     check(!(await P.isVisible('button:has-text("ドロー")')), 'ドロー・1手戻すは「手動操作」の欄にしまってある');
     await P.click('.manual-toggle'); await P.waitForTimeout(100);

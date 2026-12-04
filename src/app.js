@@ -983,7 +983,7 @@
 
   // ---------- カードの動きの演出：攻撃・ブレイク、召喚・破壊・手札に戻る・マナチャージ（モック「2」「3」で合意した動き） ----------
   // 盤面は操作のたびに作り直すので、動くカードは画面の上の層（#mv-layer）に複製して動かし、本物は着くまで隠す
-  const MV = { ready: 380, atk: 700, move: 800 };
+  const MV = { tap: 320, nudge: 360, move: 800 };
   const mvState = { hide: {}, timer: null, slots: {} }; // slots：砕けている途中のシールドの元の位置（uid → [{k, i, until}]）
   const mvReduced = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
   function mvLayer() { let l = document.getElementById('mv-layer'); if (!l) { l = h('div', { id: 'mv-layer', 'aria-hidden': 'true' }); document.body.append(l); } return l; }
@@ -1017,21 +1017,22 @@
     mvState.hide[k] = Math.max(mvState.hide[k] || 0, until);
     const el = mvEl(k);
     if (el) el.classList.add('mv-wait');
-    clearTimeout(mvState.timer);
-    const last = Math.max(...Object.values(mvState.hide));
-    mvState.timer = setTimeout(() => { const t = Date.now(); for (const [x, u] of Object.entries(mvState.hide)) if (u <= t) delete mvState.hide[x]; if (ui.tab === 'battle' && bt.room) render(); }, last - Date.now() + 30);
+    // 隠し終わる時刻ごとに描き直す（いちばん遅いものまで待つと、先に着いたカードがしばらく消えたままになる）
+    setTimeout(() => { const t = Date.now(); for (const [x, u] of Object.entries(mvState.hide)) if (u <= t) delete mvState.hide[x]; if (ui.tab === 'battle' && bt.room) render(); }, ms + 30);
   }
   /** ブレイクしたシールドの場所を、砕け終わるまで空けておく（残りのシールドがすぐ並び直さないように） */
-  function mvKeepSlot(uid, k, i, ms) {
-    (mvState.slots[uid] ||= []).push({ k, i, until: Date.now() + ms });
+  function mvKeepSlot(uid, k, i, ms, zone = 'shield', r = null) {
+    const key = zone === 'shield' ? uid : uid + ':' + zone;
+    (mvState.slots[key] ||= []).push({ k, i, until: Date.now() + ms, w: r ? Math.round(r.width) : 0, h: r ? Math.round(r.height) : 0 });
     mvHide('slot:' + k, ms); // 終わったら描き直す
   }
   /** シールドの並び：砕けている途中のシールドの場所に、見えない札をはさむ */
-  function mvShieldRow(uid, list) {
-    const now = Date.now(), slots = (mvState.slots[uid] || []).filter((x) => x.until > now);
-    mvState.slots[uid] = slots;
+  function mvShieldRow(uid, list, zone = 'shield') {
+    const key = zone === 'shield' ? uid : uid + ':' + zone;
+    const now = Date.now(), slots = (mvState.slots[key] || []).filter((x) => x.until > now);
+    mvState.slots[key] = slots;
     const row = list.map((c) => ({ c }));
-    for (const x of [...slots].sort((a, b) => a.i - b.i)) row.splice(Math.min(x.i, row.length), 0, { slot: x.k });
+    for (const x of [...slots].sort((a, b) => a.i - b.i)) row.splice(Math.min(x.i, row.length), 0, { slot: x.k, w: x.w, h: x.h });
     return row;
   }
   const mvWaitCls = (bc) => (bc && mvState.hide[bc.k] > Date.now() ? 'mv-wait' : '');
@@ -1040,6 +1041,7 @@
     const g = h('div.mv-ghost', { class: 'mv-' + kind });
     if (src) {
       const c = src.cloneNode(true);
+      if (opt.untap) c.classList.remove('tapped');
       c.classList.remove('fx-hit', 'flash', 'attacking', 'attacked', 'target', 'chosen', 'picking', 'sel', 'can-atk', 'playable', 'mv-wait');
       c.style.animation = 'none'; c.style.margin = '0';
       g.append(c);
@@ -1058,6 +1060,9 @@
   function mvPoint(kind, r, color, delay, dur) { mvGhost(null, r, kind, { delay, dur, vars: color ? { '--c': color } : {} }); }
   const mvCivColor = (k, s) => { const f = DMBattle.find(s, k); const c = f && card(f.card.id); return c ? `var(${CIV_VAR[c.civ[0]]})` : 'var(--accent)'; };
 
+  /** ブロッカーの印：盾の絵がカードに薄く重なり、攻撃を受け止める */
+  const GUARD_SVG = '<svg viewBox="0 0 64 72" aria-hidden="true"><path d="M32 3 L59 13 V35 C59 52 47 63 32 69 C17 63 5 52 5 35 V13 Z" fill="rgba(61,143,224,.35)" stroke="#8fd3ff" stroke-width="3"/><path d="M32 14 L49 20 V35 C49 46 42 54 32 58 C22 54 15 46 15 35 V20 Z" fill="none" stroke="rgba(143,211,255,.7)" stroke-width="2"/></svg>';
+  function mvGuard(r, delay, dur) { const g = mvGhost(null, r, 'guard', { delay, dur }); g.innerHTML = GUARD_SVG; }
   /** 攻撃が当たった時の動き。当たった時刻（ms）を返す。当たっていなければ null */
   function mvAttack(ps, ns, before, after, snap, acts) {
     const go = acts.some((a) => ['resolve', 'attack', 'attackGo', 'block'].includes(a.t));
@@ -1084,10 +1089,17 @@
       tr = { left: l, top: t, width: rr - l, height: b - t, right: rr, bottom: b };
     } else tr = mvZone(def, 'shield') || mvZone(def, 'battle');
     if (!tr) return null;
-    const hit = MV.ready + MV.atk * 0.45, end = MV.ready + MV.atk;
-    // 攻撃するカード：浮いて光る → 相手へ飛び込んで戻る
-    mvGhost(src.el, src.r, 'dash', { dur: end, vars: mvVec(src.r, tr, 0.82) });
+    const end = MV.tap + MV.nudge, hit = Math.round(end * 0.7);
+    // 攻撃対象の縁を黄色に光らせる
+    const aims = tk && snap[tk] ? [snap[tk].r] : broken.filter((x) => snap[x]).map((x) => snap[x].r);
+    for (const r of aims.length ? aims : [tr]) mvGhost(null, r, 'aim', { dur: hit + 450 });
+    // 攻撃するカード：その場でタップ → 攻撃したように前後する（相手のほうへ）
+    const fwd = mvCenter(tr).y < mvCenter(src.r).y ? -1 : 1;
+    mvGhost(src.el, src.r, 'atk', { dur: end, untap: true, vars: { '--ny': fwd * 18 + 'px', '--r0': src.el.classList.contains('tapped') ? '8deg' : '0deg' } });
     if (after[k] && after[k].zone === 'battle') mvHide(k, end);
+    // ブロッカー：盾が重なって攻撃を防ぐ
+    const bk = (blockAct && blockAct.k) || pd.blocker;
+    if (bk && snap[bk]) mvGuard(snap[bk].r, Math.max(0, hit - 220), 900);
     // 当たり：衝撃の輪
     const c = mvCenter(tr);
     mvPoint('boom', { left: c.x - 60, top: c.y - 60, width: 120, height: 120 }, null, hit, 550);
@@ -1114,9 +1126,7 @@
     // ブロックした：ブロッカーが青く光って前に出る
     for (const a of acts) {
       if (a.t !== 'block' || a.k == null || !snap[a.k] || atk) continue;
-      const own = before[a.k] && before[a.k].p, opp = ns.order.find((u) => u !== own), to = mvZone(opp, 'battle');
-      mvGhost(snap[a.k].el, snap[a.k].r, 'block', { dur: 700, vars: to ? mvVec(snap[a.k].r, to, 0.12) : {} });
-      mvHide(a.k, 700);
+      mvGuard(snap[a.k].r, 0, 900);
     }
     for (const [k, b] of Object.entries(before)) {
       const a = after[k];
@@ -1138,6 +1148,8 @@
         if (!to) continue;
         const delay = atk ? (k === atk.k ? atk.end : atk.hit + 200) : 0;
         const kind = a.zone === 'grave' ? 'destroy' : a.zone === 'mana' ? 'charge' : 'bounce';
+        const bi = ps.players[b.p].battle.findIndex((x) => x.k === k);
+        if (bi >= 0) mvKeepSlot(b.p, k, bi, delay + MV.move, 'battle', snap[k].r); // 演出が終わるまで場所を空けておく
         mvGhost(snap[k].el, snap[k].r, kind, { delay, vars: mvVec(snap[k].r, to) });
         if (a.zone === 'grave') mvPoint('bump', to, 'var(--fire, #e0533d)', delay + MV.move * 0.85, 500);
         if (a.zone === 'mana') mvHide(k, delay + MV.move);
@@ -3503,7 +3515,7 @@
       : battleCard(c));
     const fzB = fxZoneAttr(uid, 'battle');
     const battle = h('div.zone.battle-zone', { 'data-z': uid + ':battle', class: fzB.cls, style: fzB.style }, h('div.zone-label', null, 'バトルゾーン'),
-      h('div.zone-cards', null, p.battle.length ? p.battle.map(battleItem) : h('span.zone-empty', null, '—')));
+      h('div.zone-cards', null, (() => { const row = mvShieldRow(uid, p.battle, 'battle'); return row.length ? row.map(({ c, slot, w, h: hh }) => (slot ? h('div.mv-slot', { 'aria-hidden': 'true', style: `width:${w}px;height:${hh}px` }) : battleItem(c, p.battle.indexOf(c)))) : h('span.zone-empty', null, '—'); })()));
     const fzS = fxZoneAttr(uid, 'shield');
     const shields = h('div.zone.shield-zone', { 'data-z': uid + ':shield', class: (duel ? 'fit ' : '') + fzS.cls, style: fzS.style }, duel ? null : h('div.zone-label', null, `シールド ${p.shield.length}`),
       h('div.zone-cards', null, mvShieldRow(uid, p.shield).map(({ c, slot }, i) => {
