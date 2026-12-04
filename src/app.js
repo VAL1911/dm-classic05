@@ -1457,6 +1457,11 @@
       if (ev.t !== 'leave' || ev.uid !== bt.net.uid) continue;
       for (const t of card(ev.id).text) if (/(?:バトルゾーンを)?離れた時/.test(t) && specialOf(t)) queueSpecial(ev.id, ev.k, t, { left: ev.k });
     }
+    // 頼んだ選択の答え：相手が選んだら、こちらも動く（ウェーブ・クロウラー：このクリーチャーを手札に戻す）
+    if (a.t === 'answerAsk') {
+      const x = (s.asks || []).find((y) => y.id === a.sid);
+      if (x && x.by === bt.net.uid && x.f.then === 'bounceSrc' && x.got > 0 && x.f.srcK && DMBattle.find(s, x.f.srcK) && DMBattle.find(s, x.f.srcK).zone === 'battle') mv(x.f.srcK, 'hand');
+    }
     // 出来事に反応する能力
     const cast = (a.t === 'move' && a.as === 'cast') || (a.t === 'trigger' && a.use && idOf(a.k) && card(idOf(a.k)).type === '呪文');
     if (cast) eventHints({ kind: 'spell', uid: a.by, civ: card(idOf(a.k)).civ });
@@ -2011,8 +2016,8 @@
     if (!asks.length) return null;
     return { mine, asks };
   }
-  const ASK_ZONE = { discard: 'hand', destroy: 'battle', toGrave: 'battle', toMana: 'battle', bounce: 'battle', manaToGrave: 'mana', manaToHand: 'mana', shieldToGrave: 'shield' };
-  const ASK_DO = { discard: (k) => mv(k, 'grave'), destroy: (k) => mv(k, 'grave', { as: 'destroy' }), toGrave: (k) => mv(k, 'grave'), toMana: (k) => mv(k, 'mana'), bounce: (k) => mv(k, 'hand'), manaToGrave: (k) => mv(k, 'grave'), manaToHand: (k) => mv(k, 'hand'), shieldToGrave: (k) => mv(k, 'grave') };
+  const ASK_ZONE = { discard: 'hand', destroy: 'battle', toGrave: 'battle', toMana: 'battle', bounce: 'battle', manaToGrave: 'mana', manaToHand: 'mana', shieldToGrave: 'shield', putFromHand: 'hand', keepMana: 'mana' };
+  const ASK_DO = { discard: (k) => mv(k, 'grave'), destroy: (k) => mv(k, 'grave', { as: 'destroy' }), toGrave: (k) => mv(k, 'grave'), toMana: (k) => mv(k, 'mana'), bounce: (k) => mv(k, 'hand'), manaToGrave: (k) => mv(k, 'grave'), manaToHand: (k) => mv(k, 'hand'), shieldToGrave: (k) => mv(k, 'grave'), putFromHand: (k) => mv(k, 'battle') };
   /** 自分のカードから、条件に合う候補 */
   function askCands(uid, kind, f = {}) {
     const z = ASK_ZONE[kind];
@@ -2022,6 +2027,7 @@
       if (f.untapped && c.tapped) return false;
       if (f.civNot && x.civ.includes(f.civNot)) return false;
       if (f.maxPower && R.power(bt.state, c) > f.maxPower) return false;
+      if (kind === 'putFromHand' && !(R.isCreature(x) && !x.type.includes('進化'))) return false;
       return true;
     }).map((c) => ({ k: c.k, id: c.id, uid, zone: z, tapped: c.tapped }));
   }
@@ -2052,13 +2058,25 @@
     if (!x || (s.pending && s.pending.stage === 'trigger')) return;
     bt.answering = true;
     try {
+      const who = `相手の${x.src ? `「${card(x.src).name}」の` : ''}効果`;
+      // 選ぶもののない頼み：山札をシャッフル／シールドを置き直す
+      if (x.kind === 'shuffle') { send({ t: 'shuffle' }); await sleep(60); send({ t: 'answerAsk', sid: x.id }); toast(`${who}で山札をシャッフルしました`); return; }
+      if (x.kind === 'reshield') { send({ t: 'reshield' }); await sleep(60); send({ t: 'answerAsk', sid: x.id }); toast(`${who}でシールドを置き直しました`); return; }
       const cs = askCands(me, x.kind, x.f);
       const n = Math.min(x.n, cs.length);
       if (!n) { send({ t: 'answerAsk', sid: x.id, none: true }); return; }
-      const ks = cs.length <= n && x.kind !== 'discard' ? cs.map((c) => c.k) : await askPick(`相手の${x.src ? `「${card(x.src).name}」の` : ''}効果：${x.text}（${n}枚）`, cs, n, n);
+      // マナを n 枚残す：選んだもの以外を墓地へ
+      if (x.kind === 'keepMana') {
+        const keep = cs.length <= n ? cs.map((c) => c.k) : await askPick(`${who}：${x.text}（残す${n}枚を選ぶ）`, cs, n, n);
+        if (!keep) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; }
+        for (const c of cs.filter((y) => !keep.includes(y.k))) { mv(c.k, 'grave'); await sleep(50); }
+        send({ t: 'answerAsk', sid: x.id, n: keep.length }); return;
+      }
+      const min = x.f.upTo ? 0 : n;
+      const ks = !x.f.upTo && cs.length <= n && x.kind !== 'discard' ? cs.map((c) => c.k) : await askPick(`${who}：${x.text}（${x.f.upTo ? `${n}枚まで。選ばなくてもよい` : `${n}枚`}）`, cs, min, n);
       if (!ks) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; } // やめても、また出す
       for (const k of ks) { ASK_DO[x.kind](k); await sleep(60); }
-      send({ t: 'answerAsk', sid: x.id });
+      send({ t: 'answerAsk', sid: x.id, n: ks.length });
     } finally { if (bt.answering === true) bt.answering = false; }
   }
 
@@ -2381,6 +2399,34 @@
     // ---- ブロックされなかった時 ----
     [/^(?:TR\s*[−\-ー]\s*)?このクリーチャーが相手プレイヤーを攻撃してブロックされなかったとき、バトルゾーンにある、日向草以外の自分のクリーチャーをすべてアンタップする/, '日向草以外の自分のクリーチャーをすべてアンタップ', async (src) => {
       for (const x of myCreatures().filter((y) => y.k !== src.k && y.tapped)) { send({ t: 'tap', k: x.k, v: false }); await sleep(40); } }],
+    // ---- 相手が選ぶ ----
+    [/^このクリーチャーをバトルゾーンに出した時、相手は自分自身の手札からクリーチャーを1体選び、バトルゾーンに置いてもよい/, '相手は手札からクリーチャーを1体出してもよい（相手が選ぶ）', (src) => {
+      send({ t: 'ask', to: oppOf(), kind: 'putFromHand', n: 1, f: { upTo: true }, text: '手札からクリーチャーを1体選び、バトルゾーンに出してもよい', ...srcOf(src) }); }],
+    [/^このクリーチャーがバトルゾーンに出たとき、相手は自分自身の手札からクリーチャーを2体まで選び、バトルゾーンに出してもよい/, '相手は手札からクリーチャーを2体まで出してもよい（相手が選ぶ）', (src) => {
+      send({ t: 'ask', to: oppOf(), kind: 'putFromHand', n: 2, f: { upTo: true }, text: '手札からクリーチャーを2体まで選び、バトルゾーンに出してもよい', ...srcOf(src) }); }],
+    [/^このクリーチャーをバトルゾーンに出した時、相手はバトルゾーンにある自分自身のクリーチャーを1体選び、持ち主の手札に戻してもよい。そうした場合、このクリーチャーを自分の手札に戻す/, '相手は自分のクリーチャーを1体手札に戻してもよい。戻したら、このクリーチャーも手札へ', (src) => {
+      send({ t: 'ask', to: oppOf(), kind: 'bounce', n: 1, f: { upTo: true, then: 'bounceSrc', srcK: src.k }, text: '自分のクリーチャーを1体選び、手札に戻してもよい（戻すと相手のクリーチャーも手札に戻る）', ...srcOf(src) }); }],
+    [/^バトルゾーンにある相手の光のクリーチャー1体につき、相手は自分自身の手札から1枚選んで持ち主の墓地に置く/, '相手の光のクリーチャー1体につき、相手は手札を1枚選んで捨てる（相手が選ぶ）', (src) => {
+      const opp = oppOf(), n = bt.state.players[opp].battle.filter((c) => R.isCreature(card(c.id)) && card(c.id).civ.includes('光')).length;
+      if (!n) { toast('相手の光のクリーチャーがいません'); return; }
+      send({ t: 'ask', to: opp, kind: 'discard', n: Math.min(9, n), f: {}, text: `手札を${n}枚選んで捨てる（手札がそれ以下ならすべて）`, ...srcOf(src) }); }],
+    [/^このクリーチャーが出た時、自分のマナゾーンにあるカードを3枚選び、残りを墓地に置く。その後、相手は自身のマナゾーンにあるカードを3枚選び、残りを墓地に置く/, '自分のマナを3枚残して残りを墓地へ。その後、相手も同じ（相手が選ぶ）', async (src) => {
+      const me = bt.net.uid, mana = bt.state.players[me].mana.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
+      if (mana.length > 3) {
+        const keep = await askPick('残す自分のマナを3枚選んでください（残りは墓地へ）', mana, 3, 3); if (!keep) return false;
+        for (const c of mana.filter((y) => !keep.includes(y.k))) { mv(c.k, 'grave'); await sleep(40); }
+      }
+      send({ t: 'ask', to: oppOf(), kind: 'keepMana', n: 3, f: {}, text: 'マナゾーンのカードを3枚選び、残りを墓地に置く', ...srcOf(src) }); }],
+    [/^(?:AC\s*[−\-ー]\s*)?このクリーチャーが相手プレイヤーを攻撃してブロックされなかった時、相手の山札を見る。その中から1枚選び、持ち主の墓地に置いてもよい。その後、相手は山札をシャッフルする/, '相手の山札を見て1枚を墓地へ（置かなくてもよい）。その後、相手は山札をシャッフル', async (src) => {
+      const opp = oppOf(), cs = bt.state.players[opp].deck.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'deck', label: '相手の山札', open: true }));
+      const ks = cs.length ? await askPick('墓地に置く相手の山札のカードを選んでください（置かなくてもよい）', cs, 0, 1) : []; if (!ks) return false;
+      send({ t: 'chat', text: '相手の山札を見た' });
+      for (const k of ks) send({ t: 'discard', k });
+      await sleep(60); send({ t: 'ask', to: opp, kind: 'shuffle', n: 1, f: {}, text: '山札をシャッフルする', ...srcOf(src) }); }],
+    [/^このクリーチャーをバトルゾーンに出した時、プレイヤーをひとり選ぶ。そのプレイヤーは自分自身のシールドの枚数を数え、それを山札に入れてシャッフルし、その後、山札の上から同じ枚数のカードを裏向きのまま自分自身のシールドゾーンに置く/, 'プレイヤーをひとり選び、そのシールドを山札に入れてシャッフルし、同じ枚数を置き直す', async (src) => {
+      const who = await askOption('どちらのプレイヤーのシールドを置き直しますか？', [['相手', oppOf()], ['自分', bt.net.uid]]); if (!who) return false;
+      if (who === bt.net.uid) send({ t: 'reshield' });
+      else send({ t: 'ask', to: who, kind: 'reshield', n: 1, f: {}, text: 'シールドを山札に入れてシャッフルし、同じ枚数をシールドに置き直す', ...srcOf(src) }); }],
     // ---- 出来事に反応する能力（ctx：出来事の中身） ----
     [/^（相手の「崩壊の影デス・タギア」）呪文を唱えたので、手札を1枚捨て、マナを1枚墓地に置く/, '（相手のデス・タギア）手札を1枚捨て、マナを1枚墓地へ', async () => {
       const me = bt.net.uid, pl = bt.state.players[me];

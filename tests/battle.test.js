@@ -911,3 +911,16 @@ test('バトルゾーンを離れた出来事を記録する', () => {
   r.add(r.O, 'move', { k: bz, to: 'grave', as: 'destroy' });
   assert.ok(Object.values(r.S().events).flat().some((e) => e.t === 'leave' && e.k === bz), '破壊でも記録');
 });
+
+test('相手に選んでもらう：手札からクリーチャーを出す（任意）・選んだ数を記録・シールドの置き直し', () => {
+  const r = stRoom(AT);
+  let s = r.add(r.P, 'ask', { to: r.O, kind: 'putFromHand', n: 2, f: { upTo: true, then: 'bounceSrc', srcK: 'x' }, text: 't' });
+  const x = s.asks[s.asks.length - 1];
+  assert.strictEqual(x.kind, 'putFromHand'); assert.ok(x.f.upTo); assert.strictEqual(x.f.then, 'bounceSrc');
+  s = r.add(r.O, 'answerAsk', { sid: x.id, n: 0 });
+  assert.strictEqual(s.asks.find((y) => y.id === x.id).got, 0);
+  const sh = s.players[r.O].shield.map((c) => c.k).sort().join();
+  s = r.add(r.O, 'reshield');
+  assert.strictEqual(s.players[r.O].shield.length, 5, '同じ枚数を置き直す');
+  void sh;
+});

@@ -157,7 +157,7 @@ function serve() {
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
 
     // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
-    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 3, 'DM-14-065': 3, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-04-030': 3, 'DM-08-031': 3, 'DM-07-045': 4, 'DM-06-087': 4, 'DM-12-017': 4, 'DM-13-012': 4 };
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 3, 'DM-14-065': 3, 'DM-04-034': 3, 'DM-01-060': 3, 'DM-04-030': 3, 'DM-08-031': 3, 'DM-07-045': 4, 'DM-06-087': 3, 'DM-12-017': 3, 'DM-13-012': 4, 'DM-08-023': 4 };
     for (const pg of [A, B]) {
       await pg.evaluate((cards) => {
         const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
@@ -252,6 +252,23 @@ function serve() {
     await menu(P2, '.side.me .pile >> nth=0', '1枚ドロー'); await P2.waitForTimeout(800);
     check(await O2.locator('.side.me .hand-zone .bcard').count() === oHand + 1, '出来事に反応する能力：相手のアステリアが、相手が引いた枚数と同じだけ引く');
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'アステリアの後も2人の盤面が一致');
+    // ---- 相手に選んでもらう（緑神龍ガミラタール：相手は手札からクリーチャーを1体出してもよい） ----
+    const oBattle = await O2.locator('.side.me .battle-zone .bcard').count();
+    const oHandCreature = await O2.$$eval('.side.me .hand-zone .bcard', (els) => els.some((e) => !/呪文/.test(e.textContent)));
+    await putOut('緑神龍ガミラタール');
+    // ほかの効果（ローンスピナー）と同時に誘発すると「実行」で順に進める
+    for (let i = 0; i < 4 && !(await O2.isVisible('#modal .box:has-text("手札からクリーチャーを1体選び")')); i++) {
+      if (await P2.isVisible('.effect-panel button:has-text("実行")')) await P2.click('.effect-panel button:has-text("実行")');
+      await P2.waitForTimeout(500);
+    }
+    await O2.waitForSelector('#modal .box:has-text("手札からクリーチャーを1体選び")');
+    check(true, '相手に選んでもらう：相手の画面に「手札からクリーチャーを出してもよい」の選択画面が出る');
+    if (oHandCreature && await O2.locator('#modal .pay-item').count()) {
+      await O2.click('#modal .pay-item >> nth=0'); await O2.click('#modal button:has-text("決定")'); await O2.waitForTimeout(500);
+      check(await O2.locator('.side.me .battle-zone .bcard').count() === oBattle + 1, '相手に選んでもらう：相手が選んだクリーチャーが相手のバトルゾーンに出る');
+    } else { await O2.click('#modal button:has-text("決定")'); await O2.waitForTimeout(300); }
+    check(!(await O2.isVisible('#modal.on')), '答えたら選択画面が閉じる');
+    check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '相手が選んだ後も2人の盤面が一致');
   } catch (e) {
     console.error(e); failures++;
     if (process.env.FAILSHOT) for (const [i, pg] of ctx.pages().entries()) await pg.screenshot({ path: `${process.env.FAILSHOT}-${i}.png` }).catch(() => {});

@@ -56,7 +56,7 @@
   const ZONE_NAME = { deck: '山札', hand: '手札', mana: 'マナゾーン', battle: 'バトルゾーン', shield: 'シールド', grave: '墓地', reveal: '公開ゾーン' };
   const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
   /** 盤面を変える操作（1手戻すの対象） */
-  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'attackGo', 'replaceDestroy', 'declineReplace', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
+  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'attackGo', 'replaceDestroy', 'declineReplace', 'reshield', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
     'revealTop', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
 
   function mulberry32(a) {
@@ -1212,9 +1212,13 @@
       }
       case 'ask': {
         // 相手に選んでもらう（「相手は自分自身のクリーチャーを1体選び、破壊する」など）。相手の画面に選ぶ画面が出る
-        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave'];
+        // putFromHand：手札からクリーチャーを出す／keepMana：マナを n 枚残して残りを墓地へ／shuffle：山札をシャッフル／reshield：シールドを山札に入れてシャッフルし、同じ枚数をシールドに置き直す
+        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield'];
         if (!KINDS.includes(a.kind) || !s.players[a.to] || a.to === a.by) return false;
-        const x = { id: a.id, by: a.by, to: a.to, kind: a.kind, n: Math.max(1, Math.min(9, a.n | 0 || 1)), f: { untapped: !!(a.f && a.f.untapped), civNot: a.f && a.f.civNot ? String(a.f.civNot).slice(0, 4) : null, maxPower: a.f && a.f.maxPower ? a.f.maxPower | 0 : 0 }, src: a.src || null, text: String(a.text || '').slice(0, 120), done: false };
+        const af = a.f || {};
+        const x = { id: a.id, by: a.by, to: a.to, kind: a.kind, n: Math.max(1, Math.min(9, a.n | 0 || 1)),
+          f: { untapped: !!af.untapped, civNot: af.civNot ? String(af.civNot).slice(0, 4) : null, maxPower: af.maxPower ? af.maxPower | 0 : 0, upTo: !!af.upTo, then: af.then === 'bounceSrc' ? 'bounceSrc' : null, srcK: af.srcK ? String(af.srcK).slice(0, 40) : null },
+          src: a.src || null, text: String(a.text || '').slice(0, 120), done: false };
         (s.asks ||= []).push(x);
         log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：${s.players[x.to].name}が選ぶ「${x.text}」`);
         return true;
@@ -1222,8 +1226,9 @@
       case 'answerAsk': {
         const x = (s.asks || []).find((y) => y.id === a.sid);
         if (!x || x.done || x.to !== a.by) return false;
-        x.done = true;
+        x.done = true; x.got = Math.max(0, a.n | 0);
         if (a.none) log(`${p.name}：選べるカードがなかった`);
+        else if (x.f.upTo && !x.got) log(`${p.name}：「${x.text}」で何も選ばなかった`);
         return true;
       }
       case 'breakShield': {
@@ -1372,6 +1377,14 @@
           log(`${pl.name}：セイバー「${svName}」をかわりに破壊して、「${nm}」はバトルゾーンにとどまる${note}`);
         } else log(`${pl.name}：「${nm}」は${opt.type === 'toHand' ? '墓地に置くかわりに手札に戻った' : '墓地に置かれるかわりにバトルゾーンにとどまる'}${costNote}`);
         return true;
+      }
+      case 'reshield': {
+        // アクア・パトロール：シールドを山札に入れてシャッフルし、山札の上から同じ枚数をシールドに置き直す
+        if (!p) return false;
+        const m = p.shield.length;
+        p.deck = shuffled([...p.deck, ...p.shield.splice(0).map(fresh)], (s.seed ^ strHash(a.id)) >>> 0);
+        p.shield.push(...p.deck.splice(0, m).map(fresh));
+        log(`${p.name} がシールド${m}枚を山札に入れてシャッフルし、山札の上から${m}枚をシールドに置き直した`); return true;
       }
       case 'attackGo': {
         const pd = s.pending;
