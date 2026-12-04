@@ -148,7 +148,7 @@ function serve() {
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
 
     // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
-    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-16-049': 4, 'DM-09-009': 4, 'DM-07-045': 4, 'DM-01-099': 4, 'DM-12-017': 4 };
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-16-049': 4, 'DM-09-009': 4, 'DM-07-045': 4, 'DM-06-087': 4, 'DM-12-017': 4 };
     for (const pg of [A, B]) {
       await pg.evaluate((cards) => {
         const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
@@ -177,6 +177,7 @@ function serve() {
       }
       await P2.waitForTimeout(400);
     };
+    await putOut('予言者ジェス');
     await putOut('独神兵ローンスピナー');
     while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
     await putOut('スリーアイズ・ドラゴンフライ');
@@ -188,6 +189,13 @@ function serve() {
     await O2.click('button:has-text("ターン終了")'); await P2.waitForTimeout(250);
     if (await O2.isVisible('#modal.on')) { await O2.click('#modal button.btn.primary'); await P2.waitForTimeout(250); }
     const sh0 = await O2.locator('.side.me .shield-zone .bcard').count();
+    // ターン終了の確認：相手にクリーチャーがいなければ、「相手プレイヤーを攻撃できない」クリーチャーは「まだ攻撃できる」に入らない
+    await P2.evaluate(() => localStorage.removeItem('dm-endturn-confirm'));
+    await P2.click('button:has-text("ターン終了")'); await P2.waitForSelector('#modal.on');
+    const endMsg = await P2.textContent('#modal');
+    check(endMsg.includes('スリーアイズ') && !endMsg.includes('ジェス'), '相手に攻撃できるクリーチャーがいなければ、予言者ジェスはターン終了の確認に出ない');
+    await P2.click('#modal button:has-text("やめる")'); await P2.waitForTimeout(150);
+    await P2.evaluate(() => localStorage.setItem('dm-endturn-confirm', 'off'));
     await menu(P2, '.side.me .battle-zone .bcard:has-text("スリーアイズ")', '攻撃する');
     await P2.click('.side.opp .shield-zone .bcard >> nth=0'); await P2.click('.pick-bar button.btn.primary'); await P2.waitForTimeout(400);
     check((await O2.textContent('body')).includes('攻撃する時の効果を処理しています') && await O2.locator('.side.me .shield-zone .bcard').count() === sh0,

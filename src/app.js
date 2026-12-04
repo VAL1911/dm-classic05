@@ -1082,12 +1082,18 @@
   /** 「可能であれば攻撃する」クリーチャーで、まだ攻撃できるもの */
   function mustAttackLeft() {
     const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
-    return s.players[me].battle.filter((c) => {
-      if (card(c.id).type === 'クロスギア' || !R.mustAttack(s, c) || cantAttackReason(c)) return false;
-      const canPlayer = (!R.cantAttackPlayer(card(c.id)) || R.anyPlayer(s, c) > 0) && !R.protectedFrom(s, c, opp);
-      if (R.cantAttack(s, c) || R.sick(s, c)) return canPlayer; // 一時効果で無視しているとき
-      return canPlayer || s.players[opp].battle.some((t) => R.canAttackCreature(s, c, t));
-    });
+    void opp;
+    return s.players[me].battle.filter((c) => card(c.id).type !== 'クロスギア' && R.mustAttack(s, c) && !cantAttackReason(c) && hasAttackTarget(c));
+  }
+  /**
+   * 攻撃できる先があるか：相手プレイヤー、または攻撃できる相手のクリーチャー（タップされている。アンタップでも攻撃できる能力・一時効果があればアンタップも）。
+   * 「相手プレイヤーを攻撃できない」クリーチャーは、攻撃できるクリーチャーがいなければ攻撃先なし
+   */
+  function hasAttackTarget(c) {
+    const s = bt.state, me = bt.net.uid, opp = s.order.find((u) => u !== me);
+    const canPlayer = (!R.cantAttackPlayer(card(c.id)) || R.anyPlayer(s, c) > 0) && !R.protectedFrom(s, c, opp);
+    if (R.cantAttack(s, c) || R.sick(s, c)) return canPlayer; // 一時効果で「攻撃できない」・召喚酔いを無視しているとき（プレイヤーへの攻撃だけ）
+    return canPlayer || s.players[opp].battle.some((t) => R.canAttackCreature(s, c, t));
   }
   /** ターン終了の前に確認する。終了してよければ true */
   async function mustAttackOK() {
@@ -1515,7 +1521,7 @@
     if (localStorage.getItem('dm-endturn-confirm') === 'off') return true;
     const s = bt.state, me = bt.net.uid, p = s.players[me];
     const why = [];
-    const atk = p.battle.filter((c) => R.isCreature(card(c.id)) && !cantAttackReason(c));
+    const atk = p.battle.filter((c) => R.isCreature(card(c.id)) && !cantAttackReason(c) && hasAttackTarget(c));
     if (atk.length) why.push(`${atk.map((c) => '「' + card(c.id).name + '」').join('')}がまだ攻撃できます。`);
     if (!p.charged && p.hand.length && !R.playerFxOf(s, me, 'noCharge').length) why.push('このターン、まだマナチャージをしていません。');
     if (!why.length) return true;
