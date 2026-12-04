@@ -56,7 +56,7 @@
   const ZONE_NAME = { deck: '山札', hand: '手札', mana: 'マナゾーン', battle: 'バトルゾーン', shield: 'シールド', grave: '墓地', reveal: '公開ゾーン' };
   const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
   /** 盤面を変える操作（1手戻すの対象） */
-  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'attackGo', 'replaceDestroy', 'declineReplace', 'reshield', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
+  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'attackGo', 'replaceDestroy', 'declineReplace', 'reshield', 'revealUntilCreature', 'handCycle', 'roulette', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
     'revealTop', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
 
   function mulberry32(a) {
@@ -934,6 +934,9 @@
   function destroyReplace(s, c, uid, destroy) {
     const tm = tmpOf(s, c);
     if (destroy && tm && tm.toHand) return { to: 'hand', shuffle: false, by: tm.toHand };
+    // 天光の精霊ミハイル：他のクリーチャーはバトルゾーンから墓地に置かれるかわりに、バトルゾーンにとどまる
+    const mh = s.order.flatMap((u) => s.players[u].battle).find((b) => b.k !== c.k && has(s.infoOf(b.id), /^このクリーチャーがバトルゾーンにある間、他のクリーチャーがバトルゾーンから墓地に置かれるとき、そのクリーチャーは墓地に置かれるかわりにバトルゾーンにとどまる/));
+    if (mh && (s.infoOf(c.id) || { type: '' }).type.includes('クリーチャー')) return { stay: true, by: s.nameOf(mh.id) };
     // 不死身の果実（破壊される時）・ライフ・チャージャー（バトルゾーンから墓地に置かれる時）：このターン、かわりにマナゾーンへ
     const pf = (s.playerFx || []).find((x) => x.uid === uid && x.until >= s.turn && (x.kind === 'graveToMana' || (destroy && x.kind === 'destroyToMana')));
     if (pf && (s.infoOf(c.id) || { type: '' }).type.includes('クリーチャー')) return { to: 'mana', shuffle: false, by: pf.src ? s.nameOf(pf.src) : 'このターンの効果' };
@@ -1011,6 +1014,10 @@
     pl.battle.push(JSON.parse(JSON.stringify(o.snap)));
   }
 
+  /** 太陽王ソウル・フェニックス：バトルゾーンを離れる時、一番上のカードだけが離れる */
+  const soulSplit = (s, c) => c.under.length > 0 && has(s.infoOf(c.id), /^このクリーチャーがバトルゾーンを離れる時、一番上のカードだけがバトルゾーンから離れる/);
+  /** 進化元を、別々のクリーチャーとしてバトルゾーンに残す（タップの状態は引き継ぐ） */
+  function splitUnder(pl, c) { for (const u of c.under) { const x = fresh(u); x.tapped = !!c.tapped; x.entered = c.entered; pl.battle.push(x); } }
   /** タップされた状態でバトルゾーンに出るか（光器ドミニカ・バインド・シャドウ・聖霊王エルフェウス・サイレント・マジシャン） */
   function entersTapped(s, id, uid) {
     const info = s.infoOf(id);
@@ -1057,10 +1064,12 @@
   function sendToGrave(s, d, destroy, seedId) {
     const owner = s.players[d.p], c = d.card;
     const r = destroyReplace(s, c, d.p, destroy);
+    if (r && r.stay) return `（「${r.by}」の効果で墓地に置かれずバトルゾーンにとどまる）`;
     if (destroy && !r) offerReplace(s, c, d.p, seedId);
     recordEvent(s, seedId, { t: 'leave', k: c.k, id: c.id, uid: d.p });
     d.list.splice(d.idx, 1);
-    const moving = [fresh(c), ...c.under.map(fresh)];
+    const moving = [fresh(c), ...(soulSplit(s, c) ? [] : c.under.map(fresh))];
+    if (soulSplit(s, c)) splitUnder(owner, c);
     for (const g of c.gears) owner.battle.push(fresh(g));
     const to = r ? r.to : 'grave';
     if (to === 'deck') owner.deck.push(...moving); else owner[to].push(...moving);
@@ -1087,6 +1096,20 @@
     }
     if (toGrave && broken.length) {
       s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク（「${s.nameOf(atk.card.id)}」の効果で手札ではなく墓地へ：${broken.map((k) => '「' + s.nameOf(dp.grave.find((x) => x.k === k).id) + '」').join('')}）`, attack: true });
+      recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
+      noteBreak(s, pd);
+      s.pending = pd.resume || null;
+      return;
+    }
+    // 陽炎の守護者ブルー・メルキス：ブレイクしたシールドを見せ、S・トリガーを持つ呪文は攻撃した側が唱えて墓地へ。ほかは手札へ（S・トリガーは使えない）
+    if (atk && broken.length && has(s.infoOf(atk.card.id), /^このクリーチャーが相手のシールドをブレイクする時、相手はそのシールドを手札に加えるかわりに見せる。その中の「S・トリガー」を持つ呪文をすべて、自分がコストを支払わずに唱え/)) {
+      const cast = [];
+      for (const k of broken) {
+        const i = dp.hand.findIndex((x) => x.k === k), x = dp.hand[i], xi = s.infoOf(x.id);
+        if (xi && xi.type === '呪文' && rules.sTrigger(xi)) { dp.hand.splice(i, 1); dp.grave.push(fresh(x)); cast.push(x); recordEvent(s, aid, { t: 'stealCast', by: pd.by, k: x.k, id: x.id }); }
+      }
+      s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク（「${s.nameOf(atk.card.id)}」の効果で見せる：${broken.map((k) => '「' + s.nameOf((dp.hand.find((x) => x.k === k) || cast.find((x) => x.k === k)).id) + '」').join('')}）`
+        + (cast.length ? `。${ap.name} が${cast.map((x) => '「' + s.nameOf(x.id) + '」').join('')}をコストを支払わずに唱えた` : ''), attack: true });
       recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
       noteBreak(s, pd);
       s.pending = pd.resume || null;
@@ -1377,6 +1400,45 @@
           log(`${pl.name}：セイバー「${svName}」をかわりに破壊して、「${nm}」はバトルゾーンにとどまる${note}`);
         } else log(`${pl.name}：「${nm}」は${opt.type === 'toHand' ? '墓地に置くかわりに手札に戻った' : '墓地に置かれるかわりにバトルゾーンにとどまる'}${costNote}`);
         return true;
+      }
+      case 'revealUntilCreature': {
+        // 転生プログラム：target の山札の上から、進化ではないクリーチャーが出るまで表向きにする。出たクリーチャーをバトルゾーンへ、ほかは墓地へ
+        const tp = s.players[a.target];
+        if (!tp) return false;
+        const shown = [];
+        let got = null;
+        while (tp.deck.length) {
+          const c = tp.deck.shift(), ci = s.infoOf(c.id);
+          if (ci && ci.type.includes('クリーチャー') && !ci.type.includes('進化')) { got = c; break; }
+          shown.push(c);
+        }
+        tp.grave.push(...shown.map(fresh));
+        if (got) { const x = fresh(got); x.entered = s.turn; x.tapped = entersTapped(s, got.id, a.target); tp.battle.push(x); }
+        log(`${tp.name} が山札の上から表向きにした：${[...shown, ...(got ? [got] : [])].map((c) => '「' + name(c.id) + '」').join('') || 'なし'}` + (got ? `。「${name(got.id)}」をバトルゾーンに出し、残り${shown.length}枚を墓地へ` : '。クリーチャーが出なかった'));
+        if (got) recordEvent(s, a.id, { t: 'enter', k: got.k, uid: a.target });
+        return true;
+      }
+      case 'handCycle': {
+        // サイクロン・パニック：各プレイヤーは手札を山札に戻してシャッフルし、同じ枚数を引く
+        const notes = [];
+        for (const u of s.order) {
+          const pl = s.players[u], n = pl.hand.length;
+          pl.deck = shuffled([...pl.deck, ...pl.hand.splice(0).map(fresh)], (s.seed ^ strHash(a.id + u)) >>> 0);
+          pl.hand.push(...pl.deck.splice(0, n));
+          notes.push(`${pl.name}：${n}枚`);
+        }
+        log(`${p.name}：各プレイヤーは手札を山札に戻してシャッフルし、同じ枚数を引いた（${notes.join('・')}）`); return true;
+      }
+      case 'roulette': {
+        // 滅亡ルーレット：数字を選び、各プレイヤーは手札を見せ、そのコストのカードをすべて捨てる（唱えた人から）
+        const n = a.n | 0, notes = [];
+        for (const u of [a.by, ...s.order.filter((x) => x !== a.by)]) {
+          const pl = s.players[u], out = pl.hand.filter((c) => (s.infoOf(c.id) || {}).cost === n);
+          notes.push(`${pl.name}の手札：${pl.hand.map((c) => '「' + name(c.id) + '」').join('') || 'なし'} → ${out.length}枚捨てる`);
+          pl.hand = pl.hand.filter((c) => !out.includes(c)); pl.grave.push(...out.map(fresh));
+          if (out.length) recordEvent(s, a.id, { t: 'discard', uid: u, n: out.length });
+        }
+        log(`${p.name}：数字「${n}」を選んだ。${notes.join('／')}`); return true;
       }
       case 'reshield': {
         // アクア・パトロール：シールドを山札に入れてシャッフルし、山札の上から同じ枚数をシールドに置き直す
@@ -1682,10 +1744,11 @@
         if (a.as === 'cast') (s.castThisTurn ||= {})[a.by] = true;
         // バトルゾーンから墓地へ：「墓地に置くかわりに〜」の置き換え
         const repl = a.to === 'grave' && f.zone === 'battle' && !f.parent && !a.noReplace ? destroyReplace(s, c, f.p, a.as === 'destroy') : null;
-        const to = repl ? repl.to : a.to;
+        const to = repl ? (repl.stay ? 'battle' : repl.to) : a.to; // stay：ミハイルでバトルゾーンにとどまる
         if (f.zone === 'hand' && !f.parent && to === 'grave' && a.as !== 'cast') recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 }); // 手札を捨てた
         if (f.zone === 'battle' && !f.parent && to !== 'battle') recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p }); // バトルゾーンを離れた
         if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) offerReplace(s, c, f.p, a.id);
+        if (repl && repl.stay) { log(`「${cn}」は「${repl.by}」の効果で墓地に置かれず、バトルゾーンにとどまる`); return true; }
         if (to === f.zone && !f.parent && to !== 'deck') return false;
         const dest = s.players[f.p]; // カードは持ち主のゾーンへ
         // コストの支払い：自分のアンタップのマナをタップ
@@ -1694,8 +1757,8 @@
         f.list.splice(f.idx, 1);
         const moving = [fresh(c)];
         if (!f.parent && f.zone === 'battle') {
-          // 進化元は一緒に移動、クロスギアはバトルゾーンに残る
-          for (const u of c.under) moving.push(fresh(u));
+          // 進化元は一緒に移動（太陽王ソウル・フェニックスは一番上だけ離れ、進化元は別々のクリーチャーとして残る）、クロスギアはバトルゾーンに残る
+          if (soulSplit(s, c)) splitUnder(dest, c); else for (const u of c.under) moving.push(fresh(u));
           for (const g of c.gears) dest.battle.push(fresh(g));
         }
         for (const x of moving) {

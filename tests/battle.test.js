@@ -924,3 +924,68 @@ test('相手に選んでもらう：手札からクリーチャーを出す（�
   assert.strictEqual(s.players[r.O].shield.length, 5, '同じ枚数を置き直す');
   void sh;
 });
+
+test('転生プログラム：山札の上から進化ではないクリーチャーが出るまでめくり、出して残りは墓地', () => {
+  const r = stRoom(AT);
+  const deck = r.S().players[r.O].deck;
+  const idx = deck.findIndex((c) => byId[c.id].type.includes('クリーチャー') && !byId[c.id].type.includes('進化'));
+  const g0 = r.S().players[r.O].grave.length, b0 = r.S().players[r.O].battle.length;
+  const s = r.add(r.P, 'revealUntilCreature', { target: r.O });
+  assert.strictEqual(s.players[r.O].battle.length, b0 + 1);
+  assert.strictEqual(s.players[r.O].grave.length, g0 + idx, 'めくった残りは墓地');
+  assert.ok(Object.values(s.events).flat().some((e) => e.t === 'enter' && e.uid === r.O), '出たことを記録（出た時の効果のため）');
+});
+test('サイクロン・パニック：各プレイヤーは手札を山札に戻してシャッフルし、同じ枚数を引く', () => {
+  const r = stRoom(AT);
+  const n = { [r.P]: r.S().players[r.P].hand.length, [r.O]: r.S().players[r.O].hand.length };
+  const d = { [r.P]: r.S().players[r.P].deck.length, [r.O]: r.S().players[r.O].deck.length };
+  const s = r.add(r.P, 'handCycle');
+  for (const u of [r.P, r.O]) { assert.strictEqual(s.players[u].hand.length, n[u]); assert.strictEqual(s.players[u].deck.length, d[u]); }
+});
+test('滅亡ルーレット：選んだコストのカードを2人とも捨てる', () => {
+  const r = stRoom(AT);
+  const cost = byId[r.S().players[r.O].hand[0].id].cost;
+  const cnt = (u) => r.S().players[u].hand.filter((c) => byId[c.id].cost === cost).length;
+  const before = { [r.P]: r.S().players[r.P].hand.length - cnt(r.P), [r.O]: r.S().players[r.O].hand.length - cnt(r.O) };
+  const s = r.add(r.P, 'roulette', { n: cost });
+  for (const u of [r.P, r.O]) assert.strictEqual(s.players[u].hand.length, before[u]);
+  assert.ok(s.players[r.O].hand.every((c) => byId[c.id].cost !== cost));
+});
+
+test('天光の精霊ミハイル：他のクリーチャーは墓地に置かれずバトルゾーンにとどまる', () => {
+  const r = stRoom(['天光の精霊ミハイル', '青銅の鎧', 'ボルシャック・ドラゴン', '汽車男', 'アクア・ソルジャー', 'デーモン・ハンド', 'アクア・ガード', '蛇魂王ナーガ', 'ピーカプ・リザード', '大昆虫ジェネラルマンティス']);
+  r.put(r.P, '天光の精霊ミハイル');
+  const bz = r.put(r.O, '青銅の鎧');
+  let s = r.add(r.P, 'move', { k: bz, to: 'grave', as: 'destroy' });
+  assert.strictEqual(B.find(s, bz).zone, 'battle');
+  assert.ok(!Object.values(s.events).flat().some((e) => e.t === 'leave' && e.k === bz), '離れたことにしない');
+  s = r.add(r.P, 'move', { k: bz, to: 'hand' });
+  assert.strictEqual(B.find(s, bz).zone, 'hand', '手札に戻すのは止めない');
+});
+test('太陽王ソウル・フェニックス：離れる時、進化元は別々のクリーチャーとして残る', () => {
+  const r = stRoom(['太陽王ソウル・フェニックス', '青銅の鎧', 'ボルシャック・ドラゴン', '汽車男', 'アクア・ソルジャー', 'デーモン・ハンド', 'アクア・ガード', '蛇魂王ナーガ', 'ピーカプ・リザード', '大昆虫ジェネラルマンティス']);
+  const base = r.put(r.P, 'ボルシャック・ドラゴン');
+  const sp = [...r.S().players[r.P].deck, ...r.S().players[r.P].hand, ...r.S().players[r.P].shield].find((x) => byId[x.id].name === '太陽王ソウル・フェニックス');
+  r.add(r.P, 'move', { k: sp.k, to: 'hand' });
+  let s = r.add(r.P, 'evolve', { k: sp.k, onto: base });
+  assert.strictEqual(B.find(s, sp.k).card.under.length, 1);
+  s = r.add(r.O, 'move', { k: sp.k, to: 'grave', as: 'destroy' });
+  assert.strictEqual(B.find(s, sp.k).zone, 'grave');
+  assert.strictEqual(B.find(s, base).zone, 'battle', '進化元はバトルゾーンに残る');
+});
+
+test('ブルー・メルキス：ブレイクしたシールドのS・トリガー呪文は攻撃した側が唱えて墓地へ、ほかは手札へ', () => {
+  const r = stRoom(['陽炎の守護者ブルー・メルキス', 'デーモン・ハンド', '青銅の鎧', 'ボルシャック・ドラゴン', '汽車男', 'アクア・ソルジャー', 'アクア・ガード', '蛇魂王ナーガ', 'ピーカプ・リザード', '大昆虫ジェネラルマンティス']);
+  const bm = r.put(r.P, '陽炎の守護者ブルー・メルキス');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  // 相手のシールドに S・トリガー呪文（デーモン・ハンド）を1枚置いておく
+  const dh = [...r.S().players[r.O].deck, ...r.S().players[r.O].hand].find((x) => byId[x.id].name === 'デーモン・ハンド');
+  r.add(r.O, 'move', { k: dh.k, to: 'shield' });
+  const other = r.S().players[r.O].shield.find((x) => x.k !== dh.k && !(byId[x.id].type === '呪文' && byId[x.id].text.some((t) => /^S・トリガー/.test(t))));
+  let s = r.add(r.P, 'attack', { k: bm, target: 'player', breaks: [dh.k, other.k] });
+  if (s.pending && s.pending.stage === 'resolve' && s.pending.breaks) s = r.add(r.P, 'resolve', {});
+  assert.strictEqual(B.find(s, dh.k).zone, 'grave', 'S・トリガー呪文は墓地へ');
+  assert.strictEqual(B.find(s, other.k).zone, 'hand', 'ほかは手札へ');
+  assert.ok(Object.values(s.events).flat().some((e) => e.t === 'stealCast' && e.k === dh.k && e.by === r.P), '攻撃した側が唱える出来事');
+  assert.ok(!s.pending || s.pending.stage !== 'trigger', '相手はS・トリガーを使えない');
+});

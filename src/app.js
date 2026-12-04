@@ -1399,6 +1399,15 @@
   function queueSpecial(cardId, srcK, text, ctx) {
     bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId, srcK, timing: 'event', line: { kind: 'ability', text, timing: 'event', effects: [{ type: 'special', ctx }], optional: false }, step: 0, asked: false }];
   }
+  /** 相手の山札を見て、n 枚まで墓地に置く。その後、相手に山札をシャッフルしてもらう */
+  async function oppDeckToGrave(src, n) {
+    const opp = oppOf(), cs = bt.state.players[opp].deck.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'deck', label: '相手の山札', open: true }));
+    const ks = cs.length ? await askPick(`墓地に置く相手の山札のカードを選んでください（${n}枚まで）`, cs, 0, n) : [];
+    if (!ks) return false;
+    send({ t: 'chat', text: '相手の山札を見た' });
+    for (const k of ks) { send({ t: 'discard', k }); await sleep(50); }
+    await sleep(60); send({ t: 'ask', to: opp, kind: 'shuffle', n: 1, f: {}, text: '山札をシャッフルする', ...srcOf(src) });
+  }
   const DEATH_TAGIA = '（相手の「崩壊の影デス・タギア」）呪文を唱えたので、手札を1枚捨て、マナを1枚墓地に置く';
   function hintsFromAction(a) {
     const s = bt.state;
@@ -1434,7 +1443,8 @@
     const destroyed = a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : [];
     // 「かわりに〜してもよい」の答えを待っている破壊は、「破壊された時」をまだ誘発させない（使わなかったら誘発）
     const offered = (k) => (s.offers || []).some((o) => o.k === k);
-    for (const k of destroyed) if (!offered(k)) addHint(idOf(k), 'destroyed', ownerOf(k), k);
+    const stayed = (k) => { const f = DMBattle.find(s, k); return !!f && f.zone === 'battle'; }; // ミハイルなどで墓地に置かれなかった
+    for (const k of destroyed) if (!offered(k) && !stayed(k)) addHint(idOf(k), 'destroyed', ownerOf(k), k);
     if (a.t === 'declineReplace') { const k = String(a.offer).split(':').pop(); addHint(idOf(k), 'destroyed', ownerOf(k), k); }
     if (a.t === 'replaceDestroy' && a.saver && !offered(a.saver)) addHint(idOf(a.saver), 'destroyed', ownerOf(a.saver), a.saver);
     // バトルに勝った時（攻撃したクリーチャーと、ブロックしたか攻撃されたクリーチャーのバトル）
@@ -1452,6 +1462,10 @@
         }
       }
     }
+    // ブルー・メルキス：ブレイクしたシールドのS・トリガー呪文を、攻撃した側が唱える
+    for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'stealCast' && ev.by === bt.net.uid) addHint(ev.id, 'spell', ev.by, ev.k);
+    // 山札から出たクリーチャー（転生プログラム）の「バトルゾーンに出た時」
+    for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'enter') { addHint(idOf(ev.k), 'enter', ev.uid, ev.k); otherEnterHints(ev.k); }
     // バトルゾーンを離れた時
     for (const ev of (s.events && s.events[a.id]) || []) {
       if (ev.t !== 'leave' || ev.uid !== bt.net.uid) continue;
@@ -2054,29 +2068,30 @@
   async function answerAsks() {
     const s = bt.state, me = bt.net.uid;
     if (!s || bt.answering || s.winner) return;
-    const x = (s.asks || []).find((y) => y.to === me && !y.done);
+    const done = (bt.askDone ||= new Set()); // 答えた頼み（盤面に反映されるまでの間に、もう一度聞かないように）
+    const x = (s.asks || []).find((y) => y.to === me && !y.done && !done.has(y.id));
     if (!x || (s.pending && s.pending.stage === 'trigger')) return;
     bt.answering = true;
     try {
       const who = `相手の${x.src ? `「${card(x.src).name}」の` : ''}効果`;
       // 選ぶもののない頼み：山札をシャッフル／シールドを置き直す
-      if (x.kind === 'shuffle') { send({ t: 'shuffle' }); await sleep(60); send({ t: 'answerAsk', sid: x.id }); toast(`${who}で山札をシャッフルしました`); return; }
-      if (x.kind === 'reshield') { send({ t: 'reshield' }); await sleep(60); send({ t: 'answerAsk', sid: x.id }); toast(`${who}でシールドを置き直しました`); return; }
+      if (x.kind === 'shuffle') { send({ t: 'shuffle' }); await sleep(60); done.add(x.id); send({ t: 'answerAsk', sid: x.id }); toast(`${who}で山札をシャッフルしました`); return; }
+      if (x.kind === 'reshield') { send({ t: 'reshield' }); await sleep(60); done.add(x.id); send({ t: 'answerAsk', sid: x.id }); toast(`${who}でシールドを置き直しました`); return; }
       const cs = askCands(me, x.kind, x.f);
       const n = Math.min(x.n, cs.length);
-      if (!n) { send({ t: 'answerAsk', sid: x.id, none: true }); return; }
+      if (!n) { done.add(x.id); send({ t: 'answerAsk', sid: x.id, none: true }); return; }
       // マナを n 枚残す：選んだもの以外を墓地へ
       if (x.kind === 'keepMana') {
         const keep = cs.length <= n ? cs.map((c) => c.k) : await askPick(`${who}：${x.text}（残す${n}枚を選ぶ）`, cs, n, n);
         if (!keep) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; }
         for (const c of cs.filter((y) => !keep.includes(y.k))) { mv(c.k, 'grave'); await sleep(50); }
-        send({ t: 'answerAsk', sid: x.id, n: keep.length }); return;
+        done.add(x.id); send({ t: 'answerAsk', sid: x.id, n: keep.length }); return;
       }
       const min = x.f.upTo ? 0 : n;
       const ks = !x.f.upTo && cs.length <= n && x.kind !== 'discard' ? cs.map((c) => c.k) : await askPick(`${who}：${x.text}（${x.f.upTo ? `${n}枚まで。選ばなくてもよい` : `${n}枚`}）`, cs, min, n);
       if (!ks) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; } // やめても、また出す
       for (const k of ks) { ASK_DO[x.kind](k); await sleep(60); }
-      send({ t: 'answerAsk', sid: x.id, n: ks.length });
+      done.add(x.id); send({ t: 'answerAsk', sid: x.id, n: ks.length });
     } finally { if (bt.answering === true) bt.answering = false; }
   }
 
@@ -2399,6 +2414,52 @@
     // ---- ブロックされなかった時 ----
     [/^(?:TR\s*[−\-ー]\s*)?このクリーチャーが相手プレイヤーを攻撃してブロックされなかったとき、バトルゾーンにある、日向草以外の自分のクリーチャーをすべてアンタップする/, '日向草以外の自分のクリーチャーをすべてアンタップ', async (src) => {
       for (const x of myCreatures().filter((y) => y.k !== src.k && y.tapped)) { send({ t: 'tap', k: x.k, v: false }); await sleep(40); } }],
+    // ---- 手順の多い呪文 ----
+    [/^クリーチャーを1体選び、破壊する。そうした場合、そのクリーチャーの持ち主は、自身の山札の上から進化ではないクリーチャーが出るまで/, 'クリーチャーを1体破壊。その持ち主は山札の上から進化ではないクリーチャーが出るまでめくり、出す（残りは墓地）', async () => {
+      const ks = await pickCreatures('破壊するクリーチャーを選んでください', () => true, 1, 1); if (!ks) return false; if (!ks.length) return;
+      const owner = DMBattle.find(bt.state, ks[0]).p;
+      mv(ks[0], 'grave', { as: 'destroy' }); await sleep(250);
+      const f = DMBattle.find(bt.state, ks[0]);
+      if (f && f.zone === 'battle') { toast('破壊されなかったので、山札はめくりません'); return; }
+      send({ t: 'revealUntilCreature', target: owner }); }],
+    [/^バトルゾーンにあるクリーチャーを1体選び、持ち主のマナゾーンに置いてもよい。そうした場合、そのマナゾーンにあるカードの枚数とコストが同じかそれ以下の、進化クリーチャーではないクリーチャーを1体、そのマナゾーンから選ぶ/, 'クリーチャーを1体持ち主のマナへ（しなくてもよい）。そのマナから、枚数以下のコストの進化ではないクリーチャーを1体出す', async () => {
+      const ks = await pickCreatures('持ち主のマナゾーンに置くクリーチャーを選んでください（置かなくてもよい）', () => true, 0, 1); if (!ks) return false; if (!ks.length) return;
+      const owner = DMBattle.find(bt.state, ks[0]).p;
+      mv(ks[0], 'mana'); await sleep(250);
+      const mana = bt.state.players[owner].mana, n = mana.length;
+      const cs = mana.filter((x) => { const i = card(x.id); return R.isCreature(i) && !i.type.includes('進化') && i.cost <= n; }).map((x) => ({ k: x.k, id: x.id, uid: owner, zone: 'mana', label: owner === bt.net.uid ? '自分のマナ' : '相手のマナ' }));
+      if (!cs.length) { toast(`マナ（${n}枚）に出せるクリーチャーがありません`); return; }
+      const pick = await askPick(`バトルゾーンに出すクリーチャーを選んでください（コスト${n}以下・進化ではない）`, cs, 1, 1);
+      if (pick && pick.length) mv(pick[0], 'battle'); }],
+    [/^数字をひとつ選ぶ。自分の手札を相手に見せ、その中から選んだ数字と同じコストのカードをすべて捨てる。その後、相手は自分自身の手札を見せ、その中から選んだ数字と同じコストのカードをすべて捨てる/, '数字を選び、自分と相手の手札から同じコストのカードをすべて捨てる', async () => {
+      const n = await askNumber('数字（コスト）をひとつ選んでください', 3, 20); if (!n) return false;
+      send({ t: 'roulette', n }); }],
+    [/^各プレイヤーは自分自身の手札を数え、それぞれの山札に戻してシャッフルし、戻した手札と同じ枚数のカードを引く/, '各プレイヤーは手札を山札に戻してシャッフルし、同じ枚数を引く', () => { send({ t: 'handCycle' }); }],
+    [/^相手の山札を見る。その中から3枚選び、持ち主の墓地に置いてもよい。その後、相手は自分自身の山札をシャッフルする/, '相手の山札を見て3枚まで墓地へ（置かなくてもよい）。その後、相手がシャッフル', (src) => oppDeckToGrave(src, 3)],
+    [/^相手の山札を見る。その中から2枚まで選び、墓地に置かせる。その後、相手は自分自身の山札をシャッフルする/, '相手の山札を見て2枚まで墓地へ。その後、相手がシャッフル', (src) => oppDeckToGrave(src, 2)],
+    [/^自分または相手の山札を見る。その中からカードを1枚選び、持ち主の墓地に置いてもよい。その後、そのカードの持ち主は山札をシャッフルする/, '自分か相手の山札を見て1枚を墓地へ（置かなくてもよい）。その後、持ち主がシャッフル', async (src) => {
+      const who = await askOption('どちらの山札を見ますか？', [['相手', oppOf()], ['自分', bt.net.uid]]); if (!who) return false;
+      if (who !== bt.net.uid) return oppDeckToGrave(src, 1);
+      const me = bt.net.uid, cs = bt.state.players[me].deck.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
+      const ks = cs.length ? await askPick('墓地に置くカードを選んでください（置かなくてもよい）', cs, 0, 1) : []; if (!ks) return false;
+      for (const k of ks) mv(k, 'grave'); await sleep(60); send({ t: 'shuffle' }); }],
+    [/^パワー5000以下の相手のクリーチャーを1体破壊する。相手がそのクリーチャーを墓地に置いた時、自分の山札を見る。その中から、墓地に置かれた相手のクリーチャーとコストが同じクリーチャーを1体選び、バトルゾーンに出してもよい。その後、山札をシャッフルする/, '相手のパワー5000以下を1体破壊。墓地に置かれたら、同じコストのクリーチャーを山札から出してもよい（その後シャッフル）', async () => {
+      const me = bt.net.uid;
+      const ks = await pickCreatures('破壊する相手のパワー5000以下のクリーチャーを選んでください', (c, u) => u !== me && R.power(bt.state, c) <= 5000, 1, 1); if (!ks) return false; if (!ks.length) return;
+      const cost = card(DMBattle.find(bt.state, ks[0]).card.id).cost;
+      mv(ks[0], 'grave', { as: 'destroy' }); await sleep(250);
+      const f = DMBattle.find(bt.state, ks[0]);
+      if (!f || f.zone !== 'grave') { toast('墓地に置かれなかったので、山札は見ません'); return; }
+      const cs = bt.state.players[me].deck.filter((x) => R.isCreature(card(x.id)) && card(x.id).cost === cost).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
+      const pick = cs.length ? await askPick(`山札から出すコスト${cost}のクリーチャーを選んでください（出さなくてもよい）`, cs, 0, 1) : [];
+      if (pick && pick.length) { mv(pick[0], 'battle'); await sleep(80); }
+      send({ t: 'shuffle' }); }],
+    [/^このクリーチャーをバトルゾーンに出した時、自分の山札の上から5枚まで見て、好きな順序で山札に戻す/, '山札の上から5枚まで見て、好きな順に戻す', async () => {
+      const me = bt.state.players[bt.net.uid], max = Math.min(5, me.deck.length);
+      if (!max) return;
+      const n = await askOption('山札の上から何枚見ますか？', [...Array.from({ length: max }, (_, i) => [`${max - i}枚`, max - i]), ['見ない', 0]]);
+      if (!n) return n === 0 ? undefined : false;
+      send({ t: 'look', n }); bt.modal = { kind: 'deckTop', ks: me.deck.slice(0, n).map((c) => c.k) }; render(); }],
     // ---- 相手が選ぶ ----
     [/^このクリーチャーをバトルゾーンに出した時、相手は自分自身の手札からクリーチャーを1体選び、バトルゾーンに置いてもよい/, '相手は手札からクリーチャーを1体出してもよい（相手が選ぶ）', (src) => {
       send({ t: 'ask', to: oppOf(), kind: 'putFromHand', n: 1, f: { upTo: true }, text: '手札からクリーチャーを1体選び、バトルゾーンに出してもよい', ...srcOf(src) }); }],

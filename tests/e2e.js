@@ -267,7 +267,8 @@ function serve() {
       await O2.click('#modal .pay-item >> nth=0'); await O2.click('#modal button:has-text("決定")'); await O2.waitForTimeout(500);
       check(await O2.locator('.side.me .battle-zone .bcard').count() === oBattle + 1, '相手に選んでもらう：相手が選んだクリーチャーが相手のバトルゾーンに出る');
     } else { await O2.click('#modal button:has-text("決定")'); await O2.waitForTimeout(300); }
-    check(!(await O2.isVisible('#modal.on')), '答えたら選択画面が閉じる');
+    check(!(await O2.isVisible('#modal .box:has-text("手札からクリーチャーを1体選び")')), '答えたら選択画面が閉じ、もう一度は出ない（出したクリーチャーの効果の画面は別）');
+    while (await O2.isVisible('#modal.on')) { const b = O2.locator('#modal button:has-text("使わない"), #modal button:has-text("やめる")'); if (!(await b.count())) break; await b.first().click(); await O2.waitForTimeout(200); }
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '相手が選んだ後も2人の盤面が一致');
   } catch (e) {
     console.error(e); failures++;
