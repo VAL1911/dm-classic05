@@ -3000,7 +3000,7 @@ body.duel .app > p.note{display:none}
     return h('button.card', {
       class: (c.civ.length > 1 ? 'multi' : '') + (opts.dim && !owned ? ' unowned' : '') + (opts.hit && (c.rarity === 'SR' || c.rarity === 'VR') ? ` hit-${c.rarity}` : '') + (opts.anim ? ' reveal' : ''),
       style: civStyle(c) + (opts.delay != null ? `;animation-delay:${opts.delay}ms` : ''),
-      onclick: opts.onclick || (() => showCard(c)), type: 'button', title: c.name,
+      onclick: opts.onclick || (() => showCard(c)), type: 'button', title: opts.tip ? null : c.name, 'data-cid': opts.tip ? c.id : null,
     },
       opts.isNew ? h('span.badge-new', null, 'NEW') : null,
       opts.deckN ? h('span.badge-deck', null, 'デッキ×' + opts.deckN) : null,
@@ -3650,12 +3650,12 @@ body.duel .app > p.note{display:none}
       h('div.curve', null, curve.map((n, i) => h('div', null, h('i', { style: `height:${Math.round(n / curveMax * 36)}px` }), h('span', null, n), h('small', null, i === 7 ? '8+' : i + 1)))),
       h('div.deck-rows', null, deckEntries(d).length ? sortEntries(deckEntries(d)).map(({ c, n }) => h('div.deck-row', { class: lackOf[c.id] ? 'lack' : '', style: civStyle(c) },
         h('span.cost', null, c.cost),
-        h('button.link', { onclick: () => showCard(c), title: 'カードの詳細' }, c.name),
+        h('button.link', { onclick: () => showCard(c), 'data-cid': c.id }, c.name),
         regTag(c),
         lackOf[c.id] ? h('span.lack-note', { title: '所持枚数が足りません' }, `未所持${lackOf[c.id].lack}`) : null,
         h('span.n', null, '×' + n),
         h('button.mini', { onclick: () => sub(c), title: '1枚減らす' }, '−'),
-        h('button.mini', { onclick: () => add(c), title: '1枚増やす' }, '+'))) : h('p.note', null, '右の一覧のカードを押すと入ります')),
+        h('button.mini', { onclick: () => add(c), title: '1枚増やす' }, '+'))) : h('p.note', null, '右の一覧のカードを押すと入ります（マウスを乗せると詳細が出ます）')),
       recipeOpt,
       h('div.row', { style: 'margin-top:12px;gap:8px' },
         h('button.btn.primary.save-btn', { onclick: isRecipe ? saveRecipe : saveDeck }, '保存'),
@@ -3674,7 +3674,7 @@ body.duel .app > p.note{display:none}
     const pool = h('div.panel', null, filters,
       h('div.note', { style: 'margin-bottom:8px' }, `${list.length}件　カードを押すと1枚追加。薄いカードは未所持です`),
       pager(),
-      h('div.cards', null, shown.map((c) => cardTile(c, { dim: true, count: groupCount(c), deckN: d.cards[rootOf(c)] || 0, reg: true, onclick: () => add(c) }))),
+      h('div.cards', null, shown.map((c) => cardTile(c, { dim: true, count: groupCount(c), deckN: d.cards[rootOf(c)] || 0, reg: true, tip: true, onclick: () => add(c) }))),
       pager());
     return [h('div.edit-title', null, isRecipe ? (d.id ? 'デッキレシピを編集' : '新しいデッキレシピ') : (d.id ? 'デッキを編集' : '新しいデッキ')), h('div.deck-edit', null, side, pool)];
   }

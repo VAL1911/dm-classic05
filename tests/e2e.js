@@ -55,6 +55,9 @@ function serve() {
     await A.click('button:has-text("新しいデッキを作る")');
     await A.fill('.deck-edit input[type=search]', 'スパイラル・ゲート'); await A.waitForTimeout(400);
     await A.locator('.deck-edit .cards .card').first().click(); await A.locator('.deck-edit .cards .card').first().click();
+    await A.hover('.deck-edit .cards .card >> nth=0'); await A.waitForTimeout(150);
+    check(await A.isVisible('#tip.on') && (await A.textContent('#tip')).includes('スパイラル・ゲート'), 'デッキ作成画面でカードにマウスを乗せると詳細が出る');
+    await A.mouse.move(1, 1);
     check((await A.textContent('.deck-side')).includes('×1'), '制限カードは2枚目を入れられない');
     await A.click('.deck-row button.mini:has-text("−")');
     await A.fill('.deck-edit input[type=search]', 'ルビー・グラス'); await A.waitForTimeout(400);
