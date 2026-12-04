@@ -1395,6 +1395,10 @@
         bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId: b.id, srcK: b.k, timing: 'event', line: { kind: 'ability', text: DEATH_TAGIA, timing: 'event', effects: [{ type: 'special', ctx: ev }], optional: false }, step: 0, asked: false }];
     }
   }
+  /** 行ごとの処理（SPECIALS）を、処理待ちに積む。ctx：出来事の中身 */
+  function queueSpecial(cardId, srcK, text, ctx) {
+    bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId, srcK, timing: 'event', line: { kind: 'ability', text, timing: 'event', effects: [{ type: 'special', ctx }], optional: false }, step: 0, asked: false }];
+  }
   const DEATH_TAGIA = '（相手の「崩壊の影デス・タギア」）呪文を唱えたので、手札を1枚捨て、マナを1枚墓地に置く';
   function hintsFromAction(a) {
     const s = bt.state;
@@ -1404,7 +1408,7 @@
     else if ((a.t === 'move' && a.to === 'battle') || a.t === 'evolve') { addHint(idOf(a.k), 'enter', ownerOf(a.k), a.k); otherEnterHints(a.k); }
     if (a.t === 'trigger' && a.use) { const id = idOf(a.k); if (id) { addHint(id, card(id).type === '呪文' ? 'spell' : 'enter', a.by, a.k); if (card(id).type !== '呪文') otherEnterHints(a.k); } }
     if (a.t === 'attack') {
-      bt.lastAttack = { k: a.k, by: a.by };
+      bt.lastAttack = { k: a.k, by: a.by, target: a.target };
       const hintsBefore = (bt.hints || []).map((x) => x.id).join();
       addHint(idOf(a.k), 'attack', a.by, a.k);
       // クロスしたクロスギアの「これをクロスしたクリーチャーが攻撃する時」
@@ -1422,6 +1426,7 @@
       if (ev.t === 'break') addHint(idOf(ev.k), 'onShieldBreak', ev.by, ev.k);
       if (ev.t === 'silentSkill') addHint(idOf(ev.k), 'silentSkill', ev.by, ev.k);
     }
+    if (a.t === 'block' && bt.lastAttack) bt.lastAttack.blocker = a.k || null;
     if (a.t === 'block' && bt.lastAttack) {
       if (a.k) { addHint(idOf(a.k), 'block', a.by, a.k); addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); }
       else addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k);
@@ -1432,6 +1437,26 @@
     for (const k of destroyed) if (!offered(k)) addHint(idOf(k), 'destroyed', ownerOf(k), k);
     if (a.t === 'declineReplace') { const k = String(a.offer).split(':').pop(); addHint(idOf(k), 'destroyed', ownerOf(k), k); }
     if (a.t === 'replaceDestroy' && a.saver && !offered(a.saver)) addHint(idOf(a.saver), 'destroyed', ownerOf(a.saver), a.saver);
+    // バトルに勝った時（攻撃したクリーチャーと、ブロックしたか攻撃されたクリーチャーのバトル）
+    if (a.t === 'resolve' && bt.lastAttack) {
+      const la = bt.lastAttack, other = la.blocker || (la.target !== 'player' ? la.target : null), dl = a.destroy || [];
+      if (other) for (const [w, l, role] of [[la.k, other, 'attacker'], [other, la.k, la.blocker ? 'blocker' : 'target']]) {
+        if (dl.includes(w) || !dl.includes(l)) continue;
+        const wf = DMBattle.find(s, w);
+        if (!wf || wf.zone !== 'battle' || wf.p !== bt.net.uid) continue;
+        const lostId = (DMBattle.find(s, l) || { card: {} }).card.id;
+        for (const src of [wf.card, ...(wf.card.gears || [])]) for (const t of card(src.id).text) {
+          if (!/バトルに勝った時/.test(t) || !specialOf(t)) continue;
+          if (/ブロックしてバトルに勝った時/.test(t) && role !== 'blocker') continue;
+          queueSpecial(src.id, src.k, t, { winner: w, loser: l, lostId });
+        }
+      }
+    }
+    // バトルゾーンを離れた時
+    for (const ev of (s.events && s.events[a.id]) || []) {
+      if (ev.t !== 'leave' || ev.uid !== bt.net.uid) continue;
+      for (const t of card(ev.id).text) if (/(?:バトルゾーンを)?離れた時/.test(t) && specialOf(t)) queueSpecial(ev.id, ev.k, t, { left: ev.k });
+    }
     // 出来事に反応する能力
     const cast = (a.t === 'move' && a.as === 'cast') || (a.t === 'trigger' && a.use && idOf(a.k) && card(idOf(a.k)).type === '呪文');
     if (cast) eventHints({ kind: 'spell', uid: a.by, civ: card(idOf(a.k)).civ });
@@ -2303,6 +2328,59 @@
     [/^このクリーチャーが出た時、闇ではないクリーチャーをすべて破壊する。その後、各プレイヤーは闇ではないカードをすべて、自身のマナゾーンから墓地に置く/, '闇ではないクリーチャーをすべて破壊。その後、各プレイヤーは闇ではないマナをすべて墓地へ', async () => {
       for (const c of allCreatures().filter((x) => !card(x.id).civ.includes('闇'))) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); }
       for (const u of bt.state.order) for (const m of bt.state.players[u].mana.filter((x) => !card(x.id).civ.includes('闇'))) { mv(m.k, 'grave'); await sleep(40); } }],
+    // ---- 攻撃する時 ----
+    [/^このクリーチャーが攻撃するとき、自分のマナゾーンからクリーチャーを2体選び、自分の手札に戻す/, 'マナゾーンからクリーチャーを2体手札に戻す', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].mana.filter((x) => R.isCreature(card(x.id))).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
+      if (!cs.length) { toast('マナゾーンにクリーチャーがありません'); return; }
+      const ks = cs.length <= 2 ? cs.map((c) => c.k) : await askPick('手札に戻すマナゾーンのクリーチャーを2体選んでください', cs, 2, 2); if (!ks) return false;
+      for (const k of ks) { mv(k, 'hand'); await sleep(50); } }],
+    [/^このクリーチャーが攻撃した時またはバトルゾーンを離れた時、自分の山札の上から1枚目を裏向きのまま、新しいシールドとして自分のシールドゾーンに加える/, '山札の上から1枚をシールドへ', () => { send({ t: 'deckTop', to: 'shield', n: 1 }); }],
+    [/^このクリーチャーが攻撃する時、そのターン中、誰も[「｢]S・トリガー[」｣]を使えない/, 'このターン、誰もS・トリガーを使えない', (src) => { send({ t: 'playerFx', kind: 'noSTrigger', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
+    [/^このクリーチャーが攻撃する時、カードを1枚、自分のマナゾーンまたはシールドゾーンから自分の手札に戻してもよい/, 'マナゾーンかシールドから1枚を手札に戻す（戻さなくてもよい）', async () => {
+      const me = bt.net.uid, pl = bt.state.players[me];
+      const cs = [...pl.mana.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' })), ...pl.shield.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'shield', label: 'シールド' }))];
+      const ks = cs.length ? await askPick('手札に戻すカードを選んでください（戻さなくてもよい）', cs, 0, 1) : []; if (!ks) return false;
+      for (const k of ks) mv(k, 'hand'); }],
+    [/^このクリーチャーが攻撃する時、種族にドラゴンとあるクリーチャーを1体、自分の手札から捨ててもよい。そうした場合、そのクリーチャーとパワーが同じかそれ以下の相手のクリーチャーを1体、破壊する/, '手札のドラゴンを捨ててもよい。そうしたら、そのパワー以下の相手のクリーチャーを1体破壊', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].hand.filter((x) => R.isCreature(card(x.id)) && isDragon(x)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+      if (!cs.length) { toast('手札にドラゴンがありません'); return; }
+      const ks = await askPick('捨てるドラゴンを選んでください（捨てなくてもよい）', cs, 0, 1); if (!ks) return false; if (!ks.length) return;
+      const pw = parseInt(card(DMBattle.find(bt.state, ks[0]).card.id).power || '0', 10) || 0;
+      mv(ks[0], 'grave'); await sleep(80);
+      const kk = await pickCreatures(`破壊する、パワー${pw}以下の相手のクリーチャーを選んでください`, (c, u) => u !== me && R.power(bt.state, c) <= pw, 1, 1);
+      if (kk) for (const k of kk) mv(k, 'grave', { as: 'destroy' }); }],
+    [/^(?:AC\s*[−\-ー]\s*)?このクリーチャーが攻撃する時、自分の山札を見る。その中から「S・トリガー」付き呪文を1枚選び、山札をシャッフルした後、その呪文をコストを支払わずに唱えてもよい/, '山札からS・トリガー付きの呪文を1枚選び、シャッフルした後に唱えてもよい', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].deck.filter((x) => card(x.id).type === '呪文' && card(x.id).text.some((t) => /^S・トリガー/.test(t))).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
+      const ks = cs.length ? await askPick('唱えるS・トリガー付きの呪文を選んでください（唱えなくてもよい）', cs, 0, 1) : []; if (!ks) return false;
+      if (ks.length) { mv(ks[0], 'reveal'); await sleep(80); }
+      send({ t: 'shuffle' }); await sleep(80);
+      if (ks.length) mv(ks[0], 'grave', { as: 'cast' }); }],
+    [/^これをクロスしたクリーチャーが攻撃する時、自分の山札の上から4枚を見てもよい。そうした場合、その中から1枚を自分の手札に加え、他の3枚を好きな順番で自分の山札の一番下に戻す/, '山札の上から4枚を見て1枚を手札へ、残りを山札の下へ（見なくてもよい）', async () => {
+      const me = bt.net.uid, top = bt.state.players[me].deck.slice(0, 4);
+      if (!top.length || !(await askConfirm('山札の上から4枚を見ますか？', '見る', '見ない'))) return;
+      const cs = top.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
+      const ks = await askPick('手札に加えるカードを1枚選んでください（残りは選んだ順に山札の下へ）', cs, 1, 1); if (!ks) return false;
+      mv(ks[0], 'hand'); await sleep(60);
+      for (const x of top.filter((y) => y.k !== ks[0])) { mv(x.k, 'deck', { pos: 'bottom' }); await sleep(50); } }],
+    // ---- バトルに勝った時 ----
+    [/^このクリーチャーがバトルに勝った時、このクリーチャーをアンタップしてもよい/, 'バトルに勝ったので、アンタップしてもよい', async (src) => {
+      if (await askConfirm('バトルに勝ちました。このクリーチャーをアンタップしますか？', 'アンタップする', 'しない')) send({ t: 'tap', k: src.k, v: false }); }],
+    [/^このクリーチャーがバトルに勝った時、相手のマナゾーンからカードを1枚選び、持ち主の墓地に置く/, 'バトルに勝ったので、相手のマナを1枚墓地へ', async () => {
+      const opp = oppOf(), cs = bt.state.players[opp].mana.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'mana', label: '相手のマナ' }));
+      if (!cs.length) return; const ks = await askPick('墓地に置く相手のマナを選んでください', cs, 1, 1); if (!ks) return false; mv(ks[0], 'grave'); }],
+    [/^これをクロスしたクリーチャーがバトルに勝った時、そのクリーチャーを破壊する/, 'バトルに勝ったので、クロスしたクリーチャーを破壊', (src, c) => { if (c.winner) mv(c.winner, 'grave', { as: 'destroy' }); }],
+    [/^このクリーチャーがブロックしてバトルに勝った時、そのバトルで破壊されたクリーチャーと同じ種族のクリーチャーをすべて破壊する/, 'ブロックしてバトルに勝ったので、破壊したクリーチャーと同じ種族のクリーチャーをすべて破壊', async (src, c) => {
+      const races = c.lostId ? card(c.lostId).races : [];
+      for (const x of allCreatures().filter((y) => card(y.id).races.some((r) => races.includes(r)))) { mv(x.k, 'grave', { as: 'destroy' }); await sleep(60); } }],
+    // ---- バトルゾーンを離れた時 ----
+    [/^このクリーチャーがバトルゾーンを離れた時、クリーチャーをすべて破壊する/, 'バトルゾーンを離れたので、クリーチャーをすべて破壊', async () => {
+      for (const x of allCreatures()) { mv(x.k, 'grave', { as: 'destroy' }); await sleep(60); } }],
+    [/^このクリーチャーが離れた時、相手は自身の手札をすべて捨てる/, '離れたので、相手は手札をすべて捨てる', () => { if (bt.state.players[oppOf()].hand.length) send({ t: 'discardAll', target: oppOf() }); }],
+    [/^このクリーチャーがバトルゾーンを離れた時、進化クリーチャーではない火のクリーチャーをすべて自分の墓地から自分の手札に戻す/, '離れたので、墓地の進化ではない火のクリーチャーをすべて手札へ', async () => {
+      for (const x of bt.state.players[bt.net.uid].grave.filter((y) => { const i = card(y.id); return R.isCreature(i) && !i.type.includes('進化') && i.civ.includes('火'); })) { mv(x.k, 'hand'); await sleep(50); } }],
+    // ---- ブロックされなかった時 ----
+    [/^(?:TR\s*[−\-ー]\s*)?このクリーチャーが相手プレイヤーを攻撃してブロックされなかったとき、バトルゾーンにある、日向草以外の自分のクリーチャーをすべてアンタップする/, '日向草以外の自分のクリーチャーをすべてアンタップ', async (src) => {
+      for (const x of myCreatures().filter((y) => y.k !== src.k && y.tapped)) { send({ t: 'tap', k: x.k, v: false }); await sleep(40); } }],
     // ---- 出来事に反応する能力（ctx：出来事の中身） ----
     [/^（相手の「崩壊の影デス・タギア」）呪文を唱えたので、手札を1枚捨て、マナを1枚墓地に置く/, '（相手のデス・タギア）手札を1枚捨て、マナを1枚墓地へ', async () => {
       const me = bt.net.uid, pl = bt.state.players[me];

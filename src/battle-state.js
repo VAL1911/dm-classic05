@@ -401,6 +401,8 @@
   /** S・トリガーを使えなくする効果（「誰も闇のカードの「S・トリガー」を使えない」）。使えなければ理由 */
   function sTriggerLocked(s, info, user) {
     user = user || (s.pending && s.pending.def);
+    const nt = (s.playerFx || []).find((x) => x.kind === 'noSTrigger' && x.until >= s.turn);
+    if (nt) return `${nt.src ? `「${s.nameOf(nt.src)}」の効果で` : ''}このターン、誰もS・トリガーを使えません`;
     for (const u of s.order) for (const src of s.players[u].battle) {
       const si = s.infoOf(src.id);
       if (!si) continue;
@@ -661,6 +663,7 @@
     const ai = s.infoOf(a.id), di = s.infoOf(d.id), notes = [];
     const nm = (c) => `「${s.nameOf(c.id)}」`;
     const aWin = has(ai, /^このクリーチャーはすべてのバトルに勝つ/), dWin = has(di, /^このクリーチャーはすべてのバトルに勝つ/);
+    if (blocked && has(ai, /^このクリーチャーの攻撃がブロックされた場合、バトルは行われない/)) return { killA: false, killD: false, notes: [`${nm(a)}の攻撃はブロックされたので、バトルは行われない`] };
     let killA = aWin && dWin ? false : aWin ? false : dWin ? true : ap <= dp;
     let killD = aWin && dWin ? false : dWin ? false : aWin ? true : dp <= ap;
     if (aWin || dWin) notes.push(`${nm(aWin ? a : d)}はすべてのバトルに勝つ`);
@@ -776,6 +779,8 @@
         if ((m = t.match(/^クルー・ブレイカー：([^（(]+)/))) n += countSpec(s, `自分の他の${m[1].trim()}`, uid, c);
         else if ((m = t.match(/^このクリーチャーは、バトルゾーンにある自分の(.+?)1体につき、シールドをさらにもう1枚ブレイクする/))) n += countSpec(s, `自分の${m[1]}`, uid, c);
       }
+      // 大昆虫ジェネラルマンティス：パワー5000以上の自分の他のクリーチャーが相手プレイヤーを攻撃してブロックされなかった時、シールドをさらにもう1枚ブレイク
+      if (uid && s.players[uid].battle.some((b) => b.k !== c.k && has(s.infoOf(b.id), /^パワー5000以上の自分の他のクリーチャーが、相手プレイヤーを攻撃してブロックされなかった時、シールドをさらにもう1枚ブレイクする/)) && rules.power(s, c, true) >= 5000) n += 1;
       // インパクト・アブソーバー（クロスされていない時）：クリーチャーは攻撃1回につきシールドを1枚しかブレイクできない
       if (s.order.some((u) => s.players[u].battle.some((b) => (s.infoOf(b.id) || {}).type === 'クロスギア' && has(s.infoOf(b.id), /^このカードがどのクリーチャーにもクロスされていない時、クリーチャーは攻撃1回につきシールドを1枚しかブレイクできない/)))) n = 1;
       return n;
@@ -1053,6 +1058,7 @@
     const owner = s.players[d.p], c = d.card;
     const r = destroyReplace(s, c, d.p, destroy);
     if (destroy && !r) offerReplace(s, c, d.p, seedId);
+    recordEvent(s, seedId, { t: 'leave', k: c.k, id: c.id, uid: d.p });
     d.list.splice(d.idx, 1);
     const moving = [fresh(c), ...c.under.map(fresh)];
     for (const g of c.gears) owner.battle.push(fresh(g));
@@ -1194,8 +1200,9 @@
     switch (a.t) {
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
-        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana'].includes(a.kind) || !s.players[a.target]) return false;
+        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'noSTrigger'].includes(a.kind) || !s.players[a.target]) return false;
         const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)) };
+        if (x.kind === 'noSTrigger') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、誰も「S・トリガー」を使えない`); return true; }
         if (x.kind === 'destroyToMana' || x.kind === 'graveToMana') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーが${x.kind === 'destroyToMana' ? '破壊される' : 'バトルゾーンから墓地に置かれる'}時、墓地のかわりにマナゾーンに置く`); return true; }
         if (x.kind === 'discount') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、次に召喚するクリーチャー1体のコストを${x.n}少なくする`); return true; }
         (s.playerFx ||= []).push(x);
@@ -1664,6 +1671,7 @@
         const repl = a.to === 'grave' && f.zone === 'battle' && !f.parent && !a.noReplace ? destroyReplace(s, c, f.p, a.as === 'destroy') : null;
         const to = repl ? repl.to : a.to;
         if (f.zone === 'hand' && !f.parent && to === 'grave' && a.as !== 'cast') recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 }); // 手札を捨てた
+        if (f.zone === 'battle' && !f.parent && to !== 'battle') recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p }); // バトルゾーンを離れた
         if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) offerReplace(s, c, f.p, a.id);
         if (to === f.zone && !f.parent && to !== 'deck') return false;
         const dest = s.players[f.p]; // カードは持ち主のゾーンへ

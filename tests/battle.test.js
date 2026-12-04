@@ -875,3 +875,39 @@ test('邪獄ギリアム：光のクリーチャーとのバトルに負けて�
   assert.ok(!B.rules.battleKills(r.S(), B.find(r.S(), d).card, gc, 99999, 0).killD, '光のクリーチャーに負けても残る');
   assert.ok(B.rules.battleKills(r.S(), B.find(r.S(), b).card, gc, 99999, 0).killD, '火のクリーチャーに負ければ墓地へ');
 });
+
+const AT = ['無双恐皇ガラムタ', '大昆虫ジェネラルマンティス', 'ピーカプ・リザード', 'ボルシャック・ドラゴン', '青銅の鎧', '汽車男', 'アクア・ソルジャー', 'デーモン・ハンド', '蛇魂王ナーガ', 'アクア・ガード'];
+test('ガラムタ：このターン、誰もS・トリガーを使えない', () => {
+  const r = stRoom(AT);
+  assert.strictEqual(B.rules.sTriggerLocked(r.S(), byName('デーモン・ハンド'), r.O), null);
+  r.add(r.P, 'playerFx', { kind: 'noSTrigger', target: r.P, until: r.S().turn });
+  assert.ok(B.rules.sTriggerLocked(r.S(), byName('デーモン・ハンド'), r.O));
+  r.add(r.P, 'end');
+  assert.strictEqual(B.rules.sTriggerLocked(r.S(), byName('デーモン・ハンド'), r.O), null, '次のターンには使える');
+});
+test('ジェネラルマンティス：パワー5000以上の自分の他のクリーチャーはシールドをもう1枚ブレイク', () => {
+  const r = stRoom(AT);
+  const bol = r.put(r.P, 'ボルシャック・ドラゴン'), bz = r.put(r.P, '青銅の鎧');
+  const n0 = B.rules.breakers(r.S(), B.find(r.S(), bol).card);
+  const m = r.put(r.P, '大昆虫ジェネラルマンティス');
+  assert.strictEqual(B.rules.breakers(r.S(), B.find(r.S(), bol).card), n0 + 1);
+  assert.strictEqual(B.rules.breakers(r.S(), B.find(r.S(), bz).card), 1, 'パワー5000未満は増えない');
+  assert.strictEqual(B.rules.breakers(r.S(), B.find(r.S(), m).card), B.rules.breakers(r.S(), B.find(r.S(), m).card), 'マンティス自身は対象外');
+});
+test('ピーカプ・リザード：ブロックされたらバトルは行われない', () => {
+  const r = stRoom(AT);
+  const pk = B.find(r.S(), r.put(r.P, 'ピーカプ・リザード')).card, ag = B.find(r.S(), r.put(r.O, 'アクア・ガード')).card;
+  const res = B.rules.battleKills(r.S(), pk, ag, 0, 99999, true);
+  assert.ok(!res.killA && !res.killD);
+  assert.ok(B.rules.battleKills(r.S(), pk, ag, 0, 99999, false).killA, 'ブロックでなければ普通にバトル');
+});
+test('バトルゾーンを離れた出来事を記録する', () => {
+  const r = stRoom(AT);
+  const ng = r.put(r.P, '蛇魂王ナーガ');
+  r.add(r.O, 'move', { k: ng, to: 'hand' });
+  const ev = Object.values(r.S().events).flat().find((e) => e.t === 'leave' && e.k === ng);
+  assert.ok(ev && ev.uid === r.P);
+  const bz = r.put(r.P, '青銅の鎧');
+  r.add(r.O, 'move', { k: bz, to: 'grave', as: 'destroy' });
+  assert.ok(Object.values(r.S().events).flat().some((e) => e.t === 'leave' && e.k === bz), '破壊でも記録');
+});
