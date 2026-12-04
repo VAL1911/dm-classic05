@@ -157,7 +157,7 @@ function serve() {
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
 
     // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
-    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-14-065': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-04-030': 4, 'DM-08-031': 4, 'DM-07-045': 4, 'DM-06-087': 4, 'DM-12-017': 4 };
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 3, 'DM-14-065': 3, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-04-030': 3, 'DM-08-031': 3, 'DM-07-045': 4, 'DM-06-087': 4, 'DM-12-017': 4, 'DM-13-012': 4 };
     for (const pg of [A, B]) {
       await pg.evaluate((cards) => {
         const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
@@ -245,6 +245,13 @@ function serve() {
     await putOut('怨念怪人ギャスカ'); await P2.waitForTimeout(600);
     check(await P2.locator('.side.me .hand-zone .bcard').count() === 0, 'バトルゾーンに出た時の自動処理：ギャスカで手札をすべて捨てる');
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'ギャスカの後も2人の盤面が一致');
+    // ---- 出来事に反応する能力（相手の天恵の精霊アステリア：相手がカードを引いたら、同じ枚数引く） ----
+    await fetchCard(O2, '天恵の精霊アステリア', 'battle'); await P2.waitForTimeout(300);
+    while (await O2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await O2.click('.effect-panel button:has-text("この効果を使わない")'); await O2.waitForTimeout(150); }
+    const oHand = await O2.locator('.side.me .hand-zone .bcard').count();
+    await menu(P2, '.side.me .pile >> nth=0', '1枚ドロー'); await P2.waitForTimeout(800);
+    check(await O2.locator('.side.me .hand-zone .bcard').count() === oHand + 1, '出来事に反応する能力：相手のアステリアが、相手が引いた枚数と同じだけ引く');
+    check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'アステリアの後も2人の盤面が一致');
   } catch (e) {
     console.error(e); failures++;
     if (process.env.FAILSHOT) for (const [i, pg] of ctx.pages().entries()) await pg.screenshot({ path: `${process.env.FAILSHOT}-${i}.png` }).catch(() => {});

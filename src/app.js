@@ -1364,6 +1364,38 @@
       }
     }
   }
+  /** 出来事に反応する能力（相手が呪文を唱えた・S・トリガーを使った・カードを引いた・手札を捨てた など）を、能力の持ち主の処理待ちに積む */
+  const EVENT_ABILITIES = [
+    // [出来事の種類, 能力の言い回し, 誰のカードか（'opp'：出来事を起こした人の相手／'self'：本人）, 出来事の条件]
+    ['discard', /^相手のターン中、自分の手札を捨てた時、捨てた枚数と同じ数のカードを引く/, 'self', (ev, s) => s.active !== ev.uid],
+    ['discard', /^相手が自分自身の手札を捨てた時、その捨てられたカードと同じ枚数のカードを引いてもよい/, 'opp'],
+    ['draw', /^ターンのはじめにカードを引く時以外に、相手がカードを引いた時、同じ枚数のカードを引く/, 'opp', (ev) => ev.src !== 'echo'],
+    ['spell', /^相手が光または水の呪文を唱えた時/, 'opp', (ev) => ev.civ.some((v) => v === '光' || v === '水')],
+    ['spell', /^相手が火または自然の呪文を唱えた時/, 'opp', (ev) => ev.civ.some((v) => v === '火' || v === '自然')],
+    ['sTrigger', /^相手が「S・トリガー」を使った時|^相手が自分自身のシールドの「S・トリガー」を使った時/, 'opp'],
+    ['generate', /^自分のクロスギアをジェネレートした時/, 'self'],
+  ];
+  function eventHints(ev) {
+    const s = bt.state, me = bt.net.uid;
+    for (const u of s.order) {
+      if (u !== me) continue; // 自分のカードの能力だけ、自分の画面で処理する
+      for (const b of s.players[u].battle) for (const t of card(b.id).text) {
+        for (const [kind, re, who, cond] of EVENT_ABILITIES) {
+          if (kind !== ev.kind || !re.test(t)) continue;
+          if (who === 'opp' ? ev.uid === u : ev.uid !== u) continue;
+          if (cond && !cond(ev, s)) continue;
+          if (!specialOf(t)) continue;
+          bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId: b.id, srcK: b.k, timing: 'event', line: { kind: 'ability', text: t, timing: 'event', effects: [{ type: 'special', ctx: ev }], optional: false }, step: 0, asked: false }];
+        }
+      }
+    }
+    // 崩壊の影デス・タギア：呪文を唱えたのが自分で、相手にデス・タギアがいれば、自分が手札を1枚捨て、マナを1枚墓地に置く
+    if (ev.kind === 'spell' && ev.uid === me) {
+      for (const u of s.order) if (u !== me) for (const b of s.players[u].battle) if (card(b.id).text.some((t) => /^相手は呪文を唱えた時、自分自身の手札を1枚選んで捨て、自分自身のマナゾーンからカードを1枚選んで持ち主の墓地に置く/.test(t)))
+        bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId: b.id, srcK: b.k, timing: 'event', line: { kind: 'ability', text: DEATH_TAGIA, timing: 'event', effects: [{ type: 'special', ctx: ev }], optional: false }, step: 0, asked: false }];
+    }
+  }
+  const DEATH_TAGIA = '（相手の「崩壊の影デス・タギア」）呪文を唱えたので、手札を1枚捨て、マナを1枚墓地に置く';
   function hintsFromAction(a) {
     const s = bt.state;
     const idOf = (k) => { const f = DMBattle.find(s, k); return f ? f.card.id : null; };
@@ -1400,6 +1432,18 @@
     for (const k of destroyed) if (!offered(k)) addHint(idOf(k), 'destroyed', ownerOf(k), k);
     if (a.t === 'declineReplace') { const k = String(a.offer).split(':').pop(); addHint(idOf(k), 'destroyed', ownerOf(k), k); }
     if (a.t === 'replaceDestroy' && a.saver && !offered(a.saver)) addHint(idOf(a.saver), 'destroyed', ownerOf(a.saver), a.saver);
+    // 出来事に反応する能力
+    const cast = (a.t === 'move' && a.as === 'cast') || (a.t === 'trigger' && a.use && idOf(a.k) && card(idOf(a.k)).type === '呪文');
+    if (cast) eventHints({ kind: 'spell', uid: a.by, civ: card(idOf(a.k)).civ });
+    if (a.t === 'trigger' && a.use) eventHints({ kind: 'sTrigger', uid: a.by });
+    if (a.t === 'draw') eventHints({ kind: 'draw', uid: a.by, n: a.n || 1, src: a.src });
+    if (a.t === 'move' && a.as === 'generate') eventHints({ kind: 'generate', uid: a.by });
+    for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'discard') eventHints({ kind: 'discard', uid: ev.uid, n: ev.n });
+    // マリブ・ダンサー：このクリーチャーがブロックする時
+    if (a.t === 'block' && a.k && ownerOf(a.k) === bt.net.uid && card(idOf(a.k)).text.some((t) => /^このクリーチャーがブロックする時、カードを1枚引いてもよい/.test(t))) {
+      const t = card(idOf(a.k)).text.find((x) => /^このクリーチャーがブロックする時、カードを1枚引いてもよい/.test(x));
+      bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId: idOf(a.k), srcK: a.k, timing: 'event', line: { kind: 'ability', text: t, timing: 'event', effects: [{ type: 'special' }], optional: false }, step: 0, asked: false }];
+    }
     // ターンのはじめの効果は「ターンのはじめの処理」パネルで扱う（startTurnFlow）
   }
 
@@ -1605,7 +1649,7 @@
     const draws = [], after = [];
     for (const u of s.order) for (const c of s.players[u].battle) {
       const mine = u === me;
-      if (mine && drew && has(c, /自分のターンのはじめにカードを1枚引くとき、もう1枚余分に引いてもよい/)) draws.push([c, { desc: 'カードをもう1枚余分に引く', optional: true, run: async () => send({ t: 'draw' }) }]);
+      if (mine && drew && has(c, /自分のターンのはじめにカードを1枚引くとき、もう1枚余分に引いてもよい|^自分のターンに1枚目のカードを引く時、もう1枚余分に引いてもよい/)) draws.push([c, { desc: 'カードをもう1枚余分に引く', optional: true, run: async () => send({ t: 'draw' }) }]);
       if (mine && drew && has(c, /^自分のターンのはじめにカードを1枚引く時、バトルゾーンにある自分の一番パワーの大きいクリーチャーが相手のどのクリーチャーよりも大きければ/)) {
         const mx = (u2) => Math.max(-1, ...s.players[u2].battle.filter((b) => card(b.id).type !== 'クロスギア').map((b) => R.power(s, b)));
         if (mx(me) > mx(opp)) draws.push([c, { desc: '自分の一番パワーの大きいクリーチャーが相手のどれよりも大きいので、もう1枚余分に引く', optional: true, run: async () => send({ t: 'draw' }) }]);
@@ -2259,14 +2303,44 @@
     [/^このクリーチャーが出た時、闇ではないクリーチャーをすべて破壊する。その後、各プレイヤーは闇ではないカードをすべて、自身のマナゾーンから墓地に置く/, '闇ではないクリーチャーをすべて破壊。その後、各プレイヤーは闇ではないマナをすべて墓地へ', async () => {
       for (const c of allCreatures().filter((x) => !card(x.id).civ.includes('闇'))) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); }
       for (const u of bt.state.order) for (const m of bt.state.players[u].mana.filter((x) => !card(x.id).civ.includes('闇'))) { mv(m.k, 'grave'); await sleep(40); } }],
+    // ---- 出来事に反応する能力（ctx：出来事の中身） ----
+    [/^（相手の「崩壊の影デス・タギア」）呪文を唱えたので、手札を1枚捨て、マナを1枚墓地に置く/, '（相手のデス・タギア）手札を1枚捨て、マナを1枚墓地へ', async () => {
+      const me = bt.net.uid, pl = bt.state.players[me];
+      if (pl.hand.length) { const ks = await askPick('相手の「崩壊の影デス・タギア」：捨てる手札を1枚選んでください', pl.hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' })), 1, 1); if (!ks) return false; mv(ks[0], 'grave'); await sleep(80); }
+      const mana = bt.state.players[me].mana;
+      if (mana.length) { const ks = await askPick('相手の「崩壊の影デス・タギア」：墓地に置くマナを1枚選んでください', mana.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' })), 1, 1); if (ks) mv(ks[0], 'grave'); } }],
+    [/^相手のターン中、自分の手札を捨てた時、捨てた枚数と同じ数のカードを引く/, (c) => `手札を${c.n || 1}枚捨てたので、${c.n || 1}枚引く`, (src, c) => { send({ t: 'draw', n: c.n || 1 }); }],
+    [/^相手が自分自身の手札を捨てた時、その捨てられたカードと同じ枚数のカードを引いてもよい/, (c) => `相手が手札を${c.n || 1}枚捨てたので、${c.n || 1}枚引いてもよい`, async (src, c) => {
+      if (await askConfirm(`相手が手札を${c.n || 1}枚捨てました。カードを${c.n || 1}枚引きますか？`, '引く', '引かない')) send({ t: 'draw', n: c.n || 1 }); }],
+    [/^ターンのはじめにカードを引く時以外に、相手がカードを引いた時、同じ枚数のカードを引く/, (c) => `相手がカードを${c.n || 1}枚引いたので、${c.n || 1}枚引く`, (src, c) => { send({ t: 'draw', n: c.n || 1, src: 'echo' }); }],
+    [/^相手が光または水の呪文を唱えた時、相手の光または水の、パワー5000以下のクリーチャーを1体破壊する/, '相手の光か水の、パワー5000以下のクリーチャーを1体破壊', async () => {
+      const ks = await pickCreatures('破壊する相手の光か水の、パワー5000以下のクリーチャーを選んでください', (x, u) => u !== bt.net.uid && card(x.id).civ.some((v) => v === '光' || v === '水') && R.power(bt.state, x) <= 5000, 1, 1);
+      if (!ks) return false; for (const k of ks) mv(k, 'grave', { as: 'destroy' }); }],
+    [/^相手が火または自然の呪文を唱えた時、相手のマナゾーンからカードを2枚まで選び、持ち主の手札に戻す/, '相手のマナゾーンからカードを2枚まで手札に戻す', async () => {
+      const opp = oppOf(), cs = bt.state.players[opp].mana.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'mana', label: '相手のマナ' }));
+      if (!cs.length) { toast('相手のマナがありません'); return; }
+      const ks = await askPick('手札に戻す相手のマナを選んでください（2枚まで）', cs, 0, 2); if (!ks) return false;
+      for (const k of ks) { mv(k, 'hand'); await sleep(50); } }],
+    [/^相手が「S・トリガー」を使った時、自分の山札の上から1枚目を裏向きのまま自分のシールドに加えてもよい/, '相手がS・トリガーを使ったので、山札の上から1枚をシールドに加えてもよい', async () => {
+      if (await askConfirm('相手がS・トリガーを使いました。山札の上から1枚をシールドに加えますか？', '加える', '加えない')) send({ t: 'deckTop', to: 'shield', n: 1 }); }],
+    [/^相手が自分自身のシールドの「S・トリガー」を使った時、自分の山札を見る。その中からクリーチャーを1体選び、相手に見せてから自分の手札に加えてもよい。その後、山札をシャッフルする/, '相手がS・トリガーを使ったので、山札からクリーチャーを1体手札に加えてもよい（その後シャッフル）', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].deck.filter((x) => R.isCreature(card(x.id))).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
+      const ks = cs.length ? await askPick('手札に加えるクリーチャーを選んでください（加えなくてもよい）', cs, 0, 1) : [];
+      if (!ks) return false;
+      for (const k of ks) { send({ t: 'chat', text: `山札から「${card(DMBattle.find(bt.state, k).card.id).name}」を見せて手札に加えた` }); mv(k, 'hand'); }
+      await sleep(80); send({ t: 'shuffle' }); }],
+    [/^自分のクロスギアをジェネレートした時、カードを1枚引いてもよい/, 'クロスギアをジェネレートしたので、1枚引いてもよい', async () => {
+      if (await askConfirm('クロスギアをジェネレートしました。カードを1枚引きますか？', '引く', '引かない')) send({ t: 'draw', n: 1 }); }],
+    [/^このクリーチャーがブロックする時、カードを1枚引いてもよい/, 'ブロックしたので、1枚引いてもよい', async () => {
+      if (await askConfirm('ブロックしました。カードを1枚引きますか？', '引く', '引かない')) send({ t: 'draw', n: 1 }); }],
     // 唱える条件（満たしていなければ、唱える時に止める）
     [/^相手のシールドが自分のより多ければ、この呪文を唱えることができる/, '（唱える条件：相手のシールドが自分より多い）', () => {}],
   ];
   const specialOf = (text) => SPECIALS.find(([re]) => re.test(text));
-  function specialPlan(text, src) {
+  function specialPlan(text, src, ctx) {
     const sp = specialOf(text);
     if (!sp) return null;
-    return { desc: sp[1], auto: true, run: async () => (await sp[2](src)) !== false };
+    return { desc: typeof sp[1] === 'function' ? sp[1](ctx || {}) : sp[1], auto: true, run: async () => (await sp[2](src, ctx || {})) !== false };
   }
   const oppOf = () => bt.state.order.find((u) => u !== bt.net.uid);
   /** シールドをすべて見る（自分だけに見える。元の場所に戻す） */
@@ -2365,7 +2439,7 @@
     return plan;
   }
   function effectPlan0(e, text, src) {
-    if (e.type === 'special') return specialPlan(text, src);
+    if (e.type === 'special') return specialPlan(text, src, e.ctx);
     if (e.type === 'schedule') return delayPlan(e.text, text, src);
     // 相手が選ぶ効果は、行の中でまとめて処理する
     if (e.type === 'ask') return askPlan(text, src);

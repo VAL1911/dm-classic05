@@ -1440,6 +1440,7 @@
         const from = a.from === 'hand' ? 'hand' : 'reveal', to = a.to;
         if (!ZONES.includes(to) || to === from || !p[from].length) return false;
         const moved = p[from].splice(0);
+        if (from === 'hand' && to === 'grave') recordEvent(s, a.id, { t: 'discard', uid: a.by, n: moved.length });
         for (const c of moved) { const x = fresh(c); if (to === 'deck') { if (a.pos === 'bottom') p.deck.push(x); else p.deck.unshift(x); } else { if (to === 'mana') x.tapped = isMulti(s, x.id); p[to].push(x); } }
         const shown = PUBLIC[from] || PUBLIC[to];
         log(`${p.name} が${ZONE_NAME[from]}のカード${moved.length}枚をすべて${to === 'deck' ? (a.pos === 'bottom' ? '山札の下' : '山札の上') : ZONE_NAME[to]}へ` + (shown ? `：${moved.map((c) => '「' + name(c.id) + '」').join('')}` : '')); return true;
@@ -1451,14 +1452,14 @@
         const r = mulberry32((s.seed ^ strHash(a.id)) >>> 0), got = [];
         for (let i = 0; i < n && tp.hand.length; i++) got.push(tp.hand.splice(Math.floor(r() * tp.hand.length), 1)[0]);
         if (!got.length) return warn(`${tp.name} の手札がありません`);
-        tp.grave.push(...got.map(fresh));
+        tp.grave.push(...got.map(fresh)); recordEvent(s, a.id, { t: 'discard', uid: a.target, n: got.length });
         log(`${p.name} が${tp === p ? '自分' : tp.name}の手札を見ないで${got.length}枚選び、捨てさせた：${got.map((c) => '「' + name(c.id) + '」').join('')}`); return true;
       }
       case 'discardAll': {
         const tp = s.players[a.target] || p;
         if (!tp.hand.length) return false;
         const got = tp.hand.splice(0);
-        tp.grave.push(...got.map(fresh));
+        tp.grave.push(...got.map(fresh)); recordEvent(s, a.id, { t: 'discard', uid: s.players[a.target] ? a.target : a.by, n: got.length });
         log(`${p.name} が${tp === p ? '自分の' : tp.name + 'の'}手札をすべて捨て${tp === p ? 'た' : 'させた'}（${got.length}枚）：${got.map((c) => '「' + name(c.id) + '」').join('')}`); return true;
       }
       case 'handToDeck': {
@@ -1519,6 +1520,7 @@
       case 'discard': {
         if (f.zone !== 'hand' && f.zone !== 'deck') return false;
         f.list.splice(f.idx, 1); s.players[f.p].grave.push(fresh(c));
+        if (f.zone === 'hand') recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 });
         const self = f.p === a.by;
         log(f.zone === 'hand' ? `${p.name} が${whose(f.p)}手札の${cn}を${self ? '捨てた' : '捨てさせた'}` : `${p.name} が${whose(f.p)}山札の${cn}を墓地に${self ? '置いた' : '置かせた'}`); return true;
       }
@@ -1661,6 +1663,7 @@
         // バトルゾーンから墓地へ：「墓地に置くかわりに〜」の置き換え
         const repl = a.to === 'grave' && f.zone === 'battle' && !f.parent && !a.noReplace ? destroyReplace(s, c, f.p, a.as === 'destroy') : null;
         const to = repl ? repl.to : a.to;
+        if (f.zone === 'hand' && !f.parent && to === 'grave' && a.as !== 'cast') recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 }); // 手札を捨てた
         if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) offerReplace(s, c, f.p, a.id);
         if (to === f.zone && !f.parent && to !== 'deck') return false;
         const dest = s.players[f.p]; // カードは持ち主のゾーンへ

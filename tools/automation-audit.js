@@ -73,7 +73,7 @@ for (const c of cards) {
       if (cat === '手動') note = 'ターンの終わりの一覧に「手動」で表示';
     } else if (/^相手のクリーチャーが攻撃した時、そのターンの終わりに|^自分のシールドを相手のクリーチャーがブレイクした時、そのターンの終わりに/.test(l.text)) {
       cat = '自動（ターンの終わり）';
-    } else if (t === 'myTurnStart' || t === 'oppTurnStart' || /ターンのはじめに(?:カードを)?(?:引|アンタップ)/.test(l.text)) {
+    } else if (t === 'myTurnStart' || t === 'oppTurnStart' || /ターンのはじめに(?:カードを)?(?:引|アンタップ)|^自分のターンに1枚目のカードを引く時/.test(l.text)) {
       const me = { k: 'x', id: c.id, tapped: false, gears: [], under: [] };
       bt.state.players[t === 'oppTurnStart' ? 'v' : 'u'].battle = [me];
       const ok = startItems().length > 0;
@@ -175,6 +175,9 @@ for (const r of rows) {
   // 手動と判定した行でも、盤面の計算（バトルの結果・強制ブロック・相手で変わるパワーなど）に入っていれば盤面で自動
   else if (r.cat === '手動' && staticRecognized(r.c, r.l.text)) { r.cat = '自動（盤面）'; r.note = ''; }
 }
+// 出来事に反応する能力（相手が呪文を唱えた時・カードを引いた時・手札を捨てた時 など）：出来事が起きた時に、行ごとの処理で自動
+for (const r of rows) if (r.cat === '手動' && (!r.t || r.t === 'static') && specialOf(r.l.text)) { r.cat = '自動'; r.note = ''; }
+for (const r of rows) if (r.cat === '手動' && /^相手は呪文を唱えた時、自分自身の手札を1枚選んで捨て、自分自身のマナゾーンからカードを1枚選んで持ち主の墓地に置く/.test(r.l.text)) { r.cat = '自動'; r.note = ''; } // デス・タギア：唱えた側の画面で処理
 // G・ゼロ：条件を読み取れれば、条件を満たした時に手札のメニューに「G・ゼロで召喚する」を出す
 for (const r of rows) if (r.cat === '手動' && /^G・ゼロ/.test(r.l.text) && B.rules.gZero(bt.state, r.c, 'u') !== null) { r.cat = '自動（盤面）'; r.note = ''; }
 // 盤面側で未対応と分かっているもの
