@@ -745,3 +745,17 @@ test('常在：スカイ・ジェット', () => { const r = stRoom(ST1); r.put(r
 test('常在：ノーブル', () => { const r = stRoom(ST2); r.put(r.P, 'ノーブル・エンフォーサー'); const c = r.put(r.O, '青銅の鎧'); assert.ok(SR.cantAttack(r.S(), r.card(c))); });
 test('常在：メタルコック', () => { const r = stRoom(ST2); r.put(r.P, '爆炎料理人メタルコック'); const a = r.put(r.P, '汽車男'); const t = r.put(r.O, '陽炎の守護者ブルー・メルキス'); assert.ok(SR.canAttackUntapped(r.S(), r.card(a), r.card(t))); });
 test('常在：剛力の腕甲', () => { const r = stRoom(ST2); const c = r.put(r.P, '剛力の腕甲'); assert.strictEqual(SR.power(r.S(), r.card(c)), 2000); r.put(r.O, 'クリスタル・ランサー'); assert.strictEqual(SR.power(r.S(), r.card(c)), 5000); });
+
+test('クリーチャーへの攻撃：タップされたクリーチャーを攻撃してバトルになる（攻撃する時の効果がある時・ない時）', () => {
+  for (const hold of [false, true]) {
+    const r = stRoom(ST2);
+    const atk = r.put(r.P, 'ボルシャック・ドラゴン'), def = r.put(r.O, '青銅の鎧');
+    r.add(r.P, 'end'); r.add(r.O, 'tap', { k: def, v: true }); r.add(r.O, 'end');
+    let s = r.add(r.P, 'attack', hold ? { k: atk, target: def, hold: true } : { k: atk, target: def });
+    if (hold) { assert.strictEqual(s.pending.stage, 'attackFx'); s = r.add(r.P, 'attackGo'); }
+    assert.strictEqual(s.pending.stage, 'resolve', 'ブロッカーがいないのでバトルへ');
+    s = r.add(r.P, 'resolve', { destroy: [def] });
+    assert.ok(!s.players[r.O].battle.some((c) => c.k === def), '攻撃されたクリーチャーが破壊される' + (hold ? '（hold）' : ''));
+    assert.ok(!s.pending, '攻撃が終わる');
+  }
+});

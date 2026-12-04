@@ -8,6 +8,15 @@
  * net.cleanup(days)：自分が作った部屋のうち、days 日より前のものを削除する（記録がたまり続けないように）
  *   action は { t: 種類, by: uid, at: 時刻, ...中身 }。onAction は記録順に古いものから全件届く。
  */
+
+/** undefined のプロパティを取り除く（Firebase は undefined を書き込めない） */
+const clean = (a) => JSON.parse(JSON.stringify(a));
+/** undefined のプロパティの場所（なければ null） */
+function findUndefined(v, path = '') {
+  if (v === undefined) return path || '(root)';
+  if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { const r = findUndefined(x, path ? path + '.' + k : k); if (r) return r; }
+  return null;
+}
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 読み間違えやすい O0I1 を除く
 export const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 export const normalizeCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -53,7 +62,7 @@ async function firebaseNet() {
     const unsubs = [];
     return {
       code, meta: metaSnap.val(),
-      send: (a) => D.set(D.push(roomRef(code, 'actions')), { ...a, by: uid, at: D.serverTimestamp() }),
+      send: (a) => D.set(D.push(roomRef(code, 'actions')), { ...clean(a), by: uid, at: D.serverTimestamp() }),
       onAction(cb) { unsubs.push(D.onChildAdded(D.query(roomRef(code, 'actions'), D.orderByKey()), (s) => cb({ id: s.key, ...s.val() }))); },
       onPlayers(cb) { unsubs.push(D.onValue(roomRef(code, 'players'), (s) => cb(s.val() || {}))); },
       onClosed(cb) { let seen = false; unsubs.push(D.onValue(roomRef(code, 'meta'), (s) => { if (s.exists()) seen = true; else if (seen) cb(); })); },
@@ -100,6 +109,9 @@ function localNet() {
     return {
       code, meta: r.meta,
       send(a) {
+        // Firebase と同じく、undefined を含む操作は書き込めない（テストで見落とさないように）
+        const bad = findUndefined(a);
+        if (bad) return Promise.reject(new Error(`set failed: value argument contains undefined in property '${bad}'`));
         const x = read(code);
         const id = String(Date.now()).padStart(15, '0') + '-' + String(seq++).padStart(4, '0') + '-' + uid;
         x.actions.push({ id, ...a, by: uid, at: Date.now() });

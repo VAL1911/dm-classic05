@@ -3517,6 +3517,8 @@ body.duel .app > p.note{display:none}
 
   const send = (a) => { closeMenu(); return bt.room.send(a); };
   const mv = (k, to, extra = {}) => send({ t: 'move', k, to, ...extra });
+  /** 支払ったマナ（pay）があれば操作に付ける。コストを支払わないときは付けない */
+  const withPay = (a, pay) => (pay === undefined ? a : { ...a, pay });
 
   /** 対象を選ぶモード（攻撃・進化・クロス） */
   function startPick(kind, k) { bt.pick = { kind, k, shields: [] }; render(); }
@@ -3584,6 +3586,7 @@ body.duel .app > p.note{display:none}
     const f = DMBattle.find(bt.state, m.k);
     if (!f) { bt.modal = null; return null; }
     const x = card(f.card.id), st = payStatus(me.mana, m.sel, x);
+    // 支払わないときは pay を付けない（undefined は Firebase に書き込めない）
     const finish = (pay) => { bt.modal = null; pendingModal = null; closeModal(); if (pay !== null) m.doIt(pay); render(); };
     const untapped = me.mana.filter((mm) => !mm.tapped);
     const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: civStyle(x) },
@@ -4987,10 +4990,10 @@ body.duel .app > p.note{display:none}
     const s = bt.state, me = s.players[bt.net.uid], myTurn = s.active === bt.net.uid, x = card(c.id);
     const evo = x.type.includes('進化'), spell = x.type === '呪文', gear = x.type === 'クロスギア';
     openMenu(e, x.name, [
-      spell ? ['呪文を唱える（墓地へ）' + (R.playLock(s, x, bt.net.uid, 'cast') ? `（${R.playLock(s, x, bt.net.uid, 'cast')}）` : ''), () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', { as: 'cast', pay })), !!R.playLock(s, x, bt.net.uid, 'cast')] : null,
-      gear ? ['ジェネレートする（バトルゾーンへ）', () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', { as: 'generate', pay }))] : null,
+      spell ? ['呪文を唱える（墓地へ）' + (R.playLock(s, x, bt.net.uid, 'cast') ? `（${R.playLock(s, x, bt.net.uid, 'cast')}）` : ''), () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', withPay({ as: 'cast' }, pay))), !!R.playLock(s, x, bt.net.uid, 'cast')] : null,
+      gear ? ['ジェネレートする（バトルゾーンへ）', () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', withPay({ as: 'generate' }, pay)))] : null,
       evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.length] : null,
-      !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）' + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle') : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', { as: 'summon', pay })), !evo && !!R.playLock(s, x, bt.net.uid, 'summon')] : null,
+      !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）' + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle') : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', withPay({ as: 'summon' }, pay))), !evo && !!R.playLock(s, x, bt.net.uid, 'summon')] : null,
       ['マナチャージ' + (R.playerFxOf(s, bt.net.uid, 'noCharge').length ? '（効果で置けない）' : ''), () => send({ t: 'charge', k: c.k }), !myTurn || me.charged || R.playerFxOf(s, bt.net.uid, 'noCharge').length > 0],
       '-',
       ['相手に見せる', () => send({ t: 'reveal', k: c.k })],
@@ -5135,9 +5138,14 @@ body.duel .app > p.note{display:none}
   /** 対象を選ぶモード中にカードを押したとき */
   function pickTarget(target) {
     const p = bt.pick; bt.pick = null;
-    if (p.kind === 'attack') { const hold = attackHasFx(p.k, target) || undefined; send(target === 'player' ? { t: 'attack', k: p.k, target, breaks: p.shields, hold } : { t: 'attack', k: p.k, target, hold }); }
-    else if (p.kind === 'evolve') payThen(p.k, '進化させる', (pay) => send({ t: 'evolve', k: p.k, onto: target, pay }));
-    else if (p.kind === 'cross') payThen(p.k, 'クロスする', (pay) => send({ t: 'cross', k: p.k, onto: target, pay }), target);
+    if (p.kind === 'attack') {
+        const a = { t: 'attack', k: p.k, target };
+        if (target === 'player' && p.shields) a.breaks = p.shields;
+        if (attackHasFx(p.k, target)) a.hold = true; // 攻撃する時の効果を、ブロックの前に処理する
+        send(a);
+      }
+    else if (p.kind === 'evolve') payThen(p.k, '進化させる', (pay) => send(withPay({ t: 'evolve', k: p.k, onto: target }, pay)));
+    else if (p.kind === 'cross') payThen(p.k, 'クロスする', (pay) => send(withPay({ t: 'cross', k: p.k, onto: target }, pay)), target);
     render();
   }
 
