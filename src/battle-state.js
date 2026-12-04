@@ -1187,7 +1187,7 @@
     const name = (id) => s.nameOf(id) || '?';
     const log = (text, extra) => s.log.push(Object.assign({ at: a.at, by: a.by, text }, extra));
     const warn = (m) => { log('⚠ ' + m, { warn: true }); return false; };
-    if (a.t === 'chat') { log(`${p ? p.name : '観戦者'}: ${String(a.text).slice(0, 200)}`, { chat: true }); return false; }
+    if (a.t === 'chat') { log(`${p ? p.name : a.name ? String(a.name).slice(0, 20) + '（観戦）' : '観戦者'}: ${String(a.text).slice(0, 200)}`, { chat: true }); return false; }
     if (a.t === 'rematch') {
       if (!s.winner || !p || s.rematch.includes(a.by)) return false;
       s.rematch.push(a.by);

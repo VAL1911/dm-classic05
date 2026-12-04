@@ -530,3 +530,7 @@ body.duel .app > p.note{display:none}
 @media (prefers-reduced-motion:reduce){#mv-layer{display:none}.mv-wait{visibility:visible}}
 /* 部屋の「使えるデッキのルール」 */
 .rule-box .rule-select{font-weight:700;padding:4px 8px;border-color:var(--accent)}
+/* 観戦：伏せられたカードはマウスを乗せると中身が見える */
+.bcard.back.peek{cursor:help}
+.bcard.back.peek:hover{border-color:#8fd3ff;box-shadow:0 0 8px rgba(143,211,255,.5)}
+.step-chip.spect-chip{background:#2b3650;color:#8fd3ff}

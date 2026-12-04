@@ -89,6 +89,21 @@ function serve() {
     await pickDeck(A); await A.click('button:has-text("着席する")'); await B.waitForTimeout(150); await pickDeck(B); await B.click('button:has-text("着席する")'); await A.waitForTimeout(300);
     const P = (await A.isEnabled('button:has-text("ターン終了")')) ? A : B, O = P === A ? B : A;
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '着席後、2人の盤面が一致');
+    // ---- 観戦：3人目は観戦者。対戦用の全画面表示で、操作メニューは出ず、伏せられたカードはマウスを乗せると見える ----
+    const C = await page();
+    await C.goto(base + '?net=local&room=' + code); await C.evaluate(() => localStorage.setItem('dm-name', 'みる')); await C.reload(); await C.waitForSelector('.duel-wrap');
+    check(await C.isVisible('.spect-chip') && await C.locator('.side').count() === 2 && !(await C.isVisible('button:has-text("ターン終了")')), '観戦者は対戦用の全画面表示で「観戦中」と出て、操作ボタンはない');
+    await C.click('.side.opp .hand-zone .bcard >> nth=0'); await C.waitForTimeout(150);
+    check(!(await C.isVisible('#bmenu')), '観戦者がカードを押しても操作のメニューは出ない');
+    await C.hover('.side.opp .shield-zone .bcard >> nth=0'); await C.waitForTimeout(150);
+    check(await C.isVisible('#tip.on'), '観戦者は伏せられたシールドにマウスを乗せると中身が見える');
+    await P.hover('.side.opp .hand-zone .bcard >> nth=0'); await P.waitForTimeout(150);
+    check(!(await P.isVisible('#tip.on')), '対戦中のプレイヤーには相手の手札の中身は見えない');
+    await P.mouse.move(1, 1);
+    await C.fill('input[data-keep=chat]', 'がんばれ'); await C.press('input[data-keep=chat]', 'Enter'); await P.waitForTimeout(300);
+    check((await P.textContent('.battle-log, .duel-wrap')).includes('みる（観戦）: がんばれ'), '観戦者のチャットには名前が出る');
+    check(await A.textContent('[data-digest]') === await C.textContent('[data-digest]'), '観戦者の盤面も一致');
+    await C.close();
     const menu = async (pg, sel, item) => { await pg.click(sel); await pg.waitForSelector('#bmenu'); await pg.click(`#bmenu button:has-text("${item}")`); await pg.waitForTimeout(150); };
     /** 名前のカードを山札から（シャッフル次第で手札にあれば手札から）バトルゾーンか手札へ。to：'battle'|'hand' */
     const fetchCard = async (pg, nm, to) => {
@@ -164,6 +179,9 @@ function serve() {
     await P.mouse.move(1, 1);
     await O.click('.log-head button:has-text("メニュー")'); await O.click('#bmenu button:has-text("投了")'); await O.click('#modal button:has-text("投了する")'); await P.waitForTimeout(250);
     check(await P.isVisible('.result-panel'), '投了で結果が出る');
+    await P.hover('.side.opp .hand-zone .bcard >> nth=0'); await P.waitForTimeout(150);
+    check(await P.isVisible('#tip.on'), '決着後（感想戦）は相手の手札にマウスを乗せると中身が見える');
+    await P.mouse.move(1, 1);
     await P.click('.result-panel button:has-text("再戦する")'); await P.waitForTimeout(150);
     await O.click('.result-panel button:has-text("再戦する")'); await P.waitForTimeout(250);
     check((await P.textContent('.room-head')).includes('第2戦'), '再戦で第2戦になる');
