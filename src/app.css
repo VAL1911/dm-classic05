@@ -479,3 +479,45 @@ body.duel .app > p.note{display:none}
 .fx-zone{animation:fxZone 2.6s ease-out both;animation-delay:var(--fxd,0ms)}
 @keyframes fxZone{0%,30%{box-shadow:inset 0 0 0 2px var(--fxc),0 0 18px color-mix(in srgb,var(--fxc) 60%,transparent)}100%{box-shadow:inset 0 0 0 0 transparent,0 0 0 transparent}}
 @media (prefers-reduced-motion:reduce){.fx-banner,.fx-banner::before{animation:none}.bcard.fx-hit,.fx-zone{animation:none;box-shadow:0 0 0 2px var(--fxc)}}
+/* ---------- カードの動きの演出（攻撃・ブレイク、召喚・破壊・手札に戻る・マナチャージ） ---------- */
+#mv-layer{position:fixed;inset:0;pointer-events:none;z-index:70;overflow:hidden}
+.mv-ghost{position:fixed;display:grid;place-items:center;pointer-events:none;animation-fill-mode:both;will-change:transform,opacity}
+.mv-ghost>*{margin:0;flex:none}
+.mv-wait{visibility:hidden}
+/* 攻撃：浮いて光る → 相手へ飛び込んで戻る */
+.mv-dash{animation-name:mvDash;animation-timing-function:cubic-bezier(.5,0,.2,1);z-index:2}
+@keyframes mvDash{0%{transform:none}35%{transform:translateY(-8px) scale(1.06);filter:drop-shadow(0 0 2px #f2b544) drop-shadow(0 0 14px rgba(242,181,68,.8))}
+  64%,70%{transform:translate(var(--dx),var(--dy)) scale(1.1);filter:drop-shadow(0 0 2px #f2b544) drop-shadow(0 0 14px rgba(242,181,68,.8))}100%{transform:none;filter:none}}
+/* 当たり：衝撃の輪 */
+.mv-boom{border-radius:50%;border:3px solid #f2b544;animation-name:mvBoom;animation-timing-function:ease-out}
+@keyframes mvBoom{0%{transform:scale(.2);opacity:1;box-shadow:0 0 30px #f2b544}100%{transform:scale(1.4);opacity:0}}
+/* 受けた側のゆれ */
+.mv-hurt{animation-name:mvHurt;animation-timing-function:ease}
+@keyframes mvHurt{0%,100%{transform:none}20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(3px)}}
+/* ブレイク：ひびが入って砕け、手札へ */
+.mv-crack{animation-name:mvCrack;animation-timing-function:ease}
+@keyframes mvCrack{0%{transform:none}15%{transform:scale(1.12) rotate(-3deg);filter:brightness(2.4)}
+  35%{transform:scale(1.05) rotate(4deg);filter:none;clip-path:polygon(0 0,55% 0,40% 45%,100% 30%,100% 100%,0 100%)}
+  100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.5) rotate(-20deg);clip-path:polygon(0 0,55% 0,40% 45%,100% 30%,100% 100%,0 100%)}}
+/* ブロック：ブロッカーが青く光って前に出る */
+.mv-block{animation-name:mvBlock;animation-timing-function:ease}
+@keyframes mvBlock{0%{transform:none}45%,70%{transform:translate(var(--dx),var(--dy)) scale(1.05);filter:drop-shadow(0 0 2px #3d8fe0) drop-shadow(0 0 14px rgba(61,143,224,.8))}100%{transform:none;filter:none}}
+/* 召喚：手札から浮き上がって着地 → 文明の色の輪 */
+.mv-summon{animation-name:mvSummon;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
+@keyframes mvSummon{0%{transform:translate(var(--fx),var(--fy)) scale(.75);opacity:.6}60%{transform:translateY(-14px) scale(1.06);opacity:1}80%{transform:scale(.98)}100%{transform:none}}
+.mv-ring{border-radius:50%;border:2px solid var(--c);animation-name:mvRing;animation-timing-function:ease-out}
+@keyframes mvRing{0%{transform:scale(.3);opacity:0}10%{opacity:1}100%{transform:scale(1.3);opacity:0}}
+/* 破壊：光って割れ、墓地へ落ちる → 墓地がはねる */
+.mv-destroy{animation-name:mvDestroy;animation-timing-function:ease-in}
+@keyframes mvDestroy{0%{transform:none}18%{transform:scale(1.06);filter:brightness(2.4) saturate(0) drop-shadow(0 0 10px #e0533d)}
+  35%{transform:rotate(-4deg);filter:none;clip-path:polygon(0 0,60% 0,45% 50%,100% 35%,100% 100%,0 100%)}
+  100%{transform:translate(var(--dx),var(--dy)) scale(.3) rotate(-25deg);opacity:0;clip-path:polygon(0 0,60% 0,45% 50%,100% 35%,100% 100%,0 100%)}}
+.mv-bump{border-radius:10px;animation-name:mvBump;animation-timing-function:ease}
+@keyframes mvBump{0%{box-shadow:none}40%{transform:scale(1.1);box-shadow:0 0 0 2px var(--c),0 0 16px var(--c)}100%{transform:none;box-shadow:none}}
+/* 手札に戻る：水色に光って手札へ */
+.mv-bounce{animation-name:mvBounce;animation-timing-function:cubic-bezier(.5,0,.6,1)}
+@keyframes mvBounce{0%{transform:none}25%{transform:translateY(-12px) scale(1.04);filter:drop-shadow(0 0 2px #3d8fe0) drop-shadow(0 0 12px #3d8fe0)}100%{transform:translate(var(--dx),var(--dy)) scale(.55);opacity:0}}
+/* マナチャージ：浮いて、横になりながらマナゾーンへ */
+.mv-charge{animation-name:mvCharge;animation-timing-function:ease}
+@keyframes mvCharge{0%{transform:none}40%{transform:translateY(-20px)}100%{transform:translate(var(--dx),var(--dy)) rotate(90deg) scale(.6);opacity:0}}
+@media (prefers-reduced-motion:reduce){#mv-layer{display:none}.mv-wait{visibility:visible}}

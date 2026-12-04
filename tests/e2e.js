@@ -95,6 +95,7 @@ function serve() {
       await pg.click(`#bmenu button:has-text("${to === 'battle' ? 'バトルへ' : '手札へ'}")`); await pg.waitForTimeout(150);
       await pg.click('#modal button.btn.primary:has-text("閉じる")'); await pg.waitForTimeout(300);
     };
+    const mvN = (pg, k) => pg.evaluate((x) => (window.__mv || {})[x] || 0, k);
     // 召喚（コストを支払わずに）→ 次のターンに攻撃してシールドを選ぶ
     await menu(P, '.side.me .pile >> nth=0', '山札をすべて見る');
     check(await P.locator('.pile-list .deck-row button').count() === 0, '山札の一覧には操作ボタンを並べない（カードを押して選ぶ）');
@@ -107,6 +108,7 @@ function serve() {
     const ok = (await manaOK()) && !(await P.isVisible('.effect-panel'));
     if (!ok) console.log('  マナ', await P.locator('.side.me .mana-zone .mana-tile').count(), '期待', mana0 + 1, 'パネル', await P.isVisible('.effect-panel') ? await P.textContent('.effect-panel') : 'なし', 'モーダル', await P.isVisible('#modal.on'));
     check(ok, '選ぶもののない効果（青銅の鎧）は出した時点ですぐ処理される');
+    check(await mvN(P, 'summon') >= 1 && await mvN(O, 'summon') >= 1, 'バトルゾーンに出たカードは、両方の画面で飛んでくる動きが出る');
     // 一時効果を手動で付ける（このターンだけ）
     const pw0 = await P.textContent('.side.me .battle-zone .bcard .bc-bottom');
     await menu(P, '.side.me .battle-zone .bcard >> nth=0', '一時効果を付ける');
@@ -123,6 +125,7 @@ function serve() {
     check((await P.textContent('#modal')).includes('ターンの終わりの処理') && (await P.textContent('#modal')).includes('手札に戻す'), 'ターン終了でターンの終わりの処理の一覧が出る');
     await P.click('#modal button:has-text("処理してターン終了")'); await P.waitForTimeout(500);
     check(!(await P.textContent('.side.me .battle-zone')).includes('エグゼドライブ') && (await P.textContent('.side.me .hand-zone')).includes('エグゼドライブ') && await O.isEnabled('button:has-text("ターン終了")'), 'ターンの終わりにエグゼドライブが手札に戻り、ターンが渡る');
+    check(await mvN(P, 'bounce') >= 1 && await mvN(O, 'bounce') >= 1, '手札に戻ったカードは手札へ飛んでいく動きが出る');
     await O.click('button:has-text("ターン終了")'); await P.waitForTimeout(250);
     check(await P.locator('.side.me .battle-zone .bcard .tmp-on').count() === 0, '一時効果はターンが変わると消える');
     await menu(P, '.side.me .battle-zone .bcard >> nth=0', '攻撃する');
@@ -132,6 +135,7 @@ function serve() {
     if (await O.isVisible('.pending-panel button:has-text("ブロックしない")')) { await O.click('.pending-panel button:has-text("ブロックしない")'); await P.waitForTimeout(300); }
     while (await O.isVisible('.pending-panel button:has-text("使わない")')) { await O.click('.pending-panel button:has-text("使わない") >> nth=0'); await P.waitForTimeout(200); }
     check(await O.locator('.side.me .shield-zone .bcard').count() === 5 - need, `攻撃で選んだシールド${need}枚がブレイクされる`);
+    check(await mvN(P, 'dash') >= 1 && await mvN(O, 'dash') >= 1 && await mvN(O, 'crack') >= need, '攻撃が当たると、攻撃したカードが飛び込み、シールドが砕ける動きが出る');
     // 1手戻す・投了・再戦
     check(!(await P.isVisible('button:has-text("ドロー")')), 'ドロー・1手戻すは「手動操作」の欄にしまってある');
     await P.click('.manual-toggle'); await P.waitForTimeout(100);

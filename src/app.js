@@ -789,6 +789,7 @@
     setTimeout(() => {
       rebuildQueued = false;
       if (!bt.room) return;
+      const prevState = bt.state, snap = mvSnap(), freshActs = [];
       bt.state = DMBattle.replay(bt.room.meta, nameOf, bt.actions, infoOf);
       // 入室直後に届く過去の操作（入室より前の操作）には案内を出さない
       const fresh = Date.now() - bt.enteredAt >= 1500;
@@ -797,10 +798,11 @@
         if (!fresh && !(typeof a.at === 'number' && a.at >= bt.enteredAt - 2000)) continue;
         try { hintsFromAction(a); } catch (e) { console.warn(e); }
         try { fxOnAction(a); } catch (e) { console.warn(e); }
+        freshActs.push(a);
         if (a.by !== bt.net.uid) markFlash(a);
       }
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
-      if (ui.tab === 'battle') { closeMenu(); render(); }
+      if (ui.tab === 'battle') { closeMenu(); render(); try { mvRun(prevState, bt.state, snap, freshActs); } catch (e) { console.warn(e); } }
       if (bt.effQueue && bt.effQueue.length) setTimeout(runImmediate, 0);
       setTimeout(maybeAttackGo, 0); setTimeout(maybeOffer, 0);
       setTimeout(answerAsks, 0);
@@ -893,12 +895,12 @@
   // ---------- 対戦卓 ----------
   // カード1枚の見た目。face=false なら裏向き（相手の手札・シールド・山札）
   function bcard(bc, opts = {}) {
-    if (opts.back) return h('div.bcard.back', { onclick: opts.onclick, class: [opts.cls || '', bc && !bc.init && opts.added ? 'added' : '', flashCls(bc)].join(' '), style: flashStyle(bc), 'data-k': bc ? bc.k : null, title: bc && !bc.init && opts.added ? '効果で追加されたシールド' : null }, h('span', null, opts.label || ''));
+    if (opts.back) return h('div.bcard.back', { onclick: opts.onclick, class: [opts.cls || '', bc && !bc.init && opts.added ? 'added' : '', flashCls(bc), mvWaitCls(bc)].join(' '), style: flashStyle(bc), 'data-k': bc ? bc.k : null, title: bc && !bc.init && opts.added ? '効果で追加されたシールド' : null }, h('span', null, opts.label || ''));
     const c = card(bc.id);
     const kind = c.type === '呪文' ? 'k-sp' : c.type === 'クロスギア' ? 'k-xg' : 'k-cr';
     return h('div.bcard', {
       class: [kind, c.civ.length > 1 ? 'multi' : '', bc.tapped ? 'tapped' : '', opts.canAtk ? 'can-atk' : '', opts.playable ? 'playable' : '',
-        bt.detail && bt.detail.k === bc.k ? 'sel' : '', flashCls(bc), fxCardCls(bc), opts.cls || ''].join(' '),
+        bt.detail && bt.detail.k === bc.k ? 'sel' : '', flashCls(bc), fxCardCls(bc), mvWaitCls(bc), opts.cls || ''].join(' '),
       style: civStyle(c) + ';' + flashStyle(bc) + fxCardStyle(bc), 'data-cid': c.id, 'data-k': bc.k, onclick: opts.onclick, title: opts.canAtk ? '攻撃できます' : null,
     },
       h('div.bc-top', null, h('span.cost', null, c.cost), opts.active && opts.active.length ? h('span.pfx-on', { title: opts.active.map((p) => ({ WS: 'ウェーブストライカー', MM: 'メタモーフ', AC: 'アクセル', TR: 'ターボラッシュ' }[p])).join('・') + 'の能力が有効' }, opts.active.join(' ')) : null, opts.must ? h('span.must-on', { title: '可能であれば攻撃しなければならない' }, '⚔') : null, opts.tmp ? h('span.tmp-on', { title: 'このターンの一時効果：' + tmpText(opts.tmp) }, '⏳') : null, bc.tapped ? h('span.tap', null, 'タップ') : null, opts.sick ? h('span.sick', { title: 'このターンに出たクリーチャーは攻撃できません' }, '召喚酔い') : null),
@@ -977,6 +979,161 @@
         h('div.fx-name', null, h('span.cost', null, c.cost), c.name),
         b.lines.length ? h('div.fx-lines', null, b.lines.map((l) => h('div', null, l))) : null);
     }));
+  }
+
+  // ---------- カードの動きの演出：攻撃・ブレイク、召喚・破壊・手札に戻る・マナチャージ（モック「2」「3」で合意した動き） ----------
+  // 盤面は操作のたびに作り直すので、動くカードは画面の上の層（#mv-layer）に複製して動かし、本物は着くまで隠す
+  const MV = { ready: 380, atk: 700, move: 800 };
+  const mvState = { hide: {}, timer: null };
+  const mvReduced = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function mvLayer() { let l = document.getElementById('mv-layer'); if (!l) { l = h('div', { id: 'mv-layer', 'aria-hidden': 'true' }); document.body.append(l); } return l; }
+  /** 盤面の全カードの場所（k → {p, zone}）。進化元は数えない */
+  function mvWhere(s) {
+    const m = {};
+    if (!s) return m;
+    for (const [uid, p] of Object.entries(s.players)) {
+      for (const z of ['hand', 'battle', 'mana', 'shield', 'grave', 'deck', 'reveal']) {
+        for (const c of p[z] || []) {
+          m[c.k] = { p: uid, zone: z };
+          if (z === 'battle') for (const g of c.gears || []) m[g.k] = { p: uid, zone: 'battle' };
+        }
+      }
+    }
+    return m;
+  }
+  /** 描き直す前の、画面上のカードの位置 */
+  function mvSnap() {
+    const m = {};
+    if (ui.tab !== 'battle' || !bt.room) return m;
+    for (const el of document.querySelectorAll('#view [data-k]')) { const r = el.getBoundingClientRect(); if (r.width) m[el.dataset.k] = { el, r }; }
+    return m;
+  }
+  const mvCenter = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  const mvZone = (uid, z) => { const el = document.querySelector(`#view [data-z="${uid}:${z}"]`); const r = el && el.getBoundingClientRect(); return r && r.width ? r : null; };
+  const mvEl = (k) => document.querySelector(`#view [data-k="${CSS.escape(k)}"]`);
+  /** 本物のカードを ms のあいだ隠す（着く前に見えないように） */
+  function mvHide(k, ms) {
+    const until = Date.now() + ms;
+    mvState.hide[k] = Math.max(mvState.hide[k] || 0, until);
+    const el = mvEl(k);
+    if (el) el.classList.add('mv-wait');
+    clearTimeout(mvState.timer);
+    const last = Math.max(...Object.values(mvState.hide));
+    mvState.timer = setTimeout(() => { const t = Date.now(); for (const [x, u] of Object.entries(mvState.hide)) if (u <= t) delete mvState.hide[x]; if (ui.tab === 'battle' && bt.room) render(); }, last - Date.now() + 30);
+  }
+  const mvWaitCls = (bc) => (bc && mvState.hide[bc.k] > Date.now() ? 'mv-wait' : '');
+  /** 複製を層に置いて動かす。vars は CSS 変数（移動量など） */
+  function mvGhost(src, r, kind, opt = {}) {
+    const g = h('div.mv-ghost', { class: 'mv-' + kind });
+    if (src) {
+      const c = src.cloneNode(true);
+      c.classList.remove('fx-hit', 'flash', 'attacking', 'attacked', 'target', 'chosen', 'picking', 'sel', 'can-atk', 'playable', 'mv-wait');
+      c.style.animation = 'none'; c.style.margin = '0';
+      g.append(c);
+    }
+    const delay = opt.delay || 0, dur = opt.dur || MV.move;
+    Object.assign(g.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', animationDuration: dur + 'ms', animationDelay: delay + 'ms' });
+    for (const [k, v] of Object.entries(opt.vars || {})) g.style.setProperty(k, v);
+    mvLayer().append(g);
+    const n = (window.__mv ||= {}); n[kind] = (n[kind] || 0) + 1; // 確認用の回数
+    setTimeout(() => g.remove(), delay + dur + 80);
+    return g;
+  }
+  /** 移動量（r の中心から to の中心へ。rate で手前に止める） */
+  const mvVec = (r, to, rate = 1) => { const a = mvCenter(r), b = mvCenter(to); return { '--dx': (b.x - a.x) * rate + 'px', '--dy': (b.y - a.y) * rate + 'px' }; };
+  /** 点の演出（衝撃の輪・召喚の輪・ゾーンのゆれ） */
+  function mvPoint(kind, r, color, delay, dur) { mvGhost(null, r, kind, { delay, dur, vars: color ? { '--c': color } : {} }); }
+  const mvCivColor = (k, s) => { const f = DMBattle.find(s, k); const c = f && card(f.card.id); return c ? `var(${CIV_VAR[c.civ[0]]})` : 'var(--accent)'; };
+
+  /** 攻撃が当たった時の動き。当たった時刻（ms）を返す。当たっていなければ null */
+  function mvAttack(ps, ns, before, after, snap, acts) {
+    const go = acts.some((a) => ['resolve', 'attack', 'attackGo', 'block'].includes(a.t));
+    if (!go) return null;
+    const atkAct = [...acts].reverse().find((a) => a.t === 'attack');
+    const pd = ps.pending || {};
+    const k = atkAct ? atkAct.k : pd.k;
+    if (!k || !before[k] && !after[k]) return null;
+    const side = (before[k] || after[k]).p;
+    const broken = Object.keys(before).filter((x) => before[x].zone === 'shield' && before[x].p !== side && after[x] && after[x].zone !== 'shield');
+    const resolved = acts.some((a) => a.t === 'resolve');
+    const direct = !!ns.winner && !ps.winner && ns.winner === side;
+    if (!resolved && !broken.length && !direct) return null; // 攻撃の宣言だけ（まだ当たっていない）
+    const blockAct = [...acts].reverse().find((a) => a.t === 'block' && a.k != null);
+    const tk = (blockAct && blockAct.k) || pd.blocker || (atkAct ? (atkAct.target !== 'player' ? atkAct.target : null) : (pd.target !== 'player' ? pd.target : null));
+    const src = snap[k] || (mvEl(k) && { el: mvEl(k), r: mvEl(k).getBoundingClientRect() });
+    if (!src) return null;
+    const def = ns.order.find((u) => u !== side);
+    let tr = null;
+    if (tk && snap[tk]) tr = snap[tk].r;
+    else if (broken.length && broken.every((x) => snap[x])) {
+      const rs = broken.map((x) => snap[x].r);
+      const l = Math.min(...rs.map((r) => r.left)), t = Math.min(...rs.map((r) => r.top)), rr = Math.max(...rs.map((r) => r.right)), b = Math.max(...rs.map((r) => r.bottom));
+      tr = { left: l, top: t, width: rr - l, height: b - t, right: rr, bottom: b };
+    } else tr = mvZone(def, 'shield') || mvZone(def, 'battle');
+    if (!tr) return null;
+    const hit = MV.ready + MV.atk * 0.45, end = MV.ready + MV.atk;
+    // 攻撃するカード：浮いて光る → 相手へ飛び込んで戻る
+    mvGhost(src.el, src.r, 'dash', { dur: end, vars: mvVec(src.r, tr, 0.82) });
+    if (after[k] && after[k].zone === 'battle') mvHide(k, end);
+    // 当たり：衝撃の輪
+    const c = mvCenter(tr);
+    mvPoint('boom', { left: c.x - 60, top: c.y - 60, width: 120, height: 120 }, null, hit, 550);
+    // 受けたクリーチャーが残った：ゆれる
+    if (tk && snap[tk] && after[tk] && after[tk].zone === 'battle') { mvGhost(snap[tk].el, snap[tk].r, 'hurt', { delay: hit, dur: 500 }); mvHide(tk, hit + 500); }
+    // ブレイク：ひびが入って砕け、相手の手札（墓地）へ
+    for (const x of broken) {
+      if (!snap[x]) continue;
+      const to = mvZone(after[x].p, after[x].zone) || snap[x].r;
+      mvGhost(snap[x].el, snap[x].r, 'crack', { delay: hit, dur: 800, vars: mvVec(snap[x].r, to, 0.6) });
+    }
+    return { k, hit, end };
+  }
+
+  /** 届いた操作でカードが動いた時の演出（ps：前の盤面、ns：今の盤面、snap：描き直す前の位置、acts：新しく届いた操作） */
+  function mvRun(ps, ns, snap, acts) {
+    if (!ps || !ns || !acts.length || mvReduced() || ui.tab !== 'battle' || !bt.room) return;
+    const before = mvWhere(ps), after = mvWhere(ns);
+    let atk = null;
+    try { atk = mvAttack(ps, ns, before, after, snap, acts); } catch (e) { console.warn(e); }
+    // ブロックした：ブロッカーが青く光って前に出る
+    for (const a of acts) {
+      if (a.t !== 'block' || a.k == null || !snap[a.k] || atk) continue;
+      const own = before[a.k] && before[a.k].p, opp = ns.order.find((u) => u !== own), to = mvZone(opp, 'battle');
+      mvGhost(snap[a.k].el, snap[a.k].r, 'block', { dur: 700, vars: to ? mvVec(snap[a.k].r, to, 0.12) : {} });
+      mvHide(a.k, 700);
+    }
+    for (const [k, b] of Object.entries(before)) {
+      const a = after[k];
+      if (!a || (a.zone === b.zone && a.p === b.p)) continue;
+      if (a.zone === 'battle') {
+        // 召喚（出た）：手札などから飛んできて、着いたら文明の色の輪
+        const el = mvEl(k);
+        if (!el) continue;
+        const to = el.getBoundingClientRect();
+        const from = (snap[k] && snap[k].r) || mvZone(b.p, b.zone);
+        if (!from || !to.width) continue;
+        const fc = mvCenter(from), tc = mvCenter(to);
+        mvGhost(el, to, 'summon', { vars: { '--fx': fc.x - tc.x + 'px', '--fy': fc.y - tc.y + 'px' } });
+        mvHide(k, MV.move);
+        mvPoint('ring', { left: tc.x - 75, top: tc.y - 75, width: 150, height: 150 }, mvCivColor(k, ns), MV.move * 0.6, 700);
+      } else if (b.zone === 'battle' && snap[k]) {
+        // バトルゾーンを離れた：破壊（墓地へ）・手札に戻る・マナへ・そのほか
+        const to = mvZone(a.p, a.zone);
+        if (!to) continue;
+        const delay = atk ? (k === atk.k ? atk.end : atk.hit + 200) : 0;
+        const kind = a.zone === 'grave' ? 'destroy' : a.zone === 'mana' ? 'charge' : 'bounce';
+        mvGhost(snap[k].el, snap[k].r, kind, { delay, vars: mvVec(snap[k].r, to) });
+        if (a.zone === 'grave') mvPoint('bump', to, 'var(--fire, #e0533d)', delay + MV.move * 0.85, 500);
+        if (a.zone === 'mana') mvHide(k, delay + MV.move);
+      } else if (b.zone === 'hand' && a.zone === 'mana') {
+        // マナチャージ：浮いて、横になりながらマナゾーンへ
+        const to = mvZone(a.p, 'mana');
+        const from = snap[k] ? snap[k] : (() => { const r = mvZone(b.p, 'hand'); return r && { el: h('div.bcard.back'), r: { left: mvCenter(r).x - 36, top: mvCenter(r).y - 48, width: 72, height: 96 } }; })();
+        if (!to || !from) continue;
+        mvGhost(from.el, from.r, 'charge', { vars: mvVec(from.r, to) });
+        mvHide(k, MV.move);
+      }
+    }
   }
 
   // 相手が直前に動かしたカード：数秒だけ枠を光らせる（再描画しても途中から続ける）
@@ -3326,10 +3483,10 @@
         c.gears.map((g) => [h('span.xg-link', { 'aria-hidden': 'true' }, h('i', null, '✕')), bcard(g, { onclick: (e) => (pick ? null : menuGear(e, g)) })]))
       : battleCard(c));
     const fzB = fxZoneAttr(uid, 'battle');
-    const battle = h('div.zone.battle-zone', { class: fzB.cls, style: fzB.style }, h('div.zone-label', null, 'バトルゾーン'),
+    const battle = h('div.zone.battle-zone', { 'data-z': uid + ':battle', class: fzB.cls, style: fzB.style }, h('div.zone-label', null, 'バトルゾーン'),
       h('div.zone-cards', null, p.battle.length ? p.battle.map(battleItem) : h('span.zone-empty', null, '—')));
     const fzS = fxZoneAttr(uid, 'shield');
-    const shields = h('div.zone.shield-zone', { class: (duel ? 'fit ' : '') + fzS.cls, style: fzS.style }, duel ? null : h('div.zone-label', null, `シールド ${p.shield.length}`),
+    const shields = h('div.zone.shield-zone', { 'data-z': uid + ':shield', class: (duel ? 'fit ' : '') + fzS.cls, style: fzS.style }, duel ? null : h('div.zone-label', null, `シールド ${p.shield.length}`),
       h('div.zone-cards', null, p.shield.map((c, i) => {
         const ai = !mine && pick && pick.kind === 'attack' ? attackInfo() : null;
         const selectable = ai && ai.canPlayer;
@@ -3343,15 +3500,15 @@
     const civSummary = ['光', '水', '闇', '火', '自然'].filter((cv) => civCount[cv]).map((cv) => cv + civCount[cv]).join('・');
     // 対戦中のマナ：文明の色の小さな札。押すとマナの一覧を開く
     const mana = duel
-      ? h('div.zone.mana-zone.compact.clickable', { class: fxZoneAttr(uid, 'mana').cls, style: fxZoneAttr(uid, 'mana').style, onclick: () => { if (pick) return; bt.modal = { kind: 'mana', uid }; render(); }, title: '押すとマナゾーンの一覧を開きます' },
+      ? h('div.zone.mana-zone.compact.clickable', { 'data-z': uid + ':mana', class: fxZoneAttr(uid, 'mana').cls, style: fxZoneAttr(uid, 'mana').style, onclick: () => { if (pick) return; bt.modal = { kind: 'mana', uid }; render(); }, title: '押すとマナゾーンの一覧を開きます' },
         h('div.zone-label', null, `マナ ${p.mana.length}（使用可 ${usable}）`, civSummary ? h('span.civ-sum', null, civSummary) : null, h('span.list-hint', null, '一覧 ▸')),
-        h('div.mana-tiles', null, p.mana.map((c) => { const x = card(c.id); return h('span.mana-tile', { class: [c.tapped ? 'tapped' : '', x.civ.length > 1 ? 'multi' : ''].join(' '), style: civStyle(x), 'data-cid': x.id, 'data-k': c.k }, x.civ.length > 1 ? '多' : CIV_CHAR[x.civ[0]]); })))
-      : h('div.zone.mana-zone', null,
+        h('div.mana-tiles', null, p.mana.map((c) => { const x = card(c.id); return h('span.mana-tile', { class: [c.tapped ? 'tapped' : '', x.civ.length > 1 ? 'multi' : '', mvWaitCls(c)].join(' '), style: civStyle(x), 'data-cid': x.id, 'data-k': c.k }, x.civ.length > 1 ? '多' : CIV_CHAR[x.civ[0]]); })))
+      : h('div.zone.mana-zone', { 'data-z': uid + ':mana' },
         h('div.zone-label', null, `マナ ${p.mana.length}（使用可 ${usable}）`),
         h('div.zone-cards.small', null, p.mana.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuMana(e, c, mine)) }))));
     const piles = h('div.piles', { class: mine && bt.pileControls ? 'with-controls' : '' },
-      h('div.pile.clickable', { class: fxZoneAttr(uid, 'deck').cls, style: fxZoneAttr(uid, 'deck').style, onclick: (e) => (pick ? null : mine ? menuDeck(e) : menuOppDeck(e, uid)) }, h('b', null, p.deck.length), h('span', null, '山札')),
-      h('div.pile.clickable', { class: fxZoneAttr(uid, 'grave').cls, style: fxZoneAttr(uid, 'grave').style, onclick: () => { bt.modal = { kind: 'grave', uid }; render(); } }, h('b', null, p.grave.length), h('span', null, '墓地'),
+      h('div.pile.clickable', { 'data-z': uid + ':deck', class: fxZoneAttr(uid, 'deck').cls, style: fxZoneAttr(uid, 'deck').style, onclick: (e) => (pick ? null : mine ? menuDeck(e) : menuOppDeck(e, uid)) }, h('b', null, p.deck.length), h('span', null, '山札')),
+      h('div.pile.clickable', { 'data-z': uid + ':grave', class: fxZoneAttr(uid, 'grave').cls, style: fxZoneAttr(uid, 'grave').style, onclick: () => { bt.modal = { kind: 'grave', uid }; render(); } }, h('b', null, p.grave.length), h('span', null, '墓地'),
         p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null),
       mine ? bt.pileControls : null);
     // 手札：いまのマナで使えるカードの縁を光らせる（自分のターン中だけ）。使えないカードは通常表示
@@ -3362,11 +3519,11 @@
       return R.payCost(s, x, me) <= freeMana.length && x.civ.every((cv) => freeCivs.has(cv)) && !R.playLock(s, x, me, as);
     };
     const hand = mine
-      ? h('div.zone.hand-zone', { class: (duel ? 'fit ' : '') + fxZoneAttr(uid, 'hand').cls, style: fxZoneAttr(uid, 'hand').style }, h('div.zone-label', null, `手札 ${p.hand.length}`, h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuMyHandAll(e) }, '手札全体の操作')),
+      ? h('div.zone.hand-zone', { 'data-z': uid + ':hand', class: (duel ? 'fit ' : '') + fxZoneAttr(uid, 'hand').cls, style: fxZoneAttr(uid, 'hand').style }, h('div.zone-label', null, `手札 ${p.hand.length}`, h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuMyHandAll(e) }, '手札全体の操作')),
         h('div.zone-cards', null, p.hand.map((c) => bcard(c, { playable: playable(c), onclick: (e) => (pick ? null : menuHand(e, c)) }))))
-      : h('div.zone.hand-zone.opp.clickable', { class: (duel ? 'fit ' : '') + fxZoneAttr(uid, 'hand').cls, style: fxZoneAttr(uid, 'hand').style, onclick: (e) => (pick ? null : menuOppHand(e, uid)), title: '押すと相手の手札への操作（捨てさせる・見る）' }, h('div.zone-label', null, `手札 ${p.hand.length}`),
+      : h('div.zone.hand-zone.opp.clickable', { 'data-z': uid + ':hand', class: (duel ? 'fit ' : '') + fxZoneAttr(uid, 'hand').cls, style: fxZoneAttr(uid, 'hand').style, onclick: (e) => (pick ? null : menuOppHand(e, uid)), title: '押すと相手の手札への操作（捨てさせる・見る）' }, h('div.zone-label', null, `手札 ${p.hand.length}`),
         h('div.zone-cards.small', null, p.hand.map(() => bcard(null, { back: true }))));
-    const reveal = p.reveal.length ? h('div.zone.reveal-zone', null,
+    const reveal = p.reveal.length ? h('div.zone.reveal-zone', { 'data-z': uid + ':reveal' },
       h('div.zone-label', null, `公開中 ${p.reveal.length}枚（表向き）`, mine ? h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuRevealAll(e) }, 'すべてまとめて移動') : null),
       h('div.zone-cards', null, p.reveal.map((c) => bcard(c, { onclick: mine ? (e) => (pick ? null : menuReveal(e, c)) : null })))) : null;
     const chips = [p.unowned ? h('span.chip.warn', null, '未所持カードを含む') : null,
