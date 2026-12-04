@@ -419,6 +419,10 @@
   function playLock(s, info, uid, as) {
     if (!info) return null;
     const isSpell = info.type === '呪文', isCreature = info.type.includes('クリーチャー');
+    if (as === 'cast' && isSpell && has(info, /^相手のシールドが自分のより多ければ、この呪文を唱えることができる/)) {
+      const opp = s.order.find((u) => u !== uid);
+      if (!(opp && s.players[opp].shield.length > s.players[uid].shield.length)) return '相手のシールドが自分より多い時だけ唱えられます';
+    }
     if (as === 'summon' && isCreature && has(info, /^呪文を唱えたターンのみ、このクリーチャーを召喚(?:できる|することができる)/) && !((s.castThisTurn || {})[uid])) return 'このクリーチャーは、呪文を唱えたターンにだけ召喚できます';
     for (const u of s.order) for (const src of s.players[u].battle) {
       const si = s.infoOf(src.id);
@@ -918,6 +922,9 @@
   function destroyReplace(s, c, uid, destroy) {
     const tm = tmpOf(s, c);
     if (destroy && tm && tm.toHand) return { to: 'hand', shuffle: false, by: tm.toHand };
+    // 不死身の果実（破壊される時）・ライフ・チャージャー（バトルゾーンから墓地に置かれる時）：このターン、かわりにマナゾーンへ
+    const pf = (s.playerFx || []).find((x) => x.uid === uid && x.until >= s.turn && (x.kind === 'graveToMana' || (destroy && x.kind === 'destroyToMana')));
+    if (pf && (s.infoOf(c.id) || { type: '' }).type.includes('クリーチャー')) return { to: 'mana', shuffle: false, by: pf.src ? s.nameOf(pf.src) : 'このターンの効果' };
     const srcs = [[c, /^このクリーチャーが(破壊される|バトルゾーンから自分の墓地に置かれる)(?:時|とき)、墓地に置くかわりに(.+)$/], ...c.gears.map((g) => [g, /^これをクロスしたクリーチャーが(破壊される)(?:時|とき)、墓地に置くかわりに(.+)$/])];
     for (const [src, re] of srcs) {
       const info = s.infoOf(src.id);
@@ -1138,8 +1145,9 @@
     switch (a.t) {
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
-        if (!['protect', 'noCharge', 'discount'].includes(a.kind) || !s.players[a.target]) return false;
+        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana'].includes(a.kind) || !s.players[a.target]) return false;
         const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)) };
+        if (x.kind === 'destroyToMana' || x.kind === 'graveToMana') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーが${x.kind === 'destroyToMana' ? '破壊される' : 'バトルゾーンから墓地に置かれる'}時、墓地のかわりにマナゾーンに置く`); return true; }
         if (x.kind === 'discount') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、次に召喚するクリーチャー1体のコストを${x.n}少なくする`); return true; }
         (s.playerFx ||= []).push(x);
         const who = s.players[x.uid].name;

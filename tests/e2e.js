@@ -102,10 +102,17 @@ function serve() {
     await P.click('#modal button.btn.primary:has-text("付ける")'); await P.waitForTimeout(250);
     check(await O.locator('.side.opp .battle-zone .bcard .tmp-on').count() === 1 && (await P.textContent('.side.me .battle-zone .bcard .bc-bottom')) !== pw0, '一時効果を付けるとパワーが変わり、相手の画面にも印が出る');
     // ターンの終わりの処理：エグゼドライブ（自分のターンの終わりに手札に戻す）
+    // シャッフル次第で手札にあることもある（4枚とも山札にないとき）
     await menu(P, '.side.me .pile >> nth=0', '山札をすべて見る');
-    await P.click('.pile-list .deck-row:has-text("襲撃者エグゼドライブ") >> nth=0'); await P.waitForSelector('#bmenu');
-    await P.click('#bmenu button:has-text("バトルへ")'); await P.waitForTimeout(150);
-    await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(300);
+    if (await P.locator('.pile-list .deck-row:has-text("襲撃者エグゼドライブ")').count()) {
+      await P.click('.pile-list .deck-row:has-text("襲撃者エグゼドライブ") >> nth=0'); await P.waitForSelector('#bmenu');
+      await P.click('#bmenu button:has-text("バトルへ")'); await P.waitForTimeout(150);
+      await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(300);
+    } else {
+      await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(150);
+      await menu(P, '.side.me .hand-zone .bcard:has-text("襲撃者エグゼドライブ")', '召喚する');
+      await P.click('#modal button:has-text("コストを支払わずに")'); await P.waitForTimeout(300);
+    }
     check((await P.textContent('.turnend-note')).includes('エグゼドライブ'), 'ターンの終わりに処理するものがターン終了ボタンの近くに出る');
     await P.click('button:has-text("ターン終了")'); await P.waitForTimeout(200);
     check((await P.textContent('#modal')).includes('マナチャージをしていません'), 'ターン終了の前に、マナチャージしていないことを確認する');
@@ -148,7 +155,7 @@ function serve() {
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
 
     // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
-    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-16-049': 4, 'DM-09-009': 4, 'DM-07-045': 4, 'DM-06-087': 4, 'DM-12-017': 4 };
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-04-030': 4, 'DM-09-009': 4, 'DM-07-045': 4, 'DM-06-087': 4, 'DM-12-017': 4 };
     for (const pg of [A, B]) {
       await pg.evaluate((cards) => {
         const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
@@ -222,6 +229,22 @@ function serve() {
     check(await P2.locator('.side.me .battle-zone .bcard:has-text("アクア・エージェント")').count() === 0 && await P2.locator('.side.me .hand-zone .bcard').count() === handN + 1,
       '破壊される時に選んで、墓地に置くかわりに手札に戻せる');
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '置き換えの後も2人の盤面が一致');
+
+    // ---- 呪文（エンジェル・ソング：光以外のクリーチャーをすべてタップ） ----
+    await putOut('アクア・ソルジャー');
+    check(await P2.locator('.side.me .battle-zone .bcard:has-text("アクア・ソルジャー"):not(.tapped)').count() === 1, '（呪文の前）アンタップの光以外のクリーチャーがいる');
+    check(!(await P2.isVisible('#modal.on')), '答えた置き換えをもう一度聞かない');
+    if (!(await P2.locator('.side.me .hand-zone .bcard:has-text("エンジェル・ソング")').count())) {
+      await menu(P2, '.side.me .pile >> nth=0', '山札をすべて見る');
+      await P2.click('.pile-list .deck-row:has-text("エンジェル・ソング") >> nth=0'); await P2.waitForSelector('#bmenu');
+      await P2.click('#bmenu button:has-text("手札へ")'); await P2.waitForTimeout(150);
+      await P2.click('#modal button.btn.primary:has-text("閉じる")'); await P2.waitForTimeout(200);
+    }
+    await P2.click('.side.me .hand-zone .bcard:has-text("エンジェル・ソング") >> nth=0'); await P2.waitForSelector('#bmenu');
+    await P2.click('#bmenu button:has-text("呪文を唱える")'); await P2.click('#modal button:has-text("コストを支払わずに")'); await P2.waitForTimeout(800);
+    const bzNow = await P2.$$eval('.side .battle-zone .bcard', (els) => els.map((e) => ({ name: e.textContent, tapped: e.classList.contains('tapped') })));
+    check(bzNow.filter((x) => !/予言者ジェス/.test(x.name)).every((x) => x.tapped) && bzNow.some((x) => /予言者ジェス/.test(x.name) && !x.tapped),
+      '呪文の自動処理：エンジェル・ソングで光以外のクリーチャーがすべてタップされ、光のクリーチャーはそのまま');
   } catch (e) {
     console.error(e); failures++;
   }

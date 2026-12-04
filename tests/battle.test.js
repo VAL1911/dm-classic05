@@ -802,3 +802,29 @@ test('破壊される時、手札に戻してもよい（アクア・エージ�
   s = r.add(r.P, 'replaceDestroy', { offer: o.id, opt: 0, cost: d.k });
   assert.strictEqual(B.find(s, bz).zone, 'battle'); assert.strictEqual(B.find(s, d.k).zone, 'grave');
 });
+
+test('不死身の果実・ライフ・チャージャー：このターン、自分のクリーチャーは墓地のかわりにマナゾーンへ', () => {
+  const r = stRoom(ST2);
+  const a = r.put(r.P, '青銅の鎧'), b = r.put(r.P, '汽車男'), o = r.put(r.O, 'トリック・クラッカー');
+  r.add(r.P, 'playerFx', { kind: 'destroyToMana', target: r.P, until: r.S().turn });
+  let s = r.add(r.O, 'move', { k: a, to: 'grave', as: 'destroy' });
+  assert.strictEqual(B.find(s, a).zone, 'mana', '破壊はマナへ');
+  s = r.add(r.P, 'move', { k: b, to: 'grave' });
+  assert.strictEqual(B.find(s, b).zone, 'grave', '不死身の果実は破壊のときだけ');
+  s = r.add(r.P, 'move', { k: o, to: 'grave', as: 'destroy' });
+  assert.strictEqual(B.find(s, o).zone, 'grave', '相手のクリーチャーには効かない');
+  r.add(r.P, 'playerFx', { kind: 'graveToMana', target: r.P, until: r.S().turn });
+  const c = r.put(r.P, 'ボルシャック・ドラゴン');
+  s = r.add(r.P, 'move', { k: c, to: 'grave' });
+  assert.strictEqual(B.find(s, c).zone, 'mana', 'ライフ・チャージャーは破壊でなくてもマナへ');
+  r.add(r.P, 'end'); const d = r.put(r.O, 'ボルシャック・ドラゴン');
+  s = r.add(r.P, 'move', { k: d, to: 'grave', as: 'destroy' });
+  assert.strictEqual(B.find(s, d).zone, 'grave', 'ターンが変わると効かない');
+});
+test('憎悪と怒りの獄門：相手のシールドが自分より多い時だけ唱えられる', () => {
+  const r = stRoom(ST2);
+  const info = byName('憎悪と怒りの獄門');
+  assert.ok(B.rules.playLock(r.S(), info, r.P, 'cast'), '同じ枚数なら唱えられない');
+  r.add(r.P, 'move', { k: r.S().players[r.P].shield[0].k, to: 'hand' });
+  assert.strictEqual(B.rules.playLock(r.S(), info, r.P, 'cast'), null);
+});

@@ -1149,9 +1149,10 @@
   /** 自分のクリーチャーの破壊に「かわりに〜してもよい」（セイバーなど）が使えるとき、使うか聞く */
   async function maybeOffer() {
     const s = bt.state, me = bt.net.uid;
-    const o = s && (s.offers || []).find((x) => x.uid === me);
+    const done = (bt.offerDone ||= new Set()); // 答えた申し出（盤面に反映されるまでの間に、もう一度聞かないように）
+    const o = s && (s.offers || []).find((x) => x.uid === me && !done.has(x.id));
     if (!o || bt.offerAsking === o.id || bt.effBusy || $('#modal').classList.contains('on')) return;
-    bt.offerAsking = o.id;
+    bt.offerAsking = o.id; done.add(o.id);
     try {
       const nm = card(o.snap.id).name;
       const v = await askChoice(`「${nm}」が破壊されます。かわりの処理を使いますか？`, [['no', '使わない'], ...o.opts.map((x, i) => [i, x.label, true])]);
@@ -2078,6 +2079,59 @@
     if (!m || /そうした|そうしなければ|しかいない|それ以下の|それが|そのカードが|選んだ|そのクリーチャー/.test(m[1])) return null;
     return { cond: m[1], body: text.replace(m[1] + '、', '') };
   }
+  // ---------- 行ごとの処理（決まった言い回しの呪文など） ----------
+  /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面 */
+  const SPECIALS = [
+    [/^バトルゾーンにある、光以外のクリーチャーをすべてタップする/, '光以外のクリーチャーをすべてタップ', () => tapAllWhere((c) => !card(c.id).civ.includes('光'))],
+    [/^バトルゾーンにある、「ブロッカー」以外のクリーチャーをすべてタップする/, '「ブロッカー」以外のクリーチャーをすべてタップ', () => tapAllWhere((c) => !R.blocker(bt.state, c))],
+    [/^このターン、バトルゾーンにある自分の光のクリーチャー1体につき、バトルゾーンにある自分のクリーチャーすべてのパワーはそれぞれ\+1000される/, '自分の光のクリーチャー1体につき、自分のクリーチャーすべてのパワー+1000（このターン）', (src) => {
+      const mine = myCreatures(), n = mine.filter((c) => card(c.id).civ.includes('光')).length;
+      if (n && mine.length) send({ t: 'buff', k: mine[0].k, more: mine.slice(1).map((c) => c.k), power: 1000 * n, ...srcOf(src) }); }],
+    [/^このターンの攻撃中、バトルゾーンにある自分のクリーチャーすべてのパワーは、自分のマナゾーンにある闇のカード1枚につき\+1000される/, '自分のマナゾーンの闇のカード1枚につき、攻撃中の自分のクリーチャーすべてのパワー+1000（このターン）', (src) => {
+      const mine = myCreatures(), n = bt.state.players[bt.net.uid].mana.filter((m) => card(m.id).civ.includes('闇')).length;
+      if (n && mine.length) send({ t: 'buff', k: mine[0].k, more: mine.slice(1).map((c) => c.k), atk: 1000 * n, ...srcOf(src) }); }],
+    [/^自分の山札の上から3枚まで、シールド化する/, '山札の上から3枚までをシールドに加える', async () => {
+      const n = await askOption('山札の上から何枚シールドに加えますか？', [['3枚', 3], ['2枚', 2], ['1枚', 1], ['加えない', 0]]);
+      if (n === null) return false;
+      if (n > 0) send({ t: 'deckTop', to: 'shield', n });
+    }],
+    [/^クリーチャーが6体以上あれば、それらをすべて破壊する/, 'クリーチャーが6体以上あれば、すべて破壊', async () => {
+      const all = allCreatures();
+      if (all.length < 6) { toast(`クリーチャーは${all.length}体なので、何も起こりません`); return; }
+      for (const c of all) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); }
+    }],
+    [/^バトルゾーンに同じ名前のクリーチャーが2体以上あれば、それらをすべて破壊する/, '同じ名前のクリーチャーが2体以上あれば、それらをすべて破壊', async () => {
+      for (const c of sameName(allCreatures())) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); }
+    }],
+    [/^マナゾーンに同じ名前のカードが2枚以上あれば、それらをすべて持ち主の墓地に置く/, 'マナゾーンに同じ名前のカードが2枚以上あれば、それらをすべて墓地へ', async () => {
+      // 同じ名前はそれぞれのマナゾーンの中で数える
+      for (const u of bt.state.order) for (const c of sameName(bt.state.players[u].mana)) { mv(c.k, 'grave'); await sleep(60); }
+    }],
+    [/^このターン、自分のクリーチャーが破壊される時、墓地に置くかわりに自分のマナゾーンに置く/, 'このターン、自分のクリーチャーが破壊される時、墓地のかわりにマナゾーンへ', (src) => {
+      send({ t: 'playerFx', kind: 'destroyToMana', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
+    [/^このターン、自分のクリーチャーがバトルゾーンから自分の墓地に置かれるとき、墓地に置くかわりに自分のマナゾーンに置く/, 'このターン、自分のクリーチャーがバトルゾーンから墓地に置かれる時、かわりにマナゾーンへ', (src) => {
+      send({ t: 'playerFx', kind: 'graveToMana', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
+    [/^この呪文を唱えた後、墓地に置くかわりにタップして自分のマナゾーンに置く/, 'この呪文をタップしてマナゾーンへ', (src) => {
+      const f = src.k && DMBattle.find(bt.state, src.k);
+      if (f && f.zone === 'grave') mv(src.k, 'mana', { tapped: true }); }],
+    // 唱える条件（満たしていなければ、唱える時に止める）
+    [/^相手のシールドが自分のより多ければ、この呪文を唱えることができる/, '（唱える条件：相手のシールドが自分より多い）', () => {}],
+  ];
+  const specialOf = (text) => SPECIALS.find(([re]) => re.test(text));
+  function specialPlan(text, src) {
+    const sp = specialOf(text);
+    if (!sp) return null;
+    return { desc: sp[1], auto: true, run: async () => (await sp[2](src)) !== false };
+  }
+  const srcOf = (src) => { const f = src && src.k && DMBattle.find(bt.state, src.k); return f ? { src: f.card.id } : {}; };
+  const myCreatures = () => bt.state.players[bt.net.uid].battle.filter((c) => R.isCreature(card(c.id)));
+  const allCreatures = () => bt.state.order.flatMap((u) => bt.state.players[u].battle.filter((c) => R.isCreature(card(c.id))));
+  /** 同じ名前のものが2つ以上あるカード */
+  const sameName = (list) => { const n = {}; for (const c of list) n[card(c.id).name] = (n[card(c.id).name] || 0) + 1; return list.filter((c) => n[card(c.id).name] >= 2); };
+  async function tapAllWhere(pred) {
+    for (const c of allCreatures()) if (!c.tapped && pred(c)) { send({ t: 'tap', k: c.k, v: true }); await sleep(40); }
+  }
+
   /** 「〜てもよい。そうした場合、〜」のコストになる効果。手札を捨てる・マナを墓地へ・自分のクリーチャーを墓地へ */
   const COST_TYPES = ['selfDiscard', 'manaToGrave', 'toGrave'];
   /** コストの行は、コスト（「そうした」より前）の効果を最初の手順にする */
@@ -2149,6 +2203,7 @@
     return plan;
   }
   function effectPlan0(e, text, src) {
+    if (e.type === 'special') return specialPlan(text, src);
     if (e.type === 'schedule') return delayPlan(e.text, text, src);
     // 相手が選ぶ効果は、行の中でまとめて処理する
     if (e.type === 'ask') return askPlan(text, src);
@@ -2359,7 +2414,7 @@
       const d = splitDelayed(l.text);
       if (!d) return l;
       return { ...DMEffects.classifyLine(d.imm, c), text: d.imm, orig: l.orig || l.text, timing: l.timing, prefix: l.prefix, delayed: d.delayed };
-    }).map((l) => (l && l.kind === 'ability' ? costFirst(l, c) : l)).filter((l) => l && l.kind === 'ability' && active(l) && (!parseBuff(l.text) || buffCondOK(l.text)) && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
+    }).map((l) => (l && l.kind === 'ability' ? (specialOf(l.text) ? { ...l, effects: [{ type: 'special' }] } : costFirst(l, c)) : l)).filter((l) => l && l.kind === 'ability' && active(l) && (!parseBuff(l.text) || buffCondOK(l.text)) && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
     // 一時効果の行：条件がなく、ほかの効果も自動処理できるもの
     const plannable = (l) => l.effects.every((e) => effectPlan(e, l.text, { k: srcK }));
     // コストは「手札を捨てる」「マナを墓地に置く」、効果はこのクリーチャーの一時効果（フレムトロプス、アトミック・ギガント）
@@ -2371,7 +2426,7 @@
     const noUntapLine = (l) => /相手は次の自分自身のターンのはじめに、そのクリーチャーをアンタップできない/.test(l.text);
     const forceLine = (l) => l.effects.length > 0 && l.effects.every((e) => e.type === 'mustAttack') && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
-    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && (noUntapLine(l) || !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text)) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l) || fxLine(l) || askLine(l))) : [];
+    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && (noUntapLine(l) || !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text)) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l) || fxLine(l) || askLine(l) || !!specialOf(l.text))) : [];
     for (const l0 of auto) {
       // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
       let l = askLine(l0) ? { ...l0, effects: [{ type: 'ask' }] }
