@@ -1203,6 +1203,9 @@ body.duel .app > p.note{display:none}
   function playLock(s, info, uid, as) {
     if (!info) return null;
     const isSpell = info.type === '呪文', isCreature = info.type.includes('クリーチャー');
+    // 魔流毒：自分の闇のクリーチャーがいなければ唱えられない（破壊はコストとして唱えた後に選ぶ）
+    if (as === 'cast' && isSpell && has(info, /^自分の闇のクリーチャーを1体破壊しなければ、この呪文を唱えることはできない/)
+      && !s.players[uid].battle.some((b) => { const bi = s.infoOf(b.id); return bi && bi.type.includes('クリーチャー') && bi.civ.includes('闇'); })) return '自分の闇のクリーチャーがいないので唱えられません';
     if (as === 'cast' && isSpell && has(info, /^相手のシールドが自分のより多ければ、この呪文を唱えることができる/)) {
       const opp = s.order.find((u) => u !== uid);
       if (!(opp && s.players[opp].shield.length > s.players[uid].shield.length)) return '相手のシールドが自分より多い時だけ唱えられます';
@@ -4735,7 +4738,7 @@ body.duel .app > p.note{display:none}
     return { cond: m[1], body: text.replace(m[1] + '、', '') };
   }
   // ---------- 行ごとの処理（決まった言い回しの呪文など） ----------
-  /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面 */
+  /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面。「〜てもよい」の部分は処理の中で聞く（行全体の「使いますか？」は出さない） */
   const SPECIALS = [
     [/^バトルゾーンにある、光以外のクリーチャーをすべてタップする/, '光以外のクリーチャーをすべてタップ', () => tapAllWhere((c) => !card(c.id).civ.includes('光'))],
     [/^バトルゾーンにある、「ブロッカー」以外のクリーチャーをすべてタップする/, '「ブロッカー」以外のクリーチャーをすべてタップ', () => tapAllWhere((c) => !R.blocker(bt.state, c))],
@@ -4769,6 +4772,74 @@ body.duel .app > p.note{display:none}
     [/^この呪文を唱えた後、墓地に置くかわりにタップして自分のマナゾーンに置く/, 'この呪文をタップしてマナゾーンへ', (src) => {
       const f = src.k && DMBattle.find(bt.state, src.k);
       if (f && f.zone === 'grave') mv(src.k, 'mana', { tapped: true }); }],
+    // ---- メタモーフ（MM）：元の効果のかわりに ----
+    [/^(?:MM\s*[−\-ー]\s*)?自分の山札の上から、1枚のかわりに、3枚をマナゾーンに置く/, '山札の上から3枚をマナゾーンへ（MM）', () => { send({ t: 'deckTop', to: 'mana', n: 3 }); }],
+    [/^(?:MM\s*[−\-ー]\s*)?バトルゾーンにある相手のクリーチャーを、1体のかわりにすべてタップする/, '相手のクリーチャーをすべてタップ（MM）', () => tapAllWhere((c) => DMBattle.find(bt.state, c.k).p !== bt.net.uid)],
+    [/^(?:MM\s*[−\-ー]\s*)?パワー2000以下のクリーチャーのかわりに、相手のパワー6000以下のクリーチャーを1体破壊する/, '相手のパワー6000以下のクリーチャーを1体破壊（MM）', async () => {
+      const ks = await pickCreatures('破壊する相手のパワー6000以下のクリーチャーを選んでください', (c, u) => u !== bt.net.uid && R.power(bt.state, c) <= 6000, 1, 1);
+      if (!ks) return false; for (const k of ks) mv(k, 'grave', { as: 'destroy' }); }],
+    [/^(?:MM\s*[−\-ー]\s*)?バトルゾーンにある相手のクロスギアを、1枚のかわりに2枚まで選び、持ち主の墓地に置く/, '相手のクロスギアを2枚まで墓地へ（MM）', async () => {
+      const cs = oppGears();
+      if (!cs.length) { toast('相手のクロスギアがありません'); return; }
+      const ks = await askPick('墓地に置く相手のクロスギアを選んでください（2枚まで）', cs, 0, 2); if (!ks) return false;
+      for (const k of ks) { mv(k, 'grave'); await sleep(60); } }],
+    [/^(?:MM\s*[−\-ー]\s*)?相手の手札を相手自身が選んで捨てるかわりに、自分が相手の手札を見て1枚選び、捨てさせる/, '相手の手札を見て1枚選び、捨てさせる（MM）', async () => {
+      const opp = bt.state.order.find((u) => u !== bt.net.uid), hand = bt.state.players[opp].hand;
+      if (!hand.length) { toast('相手の手札がありません'); return; }
+      const ks = await askPick('捨てさせる相手の手札を1枚選んでください', hand.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'hand', label: '相手の手札' })), 1, 1); if (!ks) return false;
+      mv(ks[0], 'grave'); }],
+    // ---- 「それが〜であれば」 ----
+    [/^バトルゾーンにある相手のクリーチャーを1体選び、タップする。それがドラゴンであれば、自分の山札の上から1枚目を裏向きのまま自分のシールドに加える/, '相手のクリーチャーを1体タップ。ドラゴンなら山札の上から1枚をシールドへ', async () => {
+      const ks = await pickCreatures('タップする相手のクリーチャーを選んでください', (c, u) => u !== bt.net.uid, 1, 1);
+      if (!ks) return false; if (!ks.length) return;
+      const f = DMBattle.find(bt.state, ks[0]); send({ t: 'tap', k: ks[0], v: true });
+      if (isDragon(f.card)) { await sleep(60); send({ t: 'deckTop', to: 'shield', n: 1 }); } }],
+    [/^バトルゾーンにあるクリーチャーを1体選び、持ち主の手札に戻す。それがドラゴンであれば、カードを1枚引いてもよい/, 'クリーチャーを1体手札に戻す。ドラゴンなら1枚引いてもよい', async () => {
+      const ks = await pickCreatures('手札に戻すクリーチャーを選んでください', () => true, 1, 1);
+      if (!ks) return false; if (!ks.length) return;
+      const f = DMBattle.find(bt.state, ks[0]), dragon = isDragon(f.card); mv(ks[0], 'hand');
+      if (dragon && await askConfirm('ドラゴンを手札に戻しました。カードを1枚引きますか？', '引く', '引かない')) send({ t: 'draw', n: 1 }); }],
+    [/^バトルゾーンにある相手のクロスギアを1枚選び、持ち主の墓地に置く。その後、選んだクロスギアをクロスしていたクリーチャーのパワーが2000以下なら、そのクリーチャーも破壊する/, '相手のクロスギアを1枚墓地へ。クロスしていたクリーチャーのパワーが2000以下なら破壊', async () => {
+      const cs = oppGears();
+      if (!cs.length) { toast('相手のクロスギアがありません'); return; }
+      const ks = cs.length === 1 ? [cs[0].k] : await askPick('墓地に置く相手のクロスギアを選んでください', cs, 1, 1); if (!ks) return false;
+      const f = DMBattle.find(bt.state, ks[0]), host = f.parent && f.parent.k ? DMBattle.find(bt.state, f.parent.k) : null;
+      const kill = host && R.power(bt.state, host.card) <= 2000; mv(ks[0], 'grave');
+      if (kill) { await sleep(80); mv(host.card.k, 'grave', { as: 'destroy' }); } }],
+    [/^自分の山札の上から1枚目を自分の墓地に置く。そのカードがクリーチャーであれば、パワーがそのクリーチャーより小さい相手のクリーチャーを1体破壊する。そのカードがクロスギアであれば、それをバトルゾーンに出してもよい/, '山札の上から1枚を墓地へ。クリーチャーならそれより小さいパワーの相手を1体破壊、クロスギアなら出してもよい', async () => {
+      const me = bt.net.uid, top = bt.state.players[me].deck[0];
+      if (!top) { toast('山札がありません'); return; }
+      const info = card(top.id); send({ t: 'deckTop', to: 'grave', n: 1 }); await sleep(120);
+      if (info.type.includes('クリーチャー')) {
+        const pw = parseInt(info.power || '0', 10) || 0;
+        const ks = await pickCreatures(`破壊する、パワーが${pw}より小さい相手のクリーチャーを選んでください（「${info.name}」）`, (c, u) => u !== me && R.power(bt.state, c) < pw, 1, 1);
+        if (ks) for (const k of ks) mv(k, 'grave', { as: 'destroy' });
+      } else if (info.type === 'クロスギア' && await askConfirm(`「${info.name}」をバトルゾーンに出しますか？`, '出す', '出さない')) mv(top.k, 'battle');
+    }],
+    // ---- そのほか ----
+    [/^自分の山札を見る。その中から自然以外のカードを1枚選び、自分のマナゾーンに置いてもよい。その後、山札をシャッフルする/, '山札から自然以外のカードを1枚マナゾーンへ（その後シャッフル）', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].deck.filter((x) => !card(x.id).civ.includes('自然')).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札' }));
+      const ks = cs.length ? await askPick('マナゾーンに置く自然以外のカードを選んでください（置かなくてもよい）', cs, 0, 1) : [];
+      if (!ks) return false; for (const k of ks) mv(k, 'mana');
+      await sleep(80); send({ t: 'shuffle' }); }],
+    [/^光の「ブロッカー」を持つ進化ではないクリーチャーを2体まで、自分の手札から出す/, '手札から光の「ブロッカー」を持つ進化ではないクリーチャーを2体まで出す', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].hand.filter((x) => { const i = card(x.id); return R.isCreature(i) && !i.type.includes('進化') && i.civ.includes('光') && i.text.some((t) => /^ブロッカー/.test(t)); }).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+      if (!cs.length) { toast('手札に出せるクリーチャーがありません'); return; }
+      const ks = await askPick('バトルゾーンに出すクリーチャーを選んでください（2体まで）', cs, 0, 2); if (!ks) return false;
+      for (const k of ks) { mv(k, 'battle'); await sleep(80); } }],
+    [/^自分の闇のクリーチャーを1体破壊しなければ、この呪文を唱えることはできない/, '（唱えるためのコスト）自分の闇のクリーチャーを1体破壊', async () => {
+      const ks = await pickCreatures('破壊する自分の闇のクリーチャーを選んでください（この呪文のコスト）', (c, u) => u === bt.net.uid && card(c.id).civ.includes('闇'), 1, 1);
+      if (!ks) return false; for (const k of ks) mv(k, 'grave', { as: 'destroy' }); }],
+    [/^自分の手札から好きな枚数を選び、自分の墓地に置く。その後、その枚数と同じ数の自分のクリーチャーをバトルゾーンから選ぶ。このターン、選ばれたクリーチャーは「W・ブレイカー」を得る/, '手札を好きな枚数墓地へ。同じ数の自分のクリーチャーがW・ブレイカーを得る（このターン）', async (src) => {
+      const me = bt.net.uid, mine = myCreatures(), hand = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+      const max = Math.min(hand.length, mine.length);
+      if (!max) { toast('手札かクリーチャーがありません'); return; }
+      const ds = await askPick(`墓地に置く手札を選んでください（${max}枚まで。同じ数のクリーチャーがW・ブレイカーを得ます）`, hand, 0, max); if (!ds) return false;
+      if (!ds.length) return;
+      for (const k of ds) { mv(k, 'grave'); await sleep(50); }
+      const cs = mine.map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'battle', label: 'バトルゾーン' }));
+      const ks = cs.length <= ds.length ? cs.map((c) => c.k) : await askPick(`「W・ブレイカー」を得るクリーチャーを${ds.length}体選んでください`, cs, ds.length, ds.length);
+      if (ks && ks.length) send({ t: 'buff', k: ks[0], more: ks.slice(1), kws: ['W・ブレイカー'], ...srcOf(src) }); }],
     // 唱える条件（満たしていなければ、唱える時に止める）
     [/^相手のシールドが自分のより多ければ、この呪文を唱えることができる/, '（唱える条件：相手のシールドが自分より多い）', () => {}],
   ];
@@ -4778,6 +4849,15 @@ body.duel .app > p.note{display:none}
     if (!sp) return null;
     return { desc: sp[1], auto: true, run: async () => (await sp[2](src)) !== false };
   }
+  const isDragon = (c) => card(c.id).races.some((r) => r.includes('ドラゴン'));
+  /** バトルゾーンのクリーチャーから選ぶ（pred(c, 持ち主)）。候補がなければ []、やめたら null */
+  async function pickCreatures(msg, pred, min, max) {
+    const s = bt.state, cs = s.order.flatMap((u) => s.players[u].battle.filter((c) => R.isCreature(card(c.id)) && pred(c, u)).map((c) => ({ k: c.k, id: c.id, uid: u, zone: 'battle', label: u === bt.net.uid ? '自分' : '相手' })));
+    if (!cs.length) { toast('対象になるクリーチャーがいません'); return []; }
+    return askPick(msg, cs, Math.min(min, cs.length), Math.min(max, cs.length));
+  }
+  /** 相手のクロスギア（クロスされているものも、されていないものも） */
+  const oppGears = () => { const s = bt.state, opp = s.order.find((u) => u !== bt.net.uid); return s.players[opp].battle.flatMap((b) => [...(card(b.id).type === 'クロスギア' ? [b] : []), ...(b.gears || [])]).map((g) => ({ k: g.k, id: g.id, uid: opp, zone: 'battle', label: 'クロスギア' })); };
   const srcOf = (src) => { const f = src && src.k && DMBattle.find(bt.state, src.k); return f ? { src: f.card.id } : {}; };
   const myCreatures = () => bt.state.players[bt.net.uid].battle.filter((c) => R.isCreature(card(c.id)));
   const allCreatures = () => bt.state.order.flatMap((u) => bt.state.players[u].battle.filter((c) => R.isCreature(card(c.id))));
@@ -5052,7 +5132,12 @@ body.duel .app > p.note{display:none}
     if (!c) return [];
     // WS・MM・AC・TR の能力は、条件を満たしているときだけ
     const srcCard = srcK && DMBattle.find(bt.state, srcK);
-    const active = (l) => !['WS', 'MM', 'AC', 'TR'].includes(l.prefix) || (srcCard && srcCard.zone === 'battle' && R.prefixActive(bt.state, l.prefix, srcCard.card));
+    const active = (l) => {
+      if (!['WS', 'MM', 'AC', 'TR'].includes(l.prefix)) return true;
+      // 呪文のメタモーフ：唱えた人のマナゾーンに7枚以上
+      if (c.type === '呪文') return l.prefix === 'MM' && !!owner && bt.state.players[owner].mana.length >= 7;
+      return !!(srcCard && srcCard.zone === 'battle' && R.prefixActive(bt.state, l.prefix, srcCard.card));
+    };
     const notes = [];
     const lines = DMEffects.classifyCard(c).lines.map((l) => {
       if (l.kind !== 'ability' || !l.conditional) return l;
@@ -5069,7 +5154,13 @@ body.duel .app > p.note{display:none}
       const d = splitDelayed(l.text);
       if (!d) return l;
       return { ...DMEffects.classifyLine(d.imm, c), text: d.imm, orig: l.orig || l.text, timing: l.timing, prefix: l.prefix, delayed: d.delayed };
-    }).map((l) => (l && l.kind === 'ability' ? (specialOf(l.text) ? { ...l, effects: [{ type: 'special' }] } : costFirst(l, c)) : l)).filter((l) => l && l.kind === 'ability' && active(l) && (!parseBuff(l.text) || buffCondOK(l.text)) && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
+    }).map((l) => (l && l.kind === 'ability' ? (specialOf(l.text) ? { ...l, effects: [{ type: 'special' }], optional: false } : costFirst(l, c)) : l)).map((l, i, all) => {
+      // 呪文の「MM−〜のかわりに〜」：MMの条件を満たしていれば、元の行（直前の効果の行）のかわりにMMの行だけを処理する
+      if (!l || l.kind !== 'ability' || c.type !== '呪文' || l.prefix) return l;
+      const mm = all.slice(i + 1).find((x) => x && x.kind === 'ability' && x.prefix === 'MM' && /かわりに/.test(x.text));
+      const between = mm && all.slice(i + 1, all.indexOf(mm)).some((x) => x && x.kind === 'ability' && !/^メタモーフ/.test(x.text) && x.effects.length);
+      return mm && !between && active(mm) && specialOf(mm.text) ? null : l;
+    }).filter((l) => l && l.kind === 'ability' && active(l) && (!parseBuff(l.text) || buffCondOK(l.text)) && (timing === 'spell' ? l.timing === 'spell' || !l.timing : timing === 'silentSkill' ? l.prefix === 'SS' || l.timing === 'silentSkill' : l.timing === timing));
     // 一時効果の行：条件がなく、ほかの効果も自動処理できるもの
     const plannable = (l) => l.effects.every((e) => effectPlan(e, l.text, { k: srcK }));
     // コストは「手札を捨てる」「マナを墓地に置く」、効果はこのクリーチャーの一時効果（フレムトロプス、アトミック・ギガント）

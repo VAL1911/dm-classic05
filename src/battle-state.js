@@ -419,6 +419,9 @@
   function playLock(s, info, uid, as) {
     if (!info) return null;
     const isSpell = info.type === '呪文', isCreature = info.type.includes('クリーチャー');
+    // 魔流毒：自分の闇のクリーチャーがいなければ唱えられない（破壊はコストとして唱えた後に選ぶ）
+    if (as === 'cast' && isSpell && has(info, /^自分の闇のクリーチャーを1体破壊しなければ、この呪文を唱えることはできない/)
+      && !s.players[uid].battle.some((b) => { const bi = s.infoOf(b.id); return bi && bi.type.includes('クリーチャー') && bi.civ.includes('闇'); })) return '自分の闇のクリーチャーがいないので唱えられません';
     if (as === 'cast' && isSpell && has(info, /^相手のシールドが自分のより多ければ、この呪文を唱えることができる/)) {
       const opp = s.order.find((u) => u !== uid);
       if (!(opp && s.players[opp].shield.length > s.players[uid].shield.length)) return '相手のシールドが自分より多い時だけ唱えられます';

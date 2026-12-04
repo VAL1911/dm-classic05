@@ -35,12 +35,16 @@ for (const c of cards) {
   // 誘発する行は、画面と同じ enqueueEffects で「自動の処理待ち」か「案内」かを見る
   const queued = new Map(), hinted = new Set();
   const timings = new Set(lines.map((l) => l.timing || (c.type === '呪文' ? 'spell' : null)).filter((t) => t && AUTO.has(t)));
-  for (const t of timings) {
+  // 呪文のメタモーフ（MM）：マナ0枚（元の効果）と7枚（MMの効果）の両方で判定する
+  const mmSpell = c.type === '呪文' && lines.some((l) => l.prefix === 'MM');
+  for (const t of timings) for (const mmMana of mmSpell ? [0, 7] : [0]) {
     bt.effQueue = [];
     // そのカードをバトルゾーンに置いた状態で判定する（WS・MM・AC・TR の判定や「このクリーチャー」の効果のため）
     bt.state.players.u.battle = c.type === '呪文' ? [] : [{ k: 'x', id: c.id, tapped: false, gears: [], under: [] }];
+    // 呪文のメタモーフ（MM）は、マナゾーンに7枚ある状態で判定する
+    bt.state.players.u.mana = Array.from({ length: mmMana }, (_, i) => ({ k: 'mm' + i, id: c.id, tapped: false, gears: [], under: [] }));
     const hints = enqueueEffects(c.id, t, 'u', c.type === '呪文' ? null : 'x');
-    bt.state.players.u.battle = [];
+    bt.state.players.u.battle = []; bt.state.players.u.mana = [];
     for (const it of bt.effQueue) {
       const k = it.line.orig || it.line.text;
       const plans = it.line.effects.map((e) => effectPlan(e, it.line.text, { k: null }));
@@ -49,6 +53,7 @@ for (const c of cards) {
     }
     for (const x of hints) hinted.add(x);
   }
+  if (mmSpell) for (const k of queued.keys()) hinted.delete(k); // どちらかの場合に自動で処理されれば自動
   for (const l of lines) {
     const t = l.timing || (c.type === '呪文' ? 'spell' : null);
     let cat, note = '';

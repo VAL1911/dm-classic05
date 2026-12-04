@@ -82,13 +82,25 @@ function serve() {
     const P = (await A.isEnabled('button:has-text("ターン終了")')) ? A : B, O = P === A ? B : A;
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '着席後、2人の盤面が一致');
     const menu = async (pg, sel, item) => { await pg.click(sel); await pg.waitForSelector('#bmenu'); await pg.click(`#bmenu button:has-text("${item}")`); await pg.waitForTimeout(150); };
+    /** 名前のカードを山札から（シャッフル次第で手札にあれば手札から）バトルゾーンか手札へ。to：'battle'|'hand' */
+    const fetchCard = async (pg, nm, to) => {
+      const inHand = pg.locator(`.side.me .hand-zone .bcard:has-text("${nm}")`);
+      if (await inHand.count()) {
+        if (to === 'hand') return;
+        await inHand.first().click(); await pg.waitForSelector('#bmenu'); await pg.click('#bmenu button:has-text("召喚する")');
+        await pg.click('#modal button:has-text("コストを支払わずに")'); await pg.waitForTimeout(300); return;
+      }
+      if (!(await pg.isVisible('.pile-list'))) await menu(pg, '.side.me .pile >> nth=0', '山札をすべて見る');
+      await pg.click(`.pile-list .deck-row:has-text("${nm}") >> nth=0`); await pg.waitForSelector('#bmenu');
+      await pg.click(`#bmenu button:has-text("${to === 'battle' ? 'バトルへ' : '手札へ'}")`); await pg.waitForTimeout(150);
+      await pg.click('#modal button.btn.primary:has-text("閉じる")'); await pg.waitForTimeout(300);
+    };
     // 召喚（コストを支払わずに）→ 次のターンに攻撃してシールドを選ぶ
     await menu(P, '.side.me .pile >> nth=0', '山札をすべて見る');
     check(await P.locator('.pile-list .deck-row button').count() === 0, '山札の一覧には操作ボタンを並べない（カードを押して選ぶ）');
     const mana0 = await P.locator('.side.me .mana-zone .mana-tile').count();
-    await P.click('.pile-list .deck-row:has-text("青銅の鎧") >> nth=0'); await P.waitForSelector('#bmenu');
-    await P.click('#bmenu button:has-text("バトルへ")'); await P.waitForTimeout(150);
-    await P.click('#modal button.btn.primary:has-text("閉じる")');
+    if (await P.locator('.side.me .hand-zone .bcard:has-text("青銅の鎧")').count()) await P.click('#modal button.btn.primary:has-text("閉じる")');
+    await fetchCard(P, '青銅の鎧', 'battle');
     const manaOK = async () => (await P.locator('.side.me .mana-zone .mana-tile').count()) === mana0 + 1;
     for (let i = 0; i < 30 && !(await manaOK()); i++) await P.waitForTimeout(100);
     check(await P.locator('.side.me .battle-zone .bcard').count() === 1, '山札からバトルゾーンへ出せる');
@@ -102,17 +114,7 @@ function serve() {
     await P.click('#modal button.btn.primary:has-text("付ける")'); await P.waitForTimeout(250);
     check(await O.locator('.side.opp .battle-zone .bcard .tmp-on').count() === 1 && (await P.textContent('.side.me .battle-zone .bcard .bc-bottom')) !== pw0, '一時効果を付けるとパワーが変わり、相手の画面にも印が出る');
     // ターンの終わりの処理：エグゼドライブ（自分のターンの終わりに手札に戻す）
-    // シャッフル次第で手札にあることもある（4枚とも山札にないとき）
-    await menu(P, '.side.me .pile >> nth=0', '山札をすべて見る');
-    if (await P.locator('.pile-list .deck-row:has-text("襲撃者エグゼドライブ")').count()) {
-      await P.click('.pile-list .deck-row:has-text("襲撃者エグゼドライブ") >> nth=0'); await P.waitForSelector('#bmenu');
-      await P.click('#bmenu button:has-text("バトルへ")'); await P.waitForTimeout(150);
-      await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(300);
-    } else {
-      await P.click('#modal button.btn.primary:has-text("閉じる")'); await P.waitForTimeout(150);
-      await menu(P, '.side.me .hand-zone .bcard:has-text("襲撃者エグゼドライブ")', '召喚する');
-      await P.click('#modal button:has-text("コストを支払わずに")'); await P.waitForTimeout(300);
-    }
+    await fetchCard(P, '襲撃者エグゼドライブ', 'battle');
     check((await P.textContent('.turnend-note')).includes('エグゼドライブ'), 'ターンの終わりに処理するものがターン終了ボタンの近くに出る');
     await P.click('button:has-text("ターン終了")'); await P.waitForTimeout(200);
     check((await P.textContent('#modal')).includes('マナチャージをしていません'), 'ターン終了の前に、マナチャージしていないことを確認する');
@@ -155,7 +157,7 @@ function serve() {
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
 
     // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
-    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-04-030': 4, 'DM-09-009': 4, 'DM-07-045': 4, 'DM-06-087': 4, 'DM-12-017': 4 };
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-04-030': 4, 'DM-08-031': 4, 'DM-07-045': 4, 'DM-06-087': 4, 'DM-12-017': 4 };
     for (const pg of [A, B]) {
       await pg.evaluate((cards) => {
         const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
@@ -171,19 +173,7 @@ function serve() {
     await pickFx(A); await A.click('button:has-text("着席する")'); await B.waitForTimeout(150); await pickFx(B); await B.click('button:has-text("着席する")'); await A.waitForTimeout(300);
     const P2 = (await A.isEnabled('button:has-text("ターン終了")')) ? A : B, O2 = P2 === A ? B : A;
     // 手札にあればコストを支払わずに召喚、なければ山札から出す
-    const putOut = async (nm) => {
-      const inHand = P2.locator(`.side.me .hand-zone .bcard:has-text("${nm}")`);
-      if (await inHand.count()) {
-        await inHand.first().click(); await P2.waitForSelector('#bmenu'); await P2.click('#bmenu button:has-text("召喚する")');
-        await P2.click('#modal button:has-text("コストを支払わずに")');
-      } else {
-        await menu(P2, '.side.me .pile >> nth=0', '山札をすべて見る');
-        await P2.click(`.pile-list .deck-row:has-text("${nm}") >> nth=0`); await P2.waitForSelector('#bmenu');
-        await P2.click('#bmenu button:has-text("バトルへ")'); await P2.waitForTimeout(150);
-        await P2.click('#modal button.btn.primary:has-text("閉じる")');
-      }
-      await P2.waitForTimeout(400);
-    };
+    const putOut = async (nm) => { await fetchCard(P2, nm, 'battle'); await P2.waitForTimeout(100); };
     await putOut('予言者ジェス');
     await putOut('独神兵ローンスピナー');
     while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
@@ -234,19 +224,26 @@ function serve() {
     await putOut('アクア・ソルジャー');
     check(await P2.locator('.side.me .battle-zone .bcard:has-text("アクア・ソルジャー"):not(.tapped)').count() === 1, '（呪文の前）アンタップの光以外のクリーチャーがいる');
     check(!(await P2.isVisible('#modal.on')), '答えた置き換えをもう一度聞かない');
-    if (!(await P2.locator('.side.me .hand-zone .bcard:has-text("エンジェル・ソング")').count())) {
-      await menu(P2, '.side.me .pile >> nth=0', '山札をすべて見る');
-      await P2.click('.pile-list .deck-row:has-text("エンジェル・ソング") >> nth=0'); await P2.waitForSelector('#bmenu');
-      await P2.click('#bmenu button:has-text("手札へ")'); await P2.waitForTimeout(150);
-      await P2.click('#modal button.btn.primary:has-text("閉じる")'); await P2.waitForTimeout(200);
-    }
+    await fetchCard(P2, 'エンジェル・ソング', 'hand');
     await P2.click('.side.me .hand-zone .bcard:has-text("エンジェル・ソング") >> nth=0'); await P2.waitForSelector('#bmenu');
     await P2.click('#bmenu button:has-text("呪文を唱える")'); await P2.click('#modal button:has-text("コストを支払わずに")'); await P2.waitForTimeout(800);
     const bzNow = await P2.$$eval('.side .battle-zone .bcard', (els) => els.map((e) => ({ name: e.textContent, tapped: e.classList.contains('tapped') })));
     check(bzNow.filter((x) => !/予言者ジェス/.test(x.name)).every((x) => x.tapped) && bzNow.some((x) => /予言者ジェス/.test(x.name) && !x.tapped),
       '呪文の自動処理：エンジェル・ソングで光以外のクリーチャーがすべてタップされ、光のクリーチャーはそのまま');
+    // ---- 呪文（ウェーブ・ランス：クリーチャーを1体選んで手札に戻す） ----
+    await fetchCard(P2, 'ウェーブ・ランス', 'hand');
+    await P2.click('.side.me .hand-zone .bcard:has-text("ウェーブ・ランス") >> nth=0'); await P2.waitForSelector('#bmenu');
+    await P2.click('#bmenu button:has-text("呪文を唱える")'); await P2.click('#modal button:has-text("コストを支払わずに")');
+    await P2.waitForTimeout(800); // 対象を選ぶ画面は自動で開く（開かなければ「実行」を押す）
+    if (!(await P2.isVisible('#modal .pay-item'))) { await P2.click('.effect-panel button:has-text("実行")'); await P2.waitForTimeout(200); }
+    await P2.waitForSelector('#modal .pay-item:has-text("アクア・ソルジャー")');
+    await P2.click('#modal .pay-item:has-text("アクア・ソルジャー")'); await P2.click('#modal button:has-text("決定")'); await P2.waitForTimeout(500);
+    check(await P2.locator('.side.me .battle-zone .bcard:has-text("アクア・ソルジャー")').count() === 0 && !(await P2.isVisible('#modal.on')),
+      '呪文の自動処理：ウェーブ・ランスで選んだクリーチャーが手札に戻る（ドラゴンでなければ引くか聞かない）');
+    check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '呪文の後も2人の盤面が一致');
   } catch (e) {
     console.error(e); failures++;
+    if (process.env.FAILSHOT) for (const [i, pg] of ctx.pages().entries()) await pg.screenshot({ path: `${process.env.FAILSHOT}-${i}.png` }).catch(() => {});
   }
   check(errors.length === 0, 'ページでエラーが出ていない' + (errors.length ? '：' + errors.join(' / ') : ''));
   await browser.close(); server.close();
