@@ -828,3 +828,50 @@ test('憎悪と怒りの獄門：相手のシールドが自分より多い時�
   r.add(r.P, 'move', { k: r.S().players[r.P].shield[0].k, to: 'hand' });
   assert.strictEqual(B.rules.playLock(r.S(), info, r.P, 'cast'), null);
 });
+
+test('G・ゼロの条件', () => {
+  const r = stRoom(['漆黒戦鬼デュランザメス', '盗掘人形モールス', 'ブラザー・リザード', 'バルケリオス・ドラゴン', 'ボルシャック・ドラゴン', '銀河の守護者グラン・シリス', 'スカイ・ジェット', '青銅の鎧', '汽車男', 'マッド・ギター']);
+  const g = (n) => B.rules.gZero(r.S(), byName(n), r.P);
+  assert.strictEqual(g('ブラザー・リザード'), false);
+  r.put(r.O, 'ブラザー・リザード');
+  assert.strictEqual(g('ブラザー・リザード'), true, '相手のバトルゾーンでも数える');
+  assert.strictEqual(g('バルケリオス・ドラゴン'), false);
+  r.put(r.P, 'ボルシャック・ドラゴン'); r.put(r.O, 'ボルシャック・ドラゴン');
+  assert.strictEqual(g('バルケリオス・ドラゴン'), true, 'アーマード・ドラゴンが2体');
+  assert.strictEqual(g('銀河の守護者グラン・シリス'), false);
+  const gear = r.put(r.P, 'スカイ・ジェット'), host = r.put(r.P, '青銅の鎧');
+  r.add(r.P, 'cross', { k: gear, onto: host });
+  assert.strictEqual(g('銀河の守護者グラン・シリス'), true);
+  assert.strictEqual(g('盗掘人形モールス'), false);
+  assert.strictEqual(g('マッド・ギター'), false);
+  r.put(r.O, '漆黒戦鬼デュランザメス');
+  assert.strictEqual(g('マッド・ギター'), true, 'デーモン・コマンド・クリーチャーがあれば');
+  assert.strictEqual(g('青銅の鎧'), null, 'G・ゼロでないカード');
+});
+
+const ET = ['光器ドミニカ', '聖霊王エルフェウス', '緊縛の影バインド・シャドウ', '停滞の影タイム・トリッパー', '邪獄ギリアム', '青銅の鎧', '汽車男', 'ボルシャック・ドラゴン', 'デーモン・ハンド', 'アクア・ソルジャー'];
+test('タップして出る（ドミニカ・エルフェウス・バインド・シャドウ）', () => {
+  const r = stRoom(ET);
+  const tapped = (k) => B.find(r.S(), k).card.tapped;
+  assert.ok(tapped(r.put(r.P, '光器ドミニカ')), 'ドミニカは自分自身がタップして出る');
+  assert.ok(!tapped(r.put(r.O, '青銅の鎧')), '何もなければアンタップで出る');
+  r.put(r.P, '聖霊王エルフェウス');
+  assert.ok(tapped(r.put(r.O, '青銅の鎧')), 'エルフェウス：相手クリーチャーはタップして出る');
+  assert.ok(!tapped(r.put(r.P, '青銅の鎧')), 'エルフェウス：自分のクリーチャーはそのまま');
+  r.put(r.O, '緊縛の影バインド・シャドウ');
+  assert.ok(tapped(r.put(r.P, '汽車男')), 'バインド・シャドウ：闇のクリーチャーはタップして出る（持ち主を問わない）');
+});
+test('タイム・トリッパー：相手はマナをタップして置く', () => {
+  const r = stRoom(ET);
+  r.put(r.O, '停滞の影タイム・トリッパー');
+  const h = r.S().players[r.P].hand.find((x) => byId[x.id].civ.length === 1);
+  const s = r.add(r.P, 'charge', { k: h.k });
+  assert.ok(B.find(s, h.k).card.tapped, '相手のタイム・トリッパーがいるとタップして置く');
+});
+test('邪獄ギリアム：光のクリーチャーとのバトルに負けても墓地に置かれない', () => {
+  const r = stRoom(ET);
+  const g = r.put(r.P, '邪獄ギリアム'), d = r.put(r.O, '光器ドミニカ'), b = r.put(r.O, 'ボルシャック・ドラゴン');
+  const gc = B.find(r.S(), g).card;
+  assert.ok(!B.rules.battleKills(r.S(), B.find(r.S(), d).card, gc, 99999, 0).killD, '光のクリーチャーに負けても残る');
+  assert.ok(B.rules.battleKills(r.S(), B.find(r.S(), b).card, gc, 99999, 0).killD, '火のクリーチャーに負ければ墓地へ');
+});

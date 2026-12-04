@@ -1005,9 +1005,16 @@
   // ---------- ルールの補助（段階2） ----------
   const R = DMBattle.rules;
   const infoOf = (id) => card(id) || null;
+  /** マナのカードの文明。薫風妖精コートニーがいれば、自分のマナゾーンのカードはすべての文明として扱う */
+  const ALL_CIVS = ['光', '水', '闇', '火', '自然'];
+  function manaCivOf(m, uid = bt.net.uid) {
+    const s = bt.state, pl = s && s.players[uid];
+    if (pl && pl.battle.some((b) => R.isCreature(card(b.id)) && card(b.id).text.some((t) => /^自分のマナゾーンにあるカードを、すべての文明のカードとして扱う/.test(t)))) return ALL_CIVS;
+    return card(m.id).civ;
+  }
   /** コストの支払いに使うマナを自動で選ぶ（必要な文明を先に、残りは単色・文明の少ないカードから） */
   function autoPay(mana, x) {
-    const pool = mana.filter((m) => !m.tapped).map((m) => ({ m, civ: card(m.id).civ }));
+    const pool = mana.filter((m) => !m.tapped).map((m) => ({ m, civ: manaCivOf(m) }));
     const chosen = [];
     for (const cv of x.civ) {
       if (chosen.some((p) => p.civ.includes(cv))) continue;
@@ -1020,7 +1027,7 @@
   }
   /** 支払いの状態：選んだ枚数がコストと同じで、カードの文明がすべて含まれているか */
   function payStatus(mana, sel, x) {
-    const cards = mana.filter((m) => sel.includes(m.k)).map((m) => card(m.id));
+    const cards = mana.filter((m) => sel.includes(m.k)).map((m) => ({ civ: manaCivOf(m) }));
     const civOk = Object.fromEntries(x.civ.map((cv) => [cv, cards.some((c) => c.civ.includes(cv))]));
     return { n: cards.length, civOk, ok: cards.length === payCost(x) && Object.values(civOk).every(Boolean) };
   }
@@ -2719,6 +2726,8 @@
       spell ? ['呪文を唱える（墓地へ）' + (R.playLock(s, x, bt.net.uid, 'cast') ? `（${R.playLock(s, x, bt.net.uid, 'cast')}）` : ''), () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', withPay({ as: 'cast' }, pay))), !!R.playLock(s, x, bt.net.uid, 'cast')] : null,
       gear ? ['ジェネレートする（バトルゾーンへ）', () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', withPay({ as: 'generate' }, pay)))] : null,
       evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.length] : null,
+      // G・ゼロ：条件を満たしていれば、コストを支払わずに召喚できる
+      !spell && !gear && R.gZero(s, x, bt.net.uid) === true && !R.playLock(s, x, bt.net.uid, 'summon') ? ['G・ゼロで召喚する（コストを支払わずに）', () => mv(c.k, 'battle', { as: 'summon' })] : null,
       !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）' + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle') : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', withPay({ as: 'summon' }, pay))), !evo && !!R.playLock(s, x, bt.net.uid, 'summon')] : null,
       ['マナチャージ' + (R.playerFxOf(s, bt.net.uid, 'noCharge').length ? '（効果で置けない）' : ''), () => send({ t: 'charge', k: c.k }), !myTurn || me.charged || R.playerFxOf(s, bt.net.uid, 'noCharge').length > 0],
       '-',
@@ -3025,7 +3034,7 @@
         p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null),
       mine ? bt.pileControls : null);
     // 手札：いまのマナで使えるカードの縁を光らせる（自分のターン中だけ）。使えないカードは通常表示
-    const freeMana = p.mana.filter((c) => !c.tapped), freeCivs = new Set(freeMana.flatMap((c) => card(c.id).civ));
+    const freeMana = p.mana.filter((c) => !c.tapped), freeCivs = new Set(freeMana.flatMap((c) => manaCivOf(c, me)));
     const playable = (c) => {
       if (!duel || !mine || !myTurn || s.pending) return null;
       const x = card(c.id), as = R.isCreature(x) ? 'summon' : x.type === '呪文' ? 'cast' : 'generate';

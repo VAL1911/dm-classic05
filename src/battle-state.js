@@ -664,6 +664,10 @@
     let killA = aWin && dWin ? false : aWin ? false : dWin ? true : ap <= dp;
     let killD = aWin && dWin ? false : dWin ? false : aWin ? true : dp <= ap;
     if (aWin || dWin) notes.push(`${nm(aWin ? a : d)}はすべてのバトルに勝つ`);
+    // 邪獄ギリアム・聖清の精霊アムニス：〇〇のクリーチャーとのバトルに負けても墓地に置かれない
+    const survive = (x, xi, yi) => { const m = xi.text.map((t) => t.match(/^このクリーチャーは、((?:光|水|闇|火|自然))のクリーチャーとのバトルに負けても、墓地には置かれない/)).find(Boolean); return !!m && yi.civ.includes(m[1]); };
+    if (killA && !aWin && !dWin && survive(a, ai, di)) { killA = false; notes.push(`${nm(a)}は${s.nameOf(d.id)}とのバトルに負けても墓地に置かれない`); }
+    if (killD && !aWin && !dWin && survive(d, di, ai)) { killD = false; notes.push(`${nm(d)}は${s.nameOf(a.id)}とのバトルに負けても墓地に置かれない`); }
     const side = (x, xi, y, yi, role) => {
       let kill = false;
       const why = (t) => { kill = true; notes.push(t); };
@@ -814,7 +818,7 @@
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
-    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock,
+    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero,
     /** attacker がプレイヤー target を攻撃できないようにする効果（調和と繁栄の罠）。あれば理由の文 */
     protectedFrom: (s, attacker, target) => {
       const ai = s.infoOf(attacker.id);
@@ -1002,6 +1006,48 @@
     pl.battle.push(JSON.parse(JSON.stringify(o.snap)));
   }
 
+  /** タップされた状態でバトルゾーンに出るか（光器ドミニカ・バインド・シャドウ・聖霊王エルフェウス・サイレント・マジシャン） */
+  function entersTapped(s, id, uid) {
+    const info = s.infoOf(id);
+    if (!info || !info.type.includes('クリーチャー')) return false;
+    if (info.type.includes('進化') && evoEntersTapped(s)) return true;
+    if (has(info, /^このクリーチャーは、?(?:タップされた状態でバトルゾーンに出る|タップして出る)/)) return true;
+    for (const u of s.order) for (const src of s.players[u].battle) {
+      const si = s.infoOf(src.id);
+      if (!si) continue;
+      if (u !== uid && has(si, /^相手クリーチャーはタップされた状態でバトルゾーンに出る/)) return true;
+      if (has(si, /^闇のクリーチャーはタップして出る/) && info.civ.includes('闇')) return true;
+      if (u === uid && has(si, /^自分の「サイレントスキル」を持つクリーチャーは、タップしてバトルゾーンに置かれる/) && info.text.some((t) => /^サイレントスキル/.test(t))) return true;
+    }
+    return false;
+  }
+  /** 停滞の影タイム・トリッパー：相手はカードをマナゾーンに置く時、タップして置く */
+  const manaEntersTapped = (s, uid) => s.order.some((u) => u !== uid && s.players[u].battle.some((b) => has(s.infoOf(b.id), /^相手はカードをマナゾーンに置く時、タップして置く/)));
+  /** G・ゼロの条件。満たしていれば true、満たしていなければ false、読み取れなければ null */
+  function gZero(s, info, uid) {
+    const t = info && info.text.map((x) => x.match(/^G・ゼロ\s*[−\-ー:：]\s*(.+?)、このクリーチャーをコストを支払わずに召喚してもよい/)).find(Boolean);
+    if (!t) return null;
+    const cond = t[1], all = s.order.flatMap((u) => s.players[u].battle.map((c) => [c, u]));
+    const creatures = all.filter(([c]) => (s.infoOf(c.id) || { type: '' }).type.includes('クリーチャー'));
+    let m;
+    if (/^バトルゾーンに5文明すべてのカードがそろっていれば$/.test(cond)) {
+      const civs = new Set(all.flatMap(([c]) => [c, ...c.gears, ...c.under]).flatMap((c) => (s.infoOf(c.id) || { civ: [] }).civ));
+      return ['光', '水', '闇', '火', '自然'].every((v) => civs.has(v));
+    }
+    if ((m = cond.match(/^([0-9]+)枚以上手札を持つプレイヤーがいれば$/))) return s.order.some((u) => s.players[u].hand.length >= +m[1]);
+    if ((m = cond.match(/^(自分|相手)の墓地にクリーチャーが([0-9]+)体以上あれば$/))) {
+      const u = m[1] === '自分' ? uid : s.order.find((x) => x !== uid);
+      if (!s.players[u]) return null;
+      return s.players[u].grave.filter((c) => (s.infoOf(c.id) || { type: '' }).type.includes('クリーチャー')).length >= +m[2];
+    }
+    if ((m = cond.match(/^(?:バトルゾーンに)?(.+?)(?:・クリーチャー)?が(?:([0-9]+)体以上|1体でも)?あれば$/))) {
+      const n = m[2] ? +m[2] : 1, spec = m[1];
+      const nm = spec.match(/^《(.+)》$/);
+      const hit = creatures.filter(([c, u]) => (nm ? s.nameOf(c.id) === nm[1] : specMatch(s, spec, c, u, null, uid)));
+      return hit.length >= n;
+    }
+    return null;
+  }
   /** バトルゾーンのクリーチャーを墓地へ（破壊）。置き換えがあればそちらへ。ログ用の文を返す */
   function sendToGrave(s, d, destroy, seedId) {
     const owner = s.players[d.p], c = d.card;
@@ -1433,7 +1479,7 @@
         if (!ZONES.includes(to) || to === 'deck') return false;
         const moved = p.deck.splice(0, n);
         if (!moved.length) return warn(`${p.name} の山札がありません`);
-        for (const c of moved) { const x = fresh(c); x.tapped = !!a.tapped || (to === 'mana' && isMulti(s, c.id)); p[to].push(x); }
+        for (const c of moved) { const x = fresh(c); x.tapped = !!a.tapped || (to === 'mana' && (isMulti(s, c.id) || manaEntersTapped(s, a.by))) || (to === 'battle' && entersTapped(s, c.id, a.by)); if (to === 'battle') x.entered = s.turn; p[to].push(x); }
         log(`${p.name} が山札の上から${moved.length}枚を${ZONE_NAME[to]}へ` + (PUBLIC[to] ? `（${moved.map((c) => '「' + name(c.id) + '」').join('')}）` : '')); return true;
       }
     }
@@ -1485,8 +1531,8 @@
         if (p.charged) return warn(`${p.name} はこのターンすでにマナチャージしています`);
         if (playerFxOf(s, a.by, 'noCharge').length) return warn(`${p.name} は効果で手札をマナゾーンに置けません`);
         f.list.splice(f.idx, 1);
-        const x = fresh(c); x.tapped = isMulti(s, c.id); p.mana.push(x); p.charged = true;
-        log(`${p.name} が${cn}をマナチャージ${x.tapped ? '（多色なのでタップして）' : ''}`); return true;
+        const x = fresh(c); x.tapped = isMulti(s, c.id) || manaEntersTapped(s, a.by); p.mana.push(x); p.charged = true;
+        log(`${p.name} が${cn}をマナチャージ${x.tapped ? (isMulti(s, c.id) ? '（多色なのでタップして）' : '（タップして）') : ''}`); return true;
       }
       case 'tap': {
         if (!(f.zone === 'mana' || f.zone === 'battle')) return false;
@@ -1537,7 +1583,7 @@
         f.list.splice(f.idx, 1);
         const x = fresh(c);
         x.under = [fresh(t.card), ...t.card.under.map(fresh)];
-        x.gears = t.card.gears; x.tapped = t.card.tapped || evoEntersTapped(s); x.entered = s.turn; x.evo = true;
+        x.gears = t.card.gears; x.tapped = t.card.tapped || entersTapped(s, x.id, a.by); x.entered = s.turn; x.evo = true;
         t.list.splice(t.idx, 1, x);
         log(`${p.name} が${cn}を「${name(t.card.id)}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: '進化', trig: `「${name(t.card.id)}」から進化` } }); return true;
       }
@@ -1630,7 +1676,7 @@
         }
         for (const x of moving) {
           if (to === 'deck') { if (a.pos === 'bottom') dest.deck.push(x); else dest.deck.unshift(x); }
-          else { x.tapped = to === 'mana' && (!!a.tapped || isMulti(s, x.id)); if (to === 'battle') { x.entered = s.turn; if ((s.infoOf(x.id) || { type: '' }).type.includes('進化') && evoEntersTapped(s)) x.tapped = true; } dest[to].push(x); }
+          else { x.tapped = to === 'mana' && (!!a.tapped || isMulti(s, x.id) || manaEntersTapped(s, f.p)); if (to === 'battle') { x.entered = s.turn; if (x === moving[0] && entersTapped(s, x.id, f.p)) x.tapped = true; } dest[to].push(x); }
         }
         const from = f.parent ? (f.sub === 'under' ? '進化元' : 'クロスギア') : ZONE_NAME[f.zone];
         const shown = PUBLIC[f.zone] || PUBLIC[to] || f.parent;
