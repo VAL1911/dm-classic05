@@ -776,8 +776,8 @@
   }
 
   // ---------- 対戦 ----------
-  const MODE_LABEL = { owned: '所持カードのみ', free: '自由（未所持カードも可）' };
-  const bt = { net: null, connecting: false, room: null, state: null, actions: [], players: {}, error: '', mode: 'owned', deckId: '', tried: false, pick: null, modal: null,
+  const MODE_LABEL = { free: '自由ルール（未所持カードも可）', owned: '所持カードのみ' };
+  const bt = { net: null, connecting: false, room: null, state: null, actions: [], players: {}, error: '', deckId: '', tried: false, pick: null, modal: null,
     // 対戦画面の表示：左の情報欄を隠す・右の欄（カード詳細／直前の発動）・手動操作の欄・直前に動いたカード
     infoHidden: localStorage.getItem('dm-duel-info') === 'hidden', detail: null, sideTab: 'd', histSel: null, histSeen: 0, manualOpen: false, flash: {}, duelView: false };
   /** 届いた操作をためて、まとめて盤面を作り直す（入室直後に大量に届いても1回で描く） */
@@ -799,6 +799,7 @@
         try { hintsFromAction(a); } catch (e) { console.warn(e); }
         try { fxOnAction(a); } catch (e) { console.warn(e); }
         freshActs.push(a);
+        if (a.t === 'setMode' && a.by !== bt.net.uid) toast(`部屋主が使えるデッキを「${MODE_LABEL[bt.state.mode]}」に変更しました`);
         if (a.by !== bt.net.uid) markFlash(a);
       }
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
@@ -848,7 +849,7 @@
     });
   }
   async function createRoom(name) {
-    try { localStorage.setItem('dm-name', name); enterRoom(await bt.net.createRoom(name, { mode: bt.mode })); } catch (e) { bt.error = e.message || String(e); }
+    try { localStorage.setItem('dm-name', name); enterRoom(await bt.net.createRoom(name, { mode: 'free' })); } catch (e) { bt.error = e.message || String(e); }
     render();
   }
   async function joinRoom(code, name = myName()) {
@@ -883,10 +884,9 @@
     const nm = () => nameIn.value.trim() || 'プレイヤー';
     return [h('div.panel', null,
       h('div.label', null, 'プレイヤー名'), nameIn,
-      h('div.label', { style: 'margin-top:16px' }, '部屋を作る（使えるデッキを選ぶ）'),
-      h('div.seg', null, Object.entries(MODE_LABEL).map(([k, t]) => h('button', { class: bt.mode === k ? 'on' : '', onclick: () => { bt.mode = k; render(); } }, t))),
-      h('p.note', null, bt.mode === 'owned' ? 'パック開封で手に入れたカード（とパック以外の47種）だけで組んだデッキで対戦します。' : '未所持のカードを含むデッキも使えます。'),
+      h('div.label', { style: 'margin-top:16px' }, '部屋を作る'),
       h('button.btn.primary', { onclick: () => createRoom(nm()) }, '部屋を作る'),
+      h('p.note', null, '使えるデッキのルール（自由ルール／所持カードのみ）は、部屋を作った後に部屋の画面で選べます。'),
       h('div.label', { style: 'margin-top:20px' }, '部屋に参加する'),
       h('div.row', null, codeIn, h('button.btn', { onclick: () => joinRoom(codeIn.value, nm()) }, '参加する')),
       bt.error ? h('p.err', null, bt.error) : null)];
@@ -3714,17 +3714,29 @@
     const chatIn = h('input.text', { placeholder: 'メッセージ（Enterで送信）', 'data-keep': 'chat',
       onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing && chatIn.value.trim()) { bt.room.send({ t: 'chat', text: chatIn.value.trim() }); chatIn.value = ''; } } });
     const invite = location.origin + location.pathname + '?room=' + bt.room.code;
+    // 使えるデッキのルール：部屋主は対戦が始まる前なら切り替えられる（着席していた人は着席が解除される）
+    const isHost = s.host === me, canRule = isHost && s.order.length < 2;
+    const changeRule = async (m) => {
+      if (m === s.mode) return;
+      if (s.order.length && !(await askConfirm(`使えるデッキを「${MODE_LABEL[m]}」に変更します。\n着席している人（${s.order.map((u) => s.players[u].name).join('・')}）は着席が解除されるので、デッキを選んで着席し直してください。`, '変更する'))) { render(); return; }
+      bt.room.send({ t: 'setMode', mode: m, name: (bt.players[me] && bt.players[me].name) || myName() || 'プレイヤー' });
+    };
+    const ruleView = h('div.rule-box', null, h('div.label', null, '使えるデッキのルール'),
+      canRule
+        ? h('select.rule-select', { 'aria-label': '使えるデッキのルール', onchange: (e) => changeRule(e.target.value) }, Object.entries(MODE_LABEL).map(([k, t]) => h('option', { value: k, selected: s.mode === k }, t)))
+        : h('b', null, MODE_LABEL[s.mode]),
+      h('div.note', { style: 'font-size:11px' }, canRule ? '部屋主（あなた）が変更できます' : isHost ? '対戦中は変更できません' : '部屋主が変更できます'));
     const header = h('div.panel.room-head', null,
       h('div.row', { style: 'justify-content:space-between' },
         h('div.row', { style: 'gap:18px' },
           h('div', null, h('div.label', null, '部屋コード'), h('div.room-code', null, bt.room.code)),
-          h('div', null, h('div.label', null, '使えるデッキ'), h('b', null, MODE_LABEL[s.mode])),
+          ruleView,
           h('div', null, h('div.label', null, '対戦'), h('b', null, `第${s.game}戦`), scoreText(s) ? h('span.note', null, '　' + scoreText(s)) : null),
           s.turn ? h('div', null, h('div.label', null, 'ターン'), h('b', null, s.turn)) : null),
         h('div.row', { style: 'gap:6px' },
           h('button.btn', { onclick: () => { navigator.clipboard && navigator.clipboard.writeText(invite); toast('招待URLをコピーしました'); } }, '招待URLをコピー'),
           h('button.btn', { onclick: leaveRoom }, '退出'))),
-      h('div.note', { style: 'margin-top:6px' }, '参加者：', Object.values(bt.players).map((p) => p.name + (p.online ? '' : '（離席）')).join('、') || '—',
+      h('div.note', { style: 'margin-top:6px' }, '参加者：', Object.entries(bt.players).map(([u, p]) => p.name + (u === s.host ? '（部屋主）' : '') + (p.online ? '' : '（離席）')).join('、') || '—',
         '　同期チェック：', h('b', { 'data-digest': '' }, DMBattle.digest(s))));
     const seatPanel = !seated && s.order.length < 2 ? h('div.panel', null,
       h('div.label', null, 'デッキを選んで着席'),

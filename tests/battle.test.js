@@ -989,3 +989,22 @@ test('ブルー・メルキス：ブレイクしたシールドのS・トリガ�
   assert.ok(Object.values(s.events).flat().some((e) => e.t === 'stealCast' && e.k === dh.k && e.by === r.P), '攻撃した側が唱える出来事');
   assert.ok(!s.pending || s.pending.stage !== 'trigger', '相手はS・トリガーを使えない');
 });
+
+test('部屋のルール：部屋主だけが対戦前に変えられ、着席は解除される', () => {
+  const deck = DECK.map((n) => byName(n).id).flatMap((id) => [id, id, id, id]);
+  const acts = [];
+  const add = (by, t, x = {}) => { acts.push({ id: 'a' + acts.length, by, t, at: acts.length + 1, ...x }); return B.replay({ seed: 3, host: 'u1' }, nameOf, acts, infoOf); };
+  let s = add('u2', 'sit', { name: 'B', deckName: 'd', cards: deck, unowned: true });
+  assert.strictEqual(s.mode, 'free'); assert.deepStrictEqual(s.order, ['u2']);
+  s = add('u2', 'setMode', { mode: 'owned', name: 'B' });
+  assert.strictEqual(s.mode, 'free', '部屋主でなければ変えられない');
+  s = add('u1', 'setMode', { mode: 'owned', name: 'A' });
+  assert.strictEqual(s.mode, 'owned'); assert.deepStrictEqual(s.order, [], '着席が解除される');
+  s = add('u2', 'sit', { name: 'B', deckName: 'd', cards: deck, unowned: true });
+  assert.deepStrictEqual(s.order, [], '所持カードのみでは未所持ありのデッキで着席できない');
+  s = add('u2', 'sit', { name: 'B', deckName: 'd', cards: deck });
+  s = add('u1', 'sit', { name: 'A', deckName: 'd', cards: deck });
+  assert.strictEqual(s.order.length, 2);
+  s = add('u1', 'setMode', { mode: 'free', name: 'A' });
+  assert.strictEqual(s.mode, 'owned', '対戦中は変えられない'); assert.strictEqual(s.order.length, 2);
+});

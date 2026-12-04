@@ -71,13 +71,21 @@ function serve() {
 
     // ---- 対戦 ----
     await A.evaluate(() => localStorage.setItem('dm-name', 'たろう'));
-    await A.click('#tabs button:has-text("対戦")'); await A.waitForSelector('.seg');
-    await A.click('.seg button:has-text("自由")'); await A.click('button:has-text("部屋を作る")');
+    await A.click('#tabs button:has-text("対戦")'); await A.waitForSelector('button:has-text("部屋を作る")');
+    check(await A.locator('.seg').count() === 0, '部屋を作る前にルールは選ばない（部屋を作るボタンだけ）');
+    await A.click('button:has-text("部屋を作る")');
     await A.waitForSelector('.room-code'); const code = await A.textContent('.room-code');
     const B = await page();
     await B.goto(base + '?net=local&room=' + code); await B.waitForSelector('.room-code');
     // 2人とも DMC-06（青銅の鎧が入っている）で着席
     const pickDeck = (pg) => pg.evaluate(() => { const sel = [...document.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.text.includes('DMC-06'))); const o = [...sel.options].find((o) => o.text.includes('DMC-06')); sel.value = o.value; sel.dispatchEvent(new Event('change')); });
+    // 使えるデッキのルール：初期は自由ルール。部屋主だけが切り替えられ、着席していた人は着席が解除される
+    check(await A.inputValue('.rule-select') === 'free' && await B.locator('.rule-select').count() === 0 && (await B.textContent('.rule-box')).includes('自由ルール'), '部屋は自由ルールで始まり、ルールを切り替えられるのは部屋主だけ');
+    await pickDeck(A); await A.click('button:has-text("着席する")'); await A.waitForTimeout(200);
+    await A.selectOption('.rule-select', 'owned'); await A.click('#modal button:has-text("変更する")'); await A.waitForTimeout(300);
+    check(await A.isVisible('button:has-text("着席する")') && (await B.textContent('.rule-box')).includes('所持カードのみ'), 'ルールを変えると着席が解除され、相手の画面のルールも変わる');
+    await A.selectOption('.rule-select', 'free'); await A.waitForTimeout(300);
+    check((await B.textContent('.rule-box')).includes('自由ルール'), '着席している人がいなければ、確認なしでルールを戻せる');
     await pickDeck(A); await A.click('button:has-text("着席する")'); await B.waitForTimeout(150); await pickDeck(B); await B.click('button:has-text("着席する")'); await A.waitForTimeout(300);
     const P = (await A.isEnabled('button:has-text("ターン終了")')) ? A : B, O = P === A ? B : A;
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '着席後、2人の盤面が一致');
@@ -172,9 +180,9 @@ function serve() {
         d.decks.push({ id: 'fx-test', name: '攻撃時効果テスト', cards, createdAt: 0, updatedAt: 0 });
         localStorage.setItem('dm-pack-sim/v1', JSON.stringify(d)); localStorage.setItem('dm-endturn-confirm', 'off');
       }, FX_DECK);
-      await pg.goto(base + '?net=local'); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('.seg');
+      await pg.goto(base + '?net=local'); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('button:has-text("部屋を作る")');
     }
-    await A.click('.seg button:has-text("自由")'); await A.click('button:has-text("部屋を作る")');
+    await A.click('button:has-text("部屋を作る")');
     await A.waitForSelector('.room-code'); const code2 = await A.textContent('.room-code');
     await B.goto(base + '?net=local&room=' + code2); await B.waitForSelector('.room-code');
     const pickFx = (pg) => pg.evaluate(() => { const sel = [...document.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.text.includes('攻撃時効果テスト'))); sel.value = [...sel.options].find((o) => o.text.includes('攻撃時効果テスト')).value; sel.dispatchEvent(new Event('change')); });

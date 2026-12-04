@@ -528,3 +528,5 @@ body.duel .app > p.note{display:none}
 .duel-wrap .shield-slot{width:38px;min-height:52px}
 .duel-wrap .shield-zone.fit .shield-slot{flex:0 1 48px;width:auto;min-width:18px;min-height:58px}
 @media (prefers-reduced-motion:reduce){#mv-layer{display:none}.mv-wait{visibility:visible}}
+/* 部屋の「使えるデッキのルール」 */
+.rule-box .rule-select{font-weight:700;padding:4px 8px;border-color:var(--accent)}

@@ -869,7 +869,7 @@
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, offers: [], brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], asks: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', host: meta.host || null, nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, offers: [], brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], asks: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
       game: 1, results: [], rematch: [] };
   }
 
@@ -1196,6 +1196,18 @@
       return false;
     }
     if (s.winner) return false;
+    // 使えるデッキのルールの変更（部屋主だけ・対戦が始まる前だけ）。着席していた人は着席を解除する
+    if (a.t === 'setMode') {
+      if (!s.host || a.by !== s.host) return warn('ルールを変えられるのは部屋主だけです');
+      if (s.order.length >= 2) return warn('対戦中はルールを変えられません');
+      const m = a.mode === 'owned' ? 'owned' : 'free';
+      if (m === s.mode) return false;
+      s.mode = m;
+      const left = s.order.map((u) => s.players[u].name);
+      s.order = []; s.players = {};
+      log(`部屋主の ${String(a.name || '').slice(0, 20) || '?'} が、使えるデッキを「${m === 'owned' ? '所持カードのみ' : '自由ルール'}」に変更` + (left.length ? `（${left.join('・')} の着席を解除）` : ''));
+      return false;
+    }
     if (a.t === 'sit') {
       if (p || s.order.length >= 2) return false;
       const err = checkDeck(a.cards, s.nameOf);
