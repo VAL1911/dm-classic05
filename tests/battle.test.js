@@ -759,3 +759,46 @@ test('クリーチャーへの攻撃：タップされたクリーチャーを�
     assert.ok(!s.pending, '攻撃が終わる');
   }
 });
+
+// ---- 破壊される時の「かわりに〜してもよい」 ----
+const RP = ['愛護兵ブランカ', 'ボルシャック・ドラゴン', 'アクア・エージェント', '黒神龍バズラデューダ', 'ギガスタンド', '建機男', '青銅の鎧', '汽車男', 'アクア・ソルジャー', 'クリスタル・ランサー'];
+test('セイバー：アーマード・ドラゴンが破壊される時、かわりにブランカを破壊できる（状態はそのまま）', () => {
+  const r = stRoom(RP);
+  const bol = r.put(r.P, 'ボルシャック・ドラゴン'), sv = r.put(r.P, '愛護兵ブランカ');
+  r.add(r.P, 'tap', { k: bol, v: true });
+  let s = r.add(r.O, 'move', { k: bol, to: 'grave', as: 'destroy' });
+  assert.strictEqual(s.offers.length, 1);
+  const o = s.offers[0];
+  assert.strictEqual(r.add(r.O, 'replaceDestroy', { offer: o.id, opt: 0 }).offers.length, 1, '持ち主以外は選べない');
+  s = r.add(r.P, 'replaceDestroy', { offer: o.id, opt: 0 });
+  const b = B.find(s, bol);
+  assert.strictEqual(b.zone, 'battle'); assert.ok(b.card.tapped, 'タップされたまま');
+  assert.strictEqual(B.find(s, sv).zone, 'grave');
+  assert.strictEqual(s.offers.length, 0);
+});
+test('セイバー：使わなければ墓地のまま。種族が違えば申し出なし', () => {
+  const r = stRoom(RP);
+  const bol = r.put(r.P, 'ボルシャック・ドラゴン'), cz = r.put(r.P, '青銅の鎧'); r.put(r.P, '愛護兵ブランカ');
+  let s = r.add(r.O, 'move', { k: cz, to: 'grave', as: 'destroy' });
+  assert.strictEqual(s.offers.length, 0);
+  s = r.add(r.O, 'move', { k: bol, to: 'grave', as: 'destroy' });
+  s = r.add(r.P, 'declineReplace', { offer: s.offers[0].id });
+  assert.strictEqual(B.find(s, bol).zone, 'grave'); assert.strictEqual(s.offers.length, 0);
+});
+test('破壊される時、手札に戻してもよい（アクア・エージェント）／手札のドラゴンを捨ててとどまる（バズラデューダ）', () => {
+  const r = stRoom(RP);
+  const ae = r.put(r.P, 'アクア・エージェント');
+  let s = r.add(r.O, 'move', { k: ae, to: 'grave', as: 'destroy' });
+  s = r.add(r.P, 'replaceDestroy', { offer: s.offers[0].id, opt: 0 });
+  assert.strictEqual(B.find(s, ae).zone, 'hand');
+  const bz = r.put(r.P, '黒神龍バズラデューダ');
+  s = r.add(r.O, 'move', { k: bz, to: 'grave', as: 'destroy' });
+  const o = s.offers[0];
+  const notDragon = s.players[r.P].hand.find((x) => !byId[x.id].races.some((q) => q.includes('ドラゴン')));
+  if (notDragon) assert.strictEqual(r.add(r.P, 'replaceDestroy', { offer: o.id, opt: 0, cost: notDragon.k }).offers.length, 1, 'ドラゴンでないカードは捨てられない');
+  // 手札にドラゴンを用意する
+  const d = s.players[r.P].deck.find((x) => byId[x.id].name === 'ボルシャック・ドラゴン');
+  s = r.add(r.P, 'move', { k: d.k, to: 'hand' });
+  s = r.add(r.P, 'replaceDestroy', { offer: o.id, opt: 0, cost: d.k });
+  assert.strictEqual(B.find(s, bz).zone, 'battle'); assert.strictEqual(B.find(s, d.k).zone, 'grave');
+});

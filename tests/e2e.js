@@ -148,7 +148,7 @@ function serve() {
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
 
     // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
-    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-16-049': 4, 'DM-09-009': 4, 'DM-01-094': 4, 'DM-01-099': 4, 'DM-12-017': 4 };
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 4, 'DM-01-018': 4, 'DM-04-034': 4, 'DM-01-060': 4, 'DM-16-049': 4, 'DM-09-009': 4, 'DM-07-045': 4, 'DM-01-099': 4, 'DM-12-017': 4 };
     for (const pg of [A, B]) {
       await pg.evaluate((cards) => {
         const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
@@ -204,6 +204,16 @@ function serve() {
     while (await O2.isVisible('.pending-panel button:has-text("使わない")')) { await O2.click('.pending-panel button:has-text("使わない") >> nth=0'); await P2.waitForTimeout(200); }
     check(await O2.locator('.side.me .shield-zone .bcard').count() === sh0 - 2, 'W・ブレイカーを得たので、シールドを2枚ブレイクする');
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '攻撃する時の効果の後も2人の盤面が一致');
+
+    // ---- 破壊される時の「かわりに〜してもよい」（アクア・エージェント：手札に戻してもよい） ----
+    await putOut('アクア・エージェント');
+    const handN = await P2.locator('.side.me .hand-zone .bcard').count();
+    await menu(P2, '.side.me .battle-zone .bcard:has-text("アクア・エージェント")', '破壊する（墓地へ）');
+    await P2.waitForSelector('#modal button:has-text("手札に戻す")');
+    await P2.click('#modal button:has-text("手札に戻す")'); await P2.waitForTimeout(400);
+    check(await P2.locator('.side.me .battle-zone .bcard:has-text("アクア・エージェント")').count() === 0 && await P2.locator('.side.me .hand-zone .bcard').count() === handN + 1,
+      '破壊される時に選んで、墓地に置くかわりに手札に戻せる');
+    check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '置き換えの後も2人の盤面が一致');
   } catch (e) {
     console.error(e); failures++;
   }

@@ -56,7 +56,7 @@
   const ZONE_NAME = { deck: '山札', hand: '手札', mana: 'マナゾーン', battle: 'バトルゾーン', shield: 'シールド', grave: '墓地', reveal: '公開ゾーン' };
   const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
   /** 盤面を変える操作（1手戻すの対象） */
-  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'attackGo', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
+  const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'attackGo', 'replaceDestroy', 'declineReplace', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
     'revealTop', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
 
   function mulberry32(a) {
@@ -853,7 +853,7 @@
   }
 
   function initialState(meta, nameOf, infoOf) {
-    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], asks: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
+    return { seed: meta.seed >>> 0, mode: meta.mode || 'free', nameOf, infoOf: infoOf || (() => null), pending: null, ssPending: null, events: {}, offers: [], brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], asks: [], order: [], players: {}, turn: 0, active: null, firstPlayer: null, log: [], winner: null, undoable: null, exReady: null,
       game: 1, results: [], rematch: [] };
   }
 
@@ -934,10 +934,69 @@
     }
     return null;
   }
+  // ---------- 破壊される時の「かわりに〜してもよい」（セイバー・手札に戻してもよい など） ----------
+  /** 破壊されるクリーチャー c（持ち主 uid）に使える、選んで使う置き換え。[{ type, by(k), label, cost?, after? }] */
+  function replaceOptions(s, c, uid) {
+    const info = s.infoOf(c.id), out = [];
+    if (!info || !info.type.includes('クリーチャー')) return out;
+    // セイバー：自分の〇〇が破壊される時、このクリーチャーをかわりに破壊してもよい
+    for (const b of s.players[uid].battle) {
+      if (b.k === c.k) continue;
+      const bi = s.infoOf(b.id);
+      if (!bi || !bi.type.includes('クリーチャー')) continue;
+      for (const t of bi.text) {
+        const m = t.match(/^セイバー\s*[:：]\s*([^（(]+)/);
+        if (!m) continue;
+        const race = m[1].trim();
+        if (race === 'クロスギア') continue;
+        if (race !== '全種族' && !info.races.some((r) => r === race || r.endsWith(race))) continue;
+        out.push({ type: 'saver', by: b.k, label: `セイバー：かわりに「${bi.name}」を破壊する` });
+        break;
+      }
+    }
+    for (const t of info.text) {
+      const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
+      if (pm && !prefixActive(s, pm[1], uid, c)) continue;
+      let m;
+      if ((m = body.match(/^このクリーチャーが破壊される時、墓地に置くかわりに手札に戻してもよい。?(?:(?:そうしたら|そうした場合)、?(自分の手札を1枚、?(?:墓地に置く|捨てる)))?/))) {
+        out.push({ type: 'toHand', label: '墓地に置くかわりに手札に戻す' + (m[1] ? '（その後、手札を1枚捨てる）' : ''), after: m[1] ? 'discard' : null });
+      } else if (/^このクリーチャーが破壊される時、かわりに自分の手札を1枚墓地に置いてよい。そうしたら、このクリーチャーを手札に戻す/.test(body)) {
+        out.push({ type: 'toHand', label: 'かわりに手札を1枚墓地に置き、このクリーチャーを手札に戻す', cost: 'hand' });
+      } else if ((m = body.match(/^このクリーチャーが破壊される時、種族に(.+?)とあるカードを1枚、自分の手札から捨ててもよい。そうした場合、このクリーチャーは墓地に置かれるかわりにバトルゾーンにとどまる/))) {
+        out.push({ type: 'stay', label: `手札の${m[1]}を1枚捨てて、バトルゾーンにとどまる`, cost: 'hand', race: m[1] });
+      } else if (/^このクリーチャーが破壊される時、かわりに、このクリーチャーにクロスしてあるクロスギアを1枚墓地に置いてもよい/.test(body) && c.gears.length) {
+        out.push({ type: 'stay', label: 'クロスしてあるクロスギアを1枚墓地に置いて、バトルゾーンにとどまる', cost: 'gear' });
+      }
+    }
+    return out;
+  }
+  /** 破壊した後に、持ち主が選べる置き換えがあれば申し出を残す（snap：破壊する前のクリーチャー） */
+  function offerReplace(s, snap, uid, aid) {
+    const opts = replaceOptions(s, snap, uid);
+    if (!opts.length) return;
+    s.offers.push({ id: `${aid}:${snap.k}`, k: snap.k, uid, snap: JSON.parse(JSON.stringify(snap)), opts, turn: s.turn });
+  }
+  /** 申し出のカードが、破壊した直後の場所にまだあるか */
+  function offerIntact(s, o) {
+    const pl = s.players[o.uid];
+    const inGrave = (k) => pl.grave.some((x) => x.k === k);
+    return inGrave(o.k) && o.snap.under.every((u) => inGrave(u.k)) && o.snap.gears.every((g) => pl.battle.some((x) => x.k === g.k));
+  }
+  /** 破壊したクリーチャーを、破壊する前の状態でバトルゾーンに戻す（墓地のカードとクロスギアを元に戻す） */
+  function restoreSnap(s, o) {
+    const pl = s.players[o.uid];
+    const ks = new Set([o.k, ...o.snap.under.map((u) => u.k)]);
+    pl.grave = pl.grave.filter((x) => !ks.has(x.k));
+    const gs = new Set(o.snap.gears.map((g) => g.k));
+    pl.battle = pl.battle.filter((x) => !gs.has(x.k));
+    pl.battle.push(JSON.parse(JSON.stringify(o.snap)));
+  }
+
   /** バトルゾーンのクリーチャーを墓地へ（破壊）。置き換えがあればそちらへ。ログ用の文を返す */
   function sendToGrave(s, d, destroy, seedId) {
     const owner = s.players[d.p], c = d.card;
     const r = destroyReplace(s, c, d.p, destroy);
+    if (destroy && !r) offerReplace(s, c, d.p, seedId);
     d.list.splice(d.idx, 1);
     const moving = [fresh(c), ...c.under.map(fresh)];
     for (const g of c.gears) owner.battle.push(fresh(g));
@@ -1163,6 +1222,7 @@
       }
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
+        s.offers = []; // 答えていない「かわりに〜してもよい」は、ターンが終わったら使わなかったことにする
         p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
@@ -1206,6 +1266,49 @@
         log(`${p.name} はブロックしない`);
         if (s.pending.target === 'player') unblockedToPlayer(s, s.pending, a.id); else s.pending.stage = 'resolve';
         return true;
+      case 'replaceDestroy':
+      case 'declineReplace': {
+        const i = s.offers.findIndex((o) => o.id === a.offer);
+        if (i < 0) return false;
+        const o = s.offers[i], pl = s.players[o.uid];
+        if (o.uid !== a.by) return false;
+        if (a.t === 'declineReplace') { s.offers.splice(i, 1); log(`${pl.name}：「${name(o.snap.id)}」の置き換えを使わない`); return true; }
+        const opt = o.opts[a.opt | 0];
+        if (!opt || !offerIntact(s, o)) { s.offers.splice(i, 1); return warn('置き換えはもう使えません'); }
+        // コスト：手札のカード（種族の指定があれば合うもの）／クロスしてあるクロスギア
+        let costCard = null;
+        if (opt.cost === 'hand') {
+          costCard = pl.hand.find((x) => x.k === a.cost);
+          const ci = costCard && s.infoOf(costCard.id);
+          if (!costCard || (opt.race && !(ci && ci.races.some((r) => r.includes(opt.race))))) return warn('コストにするカードを選んでください');
+        }
+        if (opt.cost === 'gear' && !o.snap.gears.some((g) => g.k === a.cost)) return warn('墓地に置くクロスギアを選んでください');
+        if (opt.type === 'saver') {
+          const sv = find(s, opt.by);
+          if (!sv || sv.zone !== 'battle' || sv.parent) { s.offers.splice(i, 1); return warn('セイバーのクリーチャーがいません'); }
+        }
+        s.offers.splice(i, 1);
+        const nm = name(o.snap.id);
+        if (opt.type === 'toHand') {
+          // 手札へ（進化元も手札へ。クロスギアはバトルゾーンに残ったまま）
+          const ks = [o.k, ...o.snap.under.map((u) => u.k)];
+          const moving = pl.grave.filter((x) => ks.includes(x.k));
+          pl.grave = pl.grave.filter((x) => !ks.includes(x.k));
+          pl.hand.push(...moving.map(fresh));
+        } else restoreSnap(s, o);
+        let costNote = '';
+        if (costCard) { pl.hand = pl.hand.filter((x) => x.k !== costCard.k); pl.grave.push(fresh(costCard)); costNote = `（手札の「${name(costCard.id)}」を墓地に置いた）`; }
+        if (opt.cost === 'gear') {
+          const host = find(s, o.k).card, gi = host.gears.findIndex((g) => g.k === a.cost);
+          const [g] = host.gears.splice(gi, 1); pl.grave.push(fresh(g)); costNote = `（クロスギア「${name(g.id)}」を墓地に置いた）`;
+        }
+        if (opt.type === 'saver') {
+          const sv = find(s, opt.by), svName = name(sv.card.id);
+          const note = sendToGrave(s, sv, true, a.id);
+          log(`${pl.name}：セイバー「${svName}」をかわりに破壊して、「${nm}」はバトルゾーンにとどまる${note}`);
+        } else log(`${pl.name}：「${nm}」は${opt.type === 'toHand' ? '墓地に置くかわりに手札に戻った' : '墓地に置かれるかわりにバトルゾーンにとどまる'}${costNote}`);
+        return true;
+      }
       case 'attackGo': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'attackFx' || pd.by !== a.by) return false;
@@ -1501,6 +1604,7 @@
         // バトルゾーンから墓地へ：「墓地に置くかわりに〜」の置き換え
         const repl = a.to === 'grave' && f.zone === 'battle' && !f.parent && !a.noReplace ? destroyReplace(s, c, f.p, a.as === 'destroy') : null;
         const to = repl ? repl.to : a.to;
+        if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) offerReplace(s, c, f.p, a.id);
         if (to === f.zone && !f.parent && to !== 'deck') return false;
         const dest = s.players[f.p]; // カードは持ち主のゾーンへ
         // コストの支払い：自分のアンタップのマナをタップ

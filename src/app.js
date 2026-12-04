@@ -800,7 +800,7 @@
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
       if (ui.tab === 'battle') { closeMenu(); render(); }
       if (bt.effQueue && bt.effQueue.length) setTimeout(runImmediate, 0);
-      setTimeout(maybeAttackGo, 0);
+      setTimeout(maybeAttackGo, 0); setTimeout(maybeOffer, 0);
       setTimeout(answerAsks, 0);
       // 入室より前に始まっていたターンには出さない
       const lastTurnAct = [...bt.actions].reverse().find((x) => ['end', 'extraTurn', 'start'].includes(x.t));
@@ -1140,6 +1140,41 @@
       send(breaks ? { t: 'attackGo', breaks } : { t: 'attackGo' });
     } finally { bt.attackGoBusy = false; }
   }
+  /** 自分のクリーチャーの破壊に「かわりに〜してもよい」（セイバーなど）が使えるとき、使うか聞く */
+  async function maybeOffer() {
+    const s = bt.state, me = bt.net.uid;
+    const o = s && (s.offers || []).find((x) => x.uid === me);
+    if (!o || bt.offerAsking === o.id || bt.effBusy || $('#modal').classList.contains('on')) return;
+    bt.offerAsking = o.id;
+    try {
+      const nm = card(o.snap.id).name;
+      const v = await askChoice(`「${nm}」が破壊されます。かわりの処理を使いますか？`, [['no', '使わない'], ...o.opts.map((x, i) => [i, x.label, true])]);
+      if (v === null || v === 'no') { send({ t: 'declineReplace', offer: o.id }); return; }
+      const opt = o.opts[v], a = { t: 'replaceDestroy', offer: o.id, opt: v };
+      if (opt.type === 'saver') a.saver = opt.by;
+      const pl = bt.state.players[me];
+      if (opt.cost === 'hand') {
+        const cs = pl.hand.filter((x) => !opt.race || card(x.id).races.some((r) => r.includes(opt.race))).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+        if (!cs.length) { toast(opt.race ? `手札に${opt.race}のカードがありません` : '手札がありません'); send({ t: 'declineReplace', offer: o.id }); return; }
+        const pick = await askPick(opt.race ? `捨てる${opt.race}を1枚選んでください` : '墓地に置く手札を1枚選んでください', cs, 1, 1);
+        if (!pick) { send({ t: 'declineReplace', offer: o.id }); return; }
+        a.cost = pick[0];
+      }
+      if (opt.cost === 'gear') {
+        const pick = await askPick('墓地に置くクロスギアを1枚選んでください', o.snap.gears.map((g) => ({ k: g.k, id: g.id, uid: me, zone: 'battle', label: 'クロスギア' })), 1, 1);
+        if (!pick) { send({ t: 'declineReplace', offer: o.id }); return; }
+        a.cost = pick[0];
+      }
+      await send(a);
+      // 「そうしたら、自分の手札を1枚捨てる」
+      if (opt.after === 'discard') {
+        await new Promise((r) => setTimeout(r, 300)); // 手札に戻ったのを反映してから
+        const hand = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+        if (hand.length) { const pick = await askPick(`「${nm}」の効果：手札を1枚捨ててください`, hand, 1, 1); if (pick) mv(pick[0], 'grave'); }
+      }
+    } finally { bt.offerAsking = null; setTimeout(maybeOffer, 0); }
+  }
+
   /** 自動処理だけの「攻撃する時」の効果は、処理し終えたらそのままブロックへ進む */
   function maybeAttackGo() {
     const s = bt.state, pd = s && s.pending;
@@ -1345,7 +1380,11 @@
       else addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k);
     }
     const destroyed = a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : [];
-    for (const k of destroyed) addHint(idOf(k), 'destroyed', ownerOf(k), k);
+    // 「かわりに〜してもよい」の答えを待っている破壊は、「破壊された時」をまだ誘発させない（使わなかったら誘発）
+    const offered = (k) => (s.offers || []).some((o) => o.k === k);
+    for (const k of destroyed) if (!offered(k)) addHint(idOf(k), 'destroyed', ownerOf(k), k);
+    if (a.t === 'declineReplace') { const k = String(a.offer).split(':').pop(); addHint(idOf(k), 'destroyed', ownerOf(k), k); }
+    if (a.t === 'replaceDestroy' && a.saver && !offered(a.saver)) addHint(idOf(a.saver), 'destroyed', ownerOf(a.saver), a.saver);
     // ターンのはじめの効果は「ターンのはじめの処理」パネルで扱う（startTurnFlow）
   }
 
@@ -2024,7 +2063,9 @@
   // ---------- 条件付きの能力 ----------
   /** 盤面の置き換え（battle-state の destroyReplace）で自動処理される「墓地に置くかわりに」の行 */
   const AUTO_REPLACE = /^(?:(?:WS|MM|AC)\s*[−\-ー])?(?:このクリーチャー|これをクロスしたクリーチャー)が(?:破壊される|バトルゾーンから自分の墓地に置かれる)(?:時|とき)、墓地に置くかわりに(?:自分の)?(?:手札に戻す|マナゾーンに置く|裏向きにして自分のシールドに加える|山札に戻す)/;
-  const isAutoReplace = (t) => AUTO_REPLACE.test(t) && !/てもよい|てよい|場合|あれば/.test(t);
+  /** 破壊される時に持ち主が選ぶ置き換え（セイバーなど）。盤面側が申し出を出し、画面が使うか聞く（battle-state の replaceOptions と同じ言い回し） */
+  const OPT_REPLACE = /^セイバー\s*[:：](?!\s*クロスギア)|^このクリーチャーが破壊される時、墓地に置くかわりに手札に戻してもよい|^このクリーチャーが破壊される時、かわりに自分の手札を1枚墓地に置いてよい。そうしたら、このクリーチャーを手札に戻す|^このクリーチャーが破壊される時、種族に.+?とあるカードを1枚、自分の手札から捨ててもよい。そうした場合、このクリーチャーは墓地に置かれるかわりにバトルゾーンにとどまる|^(?:AC\s*[−\-ー―]\s*)?このクリーチャーが破壊される時、かわりに、このクリーチャーにクロスしてあるクロスギアを1枚墓地に置いてもよい/;
+  const isAutoReplace = (t) => OPT_REPLACE.test(t) || (AUTO_REPLACE.test(t) && !/てもよい|てよい|場合|あれば/.test(t));
   /** 「自分のシールドが5枚以上あれば、」などの前提条件を切り出す。{ cond, body } */
   function splitCond(text) {
     const m = String(text).match(/(?:^|、|−)([^、。−]*?(?:であれば|あれば|ならば|場合))、/);
