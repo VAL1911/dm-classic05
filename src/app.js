@@ -802,7 +802,7 @@
         if (a.by !== bt.net.uid) markFlash(a);
       }
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
-      if (ui.tab === 'battle') { closeMenu(); render(); try { mvRun(prevState, bt.state, snap, freshActs); } catch (e) { console.warn(e); } }
+      if (ui.tab === 'battle') { closeMenu(); render(); try { if (mvRun(prevState, bt.state, snap, freshActs)) render(); } catch (e) { console.warn(e); } }
       if (bt.effQueue && bt.effQueue.length) setTimeout(runImmediate, 0);
       setTimeout(maybeAttackGo, 0); setTimeout(maybeOffer, 0);
       setTimeout(answerAsks, 0);
@@ -984,7 +984,7 @@
   // ---------- カードの動きの演出：攻撃・ブレイク、召喚・破壊・手札に戻る・マナチャージ（モック「2」「3」で合意した動き） ----------
   // 盤面は操作のたびに作り直すので、動くカードは画面の上の層（#mv-layer）に複製して動かし、本物は着くまで隠す
   const MV = { ready: 380, atk: 700, move: 800 };
-  const mvState = { hide: {}, timer: null };
+  const mvState = { hide: {}, timer: null, slots: {} }; // slots：砕けている途中のシールドの元の位置（uid → [{k, i, until}]）
   const mvReduced = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
   function mvLayer() { let l = document.getElementById('mv-layer'); if (!l) { l = h('div', { id: 'mv-layer', 'aria-hidden': 'true' }); document.body.append(l); } return l; }
   /** 盤面の全カードの場所（k → {p, zone}）。進化元は数えない */
@@ -1020,6 +1020,19 @@
     clearTimeout(mvState.timer);
     const last = Math.max(...Object.values(mvState.hide));
     mvState.timer = setTimeout(() => { const t = Date.now(); for (const [x, u] of Object.entries(mvState.hide)) if (u <= t) delete mvState.hide[x]; if (ui.tab === 'battle' && bt.room) render(); }, last - Date.now() + 30);
+  }
+  /** ブレイクしたシールドの場所を、砕け終わるまで空けておく（残りのシールドがすぐ並び直さないように） */
+  function mvKeepSlot(uid, k, i, ms) {
+    (mvState.slots[uid] ||= []).push({ k, i, until: Date.now() + ms });
+    mvHide('slot:' + k, ms); // 終わったら描き直す
+  }
+  /** シールドの並び：砕けている途中のシールドの場所に、見えない札をはさむ */
+  function mvShieldRow(uid, list) {
+    const now = Date.now(), slots = (mvState.slots[uid] || []).filter((x) => x.until > now);
+    mvState.slots[uid] = slots;
+    const row = list.map((c) => ({ c }));
+    for (const x of [...slots].sort((a, b) => a.i - b.i)) row.splice(Math.min(x.i, row.length), 0, { slot: x.k });
+    return row;
   }
   const mvWaitCls = (bc) => (bc && mvState.hide[bc.k] > Date.now() ? 'mv-wait' : '');
   /** 複製を層に置いて動かす。vars は CSS 変数（移動量など） */
@@ -1082,6 +1095,8 @@
     if (tk && snap[tk] && after[tk] && after[tk].zone === 'battle') { mvGhost(snap[tk].el, snap[tk].r, 'hurt', { delay: hit, dur: 500 }); mvHide(tk, hit + 500); }
     // ブレイク：ひびが入って砕け、相手の手札（墓地）へ
     for (const x of broken) {
+      const i = ps.players[before[x].p].shield.findIndex((y) => y.k === x);
+      if (i >= 0) mvKeepSlot(before[x].p, x, i, hit + 800);
       if (!snap[x]) continue;
       const to = mvZone(after[x].p, after[x].zone) || snap[x].r;
       mvGhost(snap[x].el, snap[x].r, 'crack', { delay: hit, dur: 800, vars: mvVec(snap[x].r, to, 0.6) });
@@ -1094,6 +1109,7 @@
     if (!ps || !ns || !acts.length || mvReduced() || ui.tab !== 'battle' || !bt.room) return;
     const before = mvWhere(ps), after = mvWhere(ns);
     let atk = null;
+    const slots0 = Object.values(mvState.slots).flat().length;
     try { atk = mvAttack(ps, ns, before, after, snap, acts); } catch (e) { console.warn(e); }
     // ブロックした：ブロッカーが青く光って前に出る
     for (const a of acts) {
@@ -1134,6 +1150,7 @@
         mvHide(k, MV.move);
       }
     }
+    return Object.values(mvState.slots).flat().length > slots0; // シールドの場所を空けた：描き直す
   }
 
   // 相手が直前に動かしたカード：数秒だけ枠を光らせる（再描画しても途中から続ける）
@@ -3487,7 +3504,9 @@
       h('div.zone-cards', null, p.battle.length ? p.battle.map(battleItem) : h('span.zone-empty', null, '—')));
     const fzS = fxZoneAttr(uid, 'shield');
     const shields = h('div.zone.shield-zone', { 'data-z': uid + ':shield', class: (duel ? 'fit ' : '') + fzS.cls, style: fzS.style }, duel ? null : h('div.zone-label', null, `シールド ${p.shield.length}`),
-      h('div.zone-cards', null, p.shield.map((c, i) => {
+      h('div.zone-cards', null, mvShieldRow(uid, p.shield).map(({ c, slot }, i) => {
+        if (slot) return h('div.shield-slot', { 'aria-hidden': 'true' });
+        i = p.shield.indexOf(c);
         const ai = !mine && pick && pick.kind === 'attack' ? attackInfo() : null;
         const selectable = ai && ai.canPlayer;
         return bcard(c, { back: true, label: i + 1, added: duel,

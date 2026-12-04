@@ -131,10 +131,14 @@ function serve() {
     await menu(P, '.side.me .battle-zone .bcard >> nth=0', '攻撃する');
     const need = +((await P.textContent('.pick-bar button.btn.primary')).match(/\/(\d+)/) || [0, 0])[1];
     for (let i = 0; i < need; i++) await P.click(`.side.opp .shield-zone .bcard >> nth=${i}`);
-    await P.click('.pick-bar button.btn.primary'); await P.waitForTimeout(300);
+    await P.click('.pick-bar button.btn.primary');
+    let slot = 0;
+    for (let i = 0; i < 10 && !slot; i++) { slot = await O.locator('.side.me .shield-zone .shield-slot').count(); if (!slot) await P.waitForTimeout(50); }
+    await P.waitForTimeout(300);
     if (await O.isVisible('.pending-panel button:has-text("ブロックしない")')) { await O.click('.pending-panel button:has-text("ブロックしない")'); await P.waitForTimeout(300); }
     while (await O.isVisible('.pending-panel button:has-text("使わない")')) { await O.click('.pending-panel button:has-text("使わない") >> nth=0'); await P.waitForTimeout(200); }
     check(await O.locator('.side.me .shield-zone .bcard').count() === 5 - need, `攻撃で選んだシールド${need}枚がブレイクされる`);
+    check(slot >= 1 || !need, 'ブレイクしたシールドは、砕け終わるまで場所を空けておく（残りがすぐ並び直さない）');
     check(await mvN(P, 'dash') >= 1 && await mvN(O, 'dash') >= 1 && await mvN(O, 'crack') >= need, '攻撃が当たると、攻撃したカードが飛び込み、シールドが砕ける動きが出る');
     // 1手戻す・投了・再戦
     check(!(await P.isVisible('button:has-text("ドロー")')), 'ドロー・1手戻すは「手動操作」の欄にしまってある');
