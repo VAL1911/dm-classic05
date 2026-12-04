@@ -226,7 +226,9 @@ function serve() {
     check(!(await P2.isVisible('#modal.on')), '答えた置き換えをもう一度聞かない');
     await fetchCard(P2, 'エンジェル・ソング', 'hand');
     await P2.click('.side.me .hand-zone .bcard:has-text("エンジェル・ソング") >> nth=0'); await P2.waitForSelector('#bmenu');
-    await P2.click('#bmenu button:has-text("呪文を唱える")'); await P2.click('#modal button:has-text("コストを支払わずに")'); await P2.waitForTimeout(800);
+    await P2.click('#bmenu button:has-text("呪文を唱える")'); await P2.click('#modal button:has-text("コストを支払わずに")'); await P2.waitForTimeout(500);
+    check(await P2.isVisible('.fx-banner:has-text("エンジェル・ソング")') && await O2.isVisible('.fx-banner:has-text("エンジェル・ソング")'), '演出：呪文を唱えると、2人の画面に発動元の帯が出る');
+    await P2.waitForTimeout(300);
     const bzNow = await P2.$$eval('.side .battle-zone .bcard', (els) => els.map((e) => ({ name: e.textContent, tapped: e.classList.contains('tapped') })));
     check(bzNow.filter((x) => !/予言者ジェス/.test(x.name)).every((x) => x.tapped) && bzNow.some((x) => /予言者ジェス/.test(x.name) && !x.tapped),
       '呪文の自動処理：エンジェル・ソングで光以外のクリーチャーがすべてタップされ、光のクリーチャーはそのまま');
@@ -242,8 +244,10 @@ function serve() {
       '呪文の自動処理：ウェーブ・ランスで選んだクリーチャーが手札に戻る（ドラゴンでなければ引くか聞かない）');
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '呪文の後も2人の盤面が一致');
     // ---- バトルゾーンに出た時（怨念怪人ギャスカ：自分の手札をすべて捨てる） ----
-    await putOut('怨念怪人ギャスカ'); await P2.waitForTimeout(600);
+    await putOut('怨念怪人ギャスカ'); await P2.waitForTimeout(400);
     check(await P2.locator('.side.me .hand-zone .bcard').count() === 0, 'バトルゾーンに出た時の自動処理：ギャスカで手札をすべて捨てる');
+    check(await O2.isVisible('.fx-banner:has-text("クリーチャーの効果"):has-text("怨念怪人ギャスカ")'), '演出：クリーチャーの効果が処理されると、相手の画面にも発動元の帯が出る');
+    if (process.env.SHOT) await O2.screenshot({ path: process.env.SHOT });
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'ギャスカの後も2人の盤面が一致');
     // ---- 出来事に反応する能力（相手の天恵の精霊アステリア：相手がカードを引いたら、同じ枚数引く） ----
     await fetchCard(O2, '天恵の精霊アステリア', 'battle'); await P2.waitForTimeout(300);
@@ -269,6 +273,7 @@ function serve() {
     } else { await O2.click('#modal button:has-text("決定")'); await O2.waitForTimeout(300); }
     check(!(await O2.isVisible('#modal .box:has-text("手札からクリーチャーを1体選び")')), '答えたら選択画面が閉じ、もう一度は出ない（出したクリーチャーの効果の画面は別）');
     while (await O2.isVisible('#modal.on')) { const b = O2.locator('#modal button:has-text("使わない"), #modal button:has-text("やめる")'); if (!(await b.count())) break; await b.first().click(); await O2.waitForTimeout(200); }
+    await P2.waitForTimeout(600);
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '相手が選んだ後も2人の盤面が一致');
   } catch (e) {
     console.error(e); failures++;

@@ -796,6 +796,7 @@
         const a = bt.actions[bt.hintSeen];
         if (!fresh && !(typeof a.at === 'number' && a.at >= bt.enteredAt - 2000)) continue;
         try { hintsFromAction(a); } catch (e) { console.warn(e); }
+        try { fxOnAction(a); } catch (e) { console.warn(e); }
         if (a.by !== bt.net.uid) markFlash(a);
       }
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
@@ -897,8 +898,8 @@
     const kind = c.type === '呪文' ? 'k-sp' : c.type === 'クロスギア' ? 'k-xg' : 'k-cr';
     return h('div.bcard', {
       class: [kind, c.civ.length > 1 ? 'multi' : '', bc.tapped ? 'tapped' : '', opts.canAtk ? 'can-atk' : '', opts.playable ? 'playable' : '',
-        bt.detail && bt.detail.k === bc.k ? 'sel' : '', flashCls(bc), opts.cls || ''].join(' '),
-      style: civStyle(c) + ';' + flashStyle(bc), 'data-cid': c.id, 'data-k': bc.k, onclick: opts.onclick, title: opts.canAtk ? '攻撃できます' : null,
+        bt.detail && bt.detail.k === bc.k ? 'sel' : '', flashCls(bc), fxCardCls(bc), opts.cls || ''].join(' '),
+      style: civStyle(c) + ';' + flashStyle(bc) + fxCardStyle(bc), 'data-cid': c.id, 'data-k': bc.k, onclick: opts.onclick, title: opts.canAtk ? '攻撃できます' : null,
     },
       h('div.bc-top', null, h('span.cost', null, c.cost), opts.active && opts.active.length ? h('span.pfx-on', { title: opts.active.map((p) => ({ WS: 'ウェーブストライカー', MM: 'メタモーフ', AC: 'アクセル', TR: 'ターボラッシュ' }[p])).join('・') + 'の能力が有効' }, opts.active.join(' ')) : null, opts.must ? h('span.must-on', { title: '可能であれば攻撃しなければならない' }, '⚔') : null, opts.tmp ? h('span.tmp-on', { title: 'このターンの一時効果：' + tmpText(opts.tmp) }, '⏳') : null, bc.tapped ? h('span.tap', null, 'タップ') : null, opts.sick ? h('span.sick', { title: 'このターンに出たクリーチャーは攻撃できません' }, '召喚酔い') : null),
       h('div.bc-name', null, c.name),
@@ -922,6 +923,62 @@
   const gearIcon = () => svgEl('svg', { width: 11, height: 11, viewBox: '0 0 12 12', 'aria-hidden': 'true' },
     svgEl('circle', { cx: 6, cy: 6, r: 3.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }), svgEl('circle', { cx: 6, cy: 6, r: 1, fill: 'currentColor' }),
     svgEl('path', { d: 'M6 .6v1.8M6 9.6v1.8M.6 6h1.8M9.6 6h1.8M2.2 2.2l1.3 1.3M8.5 8.5l1.3 1.3M2.2 9.8l1.3-1.3M8.5 3.5l1.3-1.3', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round' }));
+  // ---------- 効果の演出：呪文を唱えた・効果が出た時に、発動元を帯で見せ、影響を受けたカードとゾーンを光らせる ----------
+  const FX_MS = 2600;
+  const fxState = { banners: [], hit: {}, zone: {}, timer: null };
+  const fxColor = (id) => { const c = card(id); return c ? `var(${CIV_VAR[c.civ[0]]})` : 'var(--accent)'; };
+  function fxRerender() { clearTimeout(fxState.timer); fxState.timer = setTimeout(() => { if (ui.tab === 'battle' && bt.room) render(); }, FX_MS + 80); }
+  /** 盤面のログのうち、この操作で増えたもの */
+  const logsOf = (a) => (bt.state.log || []).filter((e) => e.at === a.at && e.by === a.by && !e.chat && !e.warn).map((e) => e.text);
+  /** 届いた操作の演出（自分の操作にも相手の操作にも） */
+  function fxOnAction(a) {
+    const s = bt.state, now = Date.now();
+    const isCast = (a.t === 'move' && a.as === 'cast') || (a.t === 'trigger' && a.use && card((DMBattle.find(s, a.k) || { card: {} }).card.id) && card(DMBattle.find(s, a.k).card.id).type === '呪文');
+    let srcId = null, label = null, key = null;
+    if (isCast) { srcId = DMBattle.find(s, a.k).card.id; label = a.t === 'trigger' ? 'S・トリガー 呪文' : '呪文'; key = 'cast:' + a.id; }
+    else if (a.fx && card(a.fx.id)) { srcId = a.fx.id; label = card(a.fx.id).type === '呪文' ? '呪文の効果' : card(a.fx.id).type === 'クロスギア' ? 'クロスギアの効果' : 'クリーチャーの効果'; key = 'fx:' + a.fx.r; }
+    if (!srcId) return;
+    fxState.banners = fxState.banners.filter((x) => now - x.t < FX_MS);
+    // 同じ呪文の「唱えた」と、その効果の処理は1つの帯にまとめる。続けて発動した効果は帯を重ねる（3枚まで）
+    const b = fxState.banners.find((x) => x.key === key || (x.cardId === srcId && x.by === a.by));
+    const lines = isCast ? [] : logsOf(a);
+    if (b) { b.t = now; for (const l of lines) if (!b.lines.includes(l)) b.lines.push(l); b.lines = b.lines.slice(-4); if (a.fx) b.key = key; }
+    else fxState.banners = [...fxState.banners, { key, cardId: srcId, label, by: a.by, who: s.players[a.by] ? s.players[a.by].name : '', lines: lines.slice(-4), t: now }].slice(-3);
+    // 影響を受けたカード・ゾーン
+    if (!isCast) {
+      const ks = [a.k, a.onto, a.target !== 'player' ? a.target : null, ...(Array.isArray(a.more) ? a.more : []), ...(Array.isArray(a.ks) ? a.ks : [])].filter((k) => typeof k === 'string');
+      for (const k of ks) {
+        const f = DMBattle.find(s, k);
+        if (!f) continue;
+        fxState.hit[k] = { t: now, id: srcId };
+        if (f.zone !== 'battle' && !f.parent) fxState.zone[`${f.p}:${f.zone}`] = { t: now, id: srcId }; // バトルゾーンのカードは、カード自体を光らせる
+      }
+      const who = a.target && s.players[a.target] ? a.target : a.by;
+      if (a.t === 'deckTop') fxState.zone[`${a.by}:${a.to}`] = { t: now, id: srcId };
+      if (a.t === 'draw') fxState.zone[`${a.by}:hand`] = { t: now, id: srcId };
+      if (a.t === 'discardAll' || a.t === 'randomDiscard') fxState.zone[`${who}:grave`] = { t: now, id: srcId };
+      if (a.t === 'playerFx' || a.t === 'shuffle' || a.t === 'reshield') fxState.zone[`${a.target || a.by}:${a.t === 'reshield' ? 'shield' : 'deck'}`] = { t: now, id: srcId };
+    }
+    fxRerender();
+  }
+  const fxAge = (rec) => (rec ? Date.now() - rec.t : Infinity);
+  const fxCardCls = (bc) => (bc && fxAge(fxState.hit[bc.k]) < FX_MS ? 'fx-hit' : '');
+  const fxCardStyle = (bc) => { const r = bc && fxState.hit[bc.k]; return r && fxAge(r) < FX_MS ? `;--fxc:${fxColor(r.id)};--fxd:-${fxAge(r)}ms` : ''; };
+  /** ゾーンを光らせる（zone：hand・mana・grave・shield・battle・deck） */
+  const fxZoneAttr = (uid, zone) => { const r = fxState.zone[`${uid}:${zone}`]; return r && fxAge(r) < FX_MS ? { cls: 'fx-zone', style: `--fxc:${fxColor(r.id)};--fxd:-${fxAge(r)}ms` } : { cls: '', style: '' }; };
+  /** 発動元の帯（盤面の上に重ねる） */
+  function fxBannerView() {
+    const list = fxState.banners.filter((b) => fxAge(b) < FX_MS);
+    if (!list.length) return null;
+    return h('div.fx-stack', null, list.map((b) => {
+      const c = card(b.cardId), mine = b.by === bt.net.uid;
+      return h('div.fx-banner', { style: `${civStyle(c)};--fxd:-${fxAge(b)}ms`, class: mine ? 'mine' : 'opp', 'data-cid': c.id },
+        h('div.fx-head', null, h('span.fx-label', null, b.label), h('span.fx-who', null, mine ? 'あなた' : b.who)),
+        h('div.fx-name', null, h('span.cost', null, c.cost), c.name),
+        b.lines.length ? h('div.fx-lines', null, b.lines.map((l) => h('div', null, l))) : null);
+    }));
+  }
+
   // 相手が直前に動かしたカード：数秒だけ枠を光らせる（再描画しても途中から続ける）
   const FLASH_MS = 3000;
   const flashAge = (bc) => { const t = bc && bt.flash && bt.flash[bc.k]; return t ? Date.now() - t : Infinity; };
@@ -973,7 +1030,8 @@
     tip.style.left = x + 'px'; tip.style.top = y + 'px';
   });
 
-  const send = (a) => { closeMenu(); return bt.room.send(a); };
+  // 効果の処理中に送る操作には、発動元のカード（fx）を付ける（2人の画面で演出に使う）
+  const send = (a) => { closeMenu(); if (bt.curFx && !a.fx && a.t !== 'chat') a = { ...a, fx: bt.curFx }; return bt.room.send(a); };
   const mv = (k, to, extra = {}) => send({ t: 'move', k, to, ...extra });
   /** 支払ったマナ（pay）があれば操作に付ける。コストを支払わないときは付けない */
   const withPay = (a, pay) => (pay === undefined ? a : { ...a, pay });
@@ -2896,7 +2954,9 @@
         const plan = effectPlan(effs[item.step], l.text, { k: item.srcK });
         item.step++;
         if (!plan || skip) continue;
-        const ok = await plan.run();
+        bt.curFx = { id: item.cardId, r: item.id };
+        let ok;
+        try { ok = await plan.run(); } finally { bt.curFx = null; }
         if (!ok) { item.step--; return; } // やめた：同じ効果から再開できるように戻す
         // 「〜てもよい。そうした場合」：最初の手順（コスト）で何も選ばなかったら、残りは行わない
         if (ok === 'none' && isCostLine(l.orig || l.text) && item.step === 1) { toast('コストを払わなかったので、残りの効果は行いません'); break; }
@@ -3265,9 +3325,11 @@
       ? h('div.xgroup', { title: `クロス中：${card(c.id).name} ＋ ${c.gears.map((g) => card(g.id).name).join('・')}` }, h('span.xg-tag', null, 'クロス'), battleCard(c),
         c.gears.map((g) => [h('span.xg-link', { 'aria-hidden': 'true' }, h('i', null, '✕')), bcard(g, { onclick: (e) => (pick ? null : menuGear(e, g)) })]))
       : battleCard(c));
-    const battle = h('div.zone.battle-zone', null, h('div.zone-label', null, 'バトルゾーン'),
+    const fzB = fxZoneAttr(uid, 'battle');
+    const battle = h('div.zone.battle-zone', { class: fzB.cls, style: fzB.style }, h('div.zone-label', null, 'バトルゾーン'),
       h('div.zone-cards', null, p.battle.length ? p.battle.map(battleItem) : h('span.zone-empty', null, '—')));
-    const shields = h('div.zone.shield-zone', { class: duel ? 'fit' : '' }, duel ? null : h('div.zone-label', null, `シールド ${p.shield.length}`),
+    const fzS = fxZoneAttr(uid, 'shield');
+    const shields = h('div.zone.shield-zone', { class: (duel ? 'fit ' : '') + fzS.cls, style: fzS.style }, duel ? null : h('div.zone-label', null, `シールド ${p.shield.length}`),
       h('div.zone-cards', null, p.shield.map((c, i) => {
         const ai = !mine && pick && pick.kind === 'attack' ? attackInfo() : null;
         const selectable = ai && ai.canPlayer;
@@ -3281,15 +3343,15 @@
     const civSummary = ['光', '水', '闇', '火', '自然'].filter((cv) => civCount[cv]).map((cv) => cv + civCount[cv]).join('・');
     // 対戦中のマナ：文明の色の小さな札。押すとマナの一覧を開く
     const mana = duel
-      ? h('div.zone.mana-zone.compact.clickable', { onclick: () => { if (pick) return; bt.modal = { kind: 'mana', uid }; render(); }, title: '押すとマナゾーンの一覧を開きます' },
+      ? h('div.zone.mana-zone.compact.clickable', { class: fxZoneAttr(uid, 'mana').cls, style: fxZoneAttr(uid, 'mana').style, onclick: () => { if (pick) return; bt.modal = { kind: 'mana', uid }; render(); }, title: '押すとマナゾーンの一覧を開きます' },
         h('div.zone-label', null, `マナ ${p.mana.length}（使用可 ${usable}）`, civSummary ? h('span.civ-sum', null, civSummary) : null, h('span.list-hint', null, '一覧 ▸')),
         h('div.mana-tiles', null, p.mana.map((c) => { const x = card(c.id); return h('span.mana-tile', { class: [c.tapped ? 'tapped' : '', x.civ.length > 1 ? 'multi' : ''].join(' '), style: civStyle(x), 'data-cid': x.id, 'data-k': c.k }, x.civ.length > 1 ? '多' : CIV_CHAR[x.civ[0]]); })))
       : h('div.zone.mana-zone', null,
         h('div.zone-label', null, `マナ ${p.mana.length}（使用可 ${usable}）`),
         h('div.zone-cards.small', null, p.mana.map((c) => bcard(c, { onclick: (e) => (pick ? null : menuMana(e, c, mine)) }))));
     const piles = h('div.piles', { class: mine && bt.pileControls ? 'with-controls' : '' },
-      h('div.pile.clickable', { onclick: (e) => (pick ? null : mine ? menuDeck(e) : menuOppDeck(e, uid)) }, h('b', null, p.deck.length), h('span', null, '山札')),
-      h('div.pile.clickable', { onclick: () => { bt.modal = { kind: 'grave', uid }; render(); } }, h('b', null, p.grave.length), h('span', null, '墓地'),
+      h('div.pile.clickable', { class: fxZoneAttr(uid, 'deck').cls, style: fxZoneAttr(uid, 'deck').style, onclick: (e) => (pick ? null : mine ? menuDeck(e) : menuOppDeck(e, uid)) }, h('b', null, p.deck.length), h('span', null, '山札')),
+      h('div.pile.clickable', { class: fxZoneAttr(uid, 'grave').cls, style: fxZoneAttr(uid, 'grave').style, onclick: () => { bt.modal = { kind: 'grave', uid }; render(); } }, h('b', null, p.grave.length), h('span', null, '墓地'),
         p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null),
       mine ? bt.pileControls : null);
     // 手札：いまのマナで使えるカードの縁を光らせる（自分のターン中だけ）。使えないカードは通常表示
@@ -3300,9 +3362,9 @@
       return R.payCost(s, x, me) <= freeMana.length && x.civ.every((cv) => freeCivs.has(cv)) && !R.playLock(s, x, me, as);
     };
     const hand = mine
-      ? h('div.zone.hand-zone', { class: duel ? 'fit' : '' }, h('div.zone-label', null, `手札 ${p.hand.length}`, h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuMyHandAll(e) }, '手札全体の操作')),
+      ? h('div.zone.hand-zone', { class: (duel ? 'fit ' : '') + fxZoneAttr(uid, 'hand').cls, style: fxZoneAttr(uid, 'hand').style }, h('div.zone-label', null, `手札 ${p.hand.length}`, h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuMyHandAll(e) }, '手札全体の操作')),
         h('div.zone-cards', null, p.hand.map((c) => bcard(c, { playable: playable(c), onclick: (e) => (pick ? null : menuHand(e, c)) }))))
-      : h('div.zone.hand-zone.opp.clickable', { class: duel ? 'fit' : '', onclick: (e) => (pick ? null : menuOppHand(e, uid)), title: '押すと相手の手札への操作（捨てさせる・見る）' }, h('div.zone-label', null, `手札 ${p.hand.length}`),
+      : h('div.zone.hand-zone.opp.clickable', { class: (duel ? 'fit ' : '') + fxZoneAttr(uid, 'hand').cls, style: fxZoneAttr(uid, 'hand').style, onclick: (e) => (pick ? null : menuOppHand(e, uid)), title: '押すと相手の手札への操作（捨てさせる・見る）' }, h('div.zone-label', null, `手札 ${p.hand.length}`),
         h('div.zone-cards.small', null, p.hand.map(() => bcard(null, { back: true }))));
     const reveal = p.reveal.length ? h('div.zone.reveal-zone', null,
       h('div.zone-label', null, `公開中 ${p.reveal.length}枚（表向き）`, mine ? h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuRevealAll(e) }, 'すべてまとめて移動') : null),
@@ -3566,7 +3628,7 @@
     if (bt.modal) battleModal();
     if (duel) {
       document.body.classList.add('duel');
-      return [h('div.table-wrap.duel-wrap', null, board, logPanel), resultPanel ? h('div.result-float', null, resultPanel) : null, processDock()];
+      return [h('div.table-wrap.duel-wrap', null, board, logPanel), resultPanel ? h('div.result-float', null, resultPanel) : null, processDock(), fxBannerView()];
     }
     const immediateBox = controls ? h('label.check', { title: '召喚・呪文・S・トリガーなどで、対象を選ぶ必要がない効果（例：青銅の鎧）は「実行」を押さずにすぐ処理します' },
       h('input', { type: 'checkbox', checked: immediateOn(), onchange: (e) => { localStorage.setItem('dm-auto-immediate', e.target.checked ? 'on' : 'off'); render(); if (e.target.checked) runImmediate(); } }), ' 選ぶもののない効果はすぐ処理') : null;
