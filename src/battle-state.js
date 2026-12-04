@@ -1756,7 +1756,9 @@
         if (a.as === 'cast') (s.castThisTurn ||= {})[a.by] = true;
         // バトルゾーンから墓地へ：「墓地に置くかわりに〜」の置き換え
         const repl = a.to === 'grave' && f.zone === 'battle' && !f.parent && !a.noReplace ? destroyReplace(s, c, f.p, a.as === 'destroy') : null;
-        const to = repl ? (repl.stay ? 'battle' : repl.to) : a.to; // stay：ミハイルでバトルゾーンにとどまる
+        // チャージャー：唱えた呪文は墓地のかわりにマナゾーンへ
+        const charger = a.as === 'cast' && a.to === 'grave' && has(s.infoOf(c.id), /^チャージャー/);
+        const to = charger ? 'mana' : repl ? (repl.stay ? 'battle' : repl.to) : a.to; // stay：ミハイルでバトルゾーンにとどまる
         if (f.zone === 'hand' && !f.parent && to === 'grave' && a.as !== 'cast') recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 }); // 手札を捨てた
         if (f.zone === 'battle' && !f.parent && to !== 'battle') recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p }); // バトルゾーンを離れた
         if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) offerReplace(s, c, f.p, a.id);
@@ -1782,7 +1784,7 @@
         const label = shown ? cn : '1枚';
         const extra = moving.length > 1 ? `（進化元${moving.length - 1}枚も一緒に）` : '';
         const verb = a.as === 'summon' ? `${cn}を召喚`
-          : a.as === 'cast' ? `呪文${cn}を唱えた（墓地へ）`
+          : a.as === 'cast' ? `呪文${cn}を唱えた（${charger ? 'チャージャー：マナゾーンへ' : '墓地へ'}）`
           : a.as === 'generate' ? `${cn}をジェネレート`
           : a.as === 'destroy' ? `${whose(f.p)}${cn}を破壊`
           : f.zone === 'shield' && to === 'hand' ? `${whose(f.p)}シールドを1枚ブレイク（${f.p === a.by ? '' : owner(f.p) + 'の'}手札へ）`

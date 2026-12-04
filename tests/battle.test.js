@@ -1008,3 +1008,17 @@ test('部屋のルール：部屋主だけが対戦前に変えられ、着席�
   s = add('u1', 'setMode', { mode: 'free', name: 'A' });
   assert.strictEqual(s.mode, 'owned', '対戦中は変えられない'); assert.strictEqual(s.order.length, 2);
 });
+
+test('チャージャー：唱えた呪文は墓地ではなくマナゾーンへ', () => {
+  const r = room(['ライトニング・チャージャー', ...DECK.slice(1)]);
+  let s = r.R();
+  let c = r.get(s, r.P, 'ライトニング・チャージャー');
+  s = r.add(r.P, 'move', { k: c.k, to: 'hand' });
+  s = r.add(r.P, 'move', { k: c.k, to: 'grave', as: 'cast' });
+  const q = s.players[r.P];
+  assert.ok(q.mana.some((x) => x.k === c.k), 'マナゾーンにある'); assert.ok(!q.grave.some((x) => x.k === c.k), '墓地にはない');
+  c = r.get(s, r.P, 'ホーリー・スパーク');
+  s = r.add(r.P, 'move', { k: c.k, to: 'hand' });
+  s = r.add(r.P, 'move', { k: c.k, to: 'grave', as: 'cast' });
+  assert.ok(s.players[r.P].grave.some((x) => x.k === c.k), 'チャージャーでない呪文は墓地へ');
+});
