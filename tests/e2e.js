@@ -69,6 +69,12 @@ function serve() {
     await A.locator('.deck-edit .cards .card').first().click(); await A.locator('.deck-edit .cards .card').first().click();
     await A.hover('.deck-edit .cards .card >> nth=0'); await A.waitForTimeout(150);
     check(await A.isVisible('#tip.on') && (await A.textContent('#tip')).includes('スパイラル・ゲート'), 'デッキ作成画面でカードにマウスを乗せると詳細が出る');
+    await A.click('.help-btn'); await A.waitForTimeout(100);
+    await A.click('#modal .kw-list button:has-text("W・ブレイカー")'); await A.waitForTimeout(100);
+    check((await A.textContent('#modal .kw-body')).includes('2枚ブレイク'), 'デッキ作成画面の「？ 説明」でキーワード能力の説明が見られる');
+    await A.click('#modal button:has-text("この能力で一覧を絞り込む")'); await A.waitForTimeout(200);
+    check(await A.locator('.deck-edit .filters select').nth(4).inputValue() === 'wbreaker' && !(await A.isVisible('#modal.on')), '説明の窓からその能力で一覧を絞り込める');
+    await A.selectOption('.deck-edit .filters select >> nth=4', ''); await A.waitForTimeout(100);
     await A.mouse.move(1, 1);
     check((await A.textContent('.deck-side')).includes('×1'), '制限カードは2枚目を入れられない');
     await A.click('.deck-row button.mini:has-text("−")');

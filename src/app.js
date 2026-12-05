@@ -777,7 +777,9 @@
       sel('owned', '表示', [['', 'すべて'], ['owned', '所持カードのみ'], ['missing', '未所持のみ']]),
       sel('civ', '文明', [['', 'すべて'], ...CIVS.map((c) => [c, c + '（多色含む）']), ['multi', '多色のみ']]),
       sel('type', 'タイプ', [['', 'すべて'], ...[...new Set(CARDS.cards.map((c) => c.type))].map((t) => [t, t])]),
-      sel('kw', 'キーワード能力', KW_OPTIONS),
+      h('div', null, h('div.label.kw-label', null, 'キーワード能力',
+        h('button.help-btn', { type: 'button', title: 'キーワード能力の説明を見る', onclick: () => showKwHelp(Math.max(0, KW_HELP.findIndex((x) => KW_HELP_KEY[x[1]] === f.kw)), (key) => { f.kw = key; f.page = 0; render(); toast(`「${(DMEffects.KEYWORDS.find((k) => k.key === key) || {}).label}」で絞り込みました`); }) }, '？ 説明')),
+        h('select', { onchange: (e) => { f.kw = e.target.value; f.page = 0; render(); } }, KW_OPTIONS.map(([v, t]) => h('option', { value: v, selected: f.kw === v }, t)))),
       sel('cost', 'コスト', [['', 'すべて'], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)]), ['8+', '8以上']]),
       sel('sort', '並び順', SORT_OPTIONS),
       h('div', null, h('div.label', null, '検索（名前・種族・効果）'),
@@ -4065,6 +4067,26 @@
     [/^(?:ターボラッシュ|TR)$/, 'ターボラッシュ（TR）', 'このターンに自分の他のクリーチャーがシールドをブレイクしていれば、このターンの間「TR−」の能力が働く。'],
     [/^進化V?$/, '進化', '「進化−」に書かれたクリーチャーの上に重ねて出す（下のカードは進化元になる）。進化クリーチャーは出たターンでも攻撃できる。'],
   ];
+  /** ヘルプの項目 → キーワード能力の絞り込みのキー（DMEffects.KEYWORDS の key） */
+  const KW_HELP_KEY = { 'S・トリガーX': 'striggerx', 'S・トリガー': 'strigger', 'W・ブレイカー': 'wbreaker', 'T・ブレイカー': 'tbreaker', 'クルー・ブレイカー': 'crewbreaker',
+    '文明・種族つきのブロッカー': 'blocker', 'ブロッカー': 'blocker', 'スピードアタッカー': 'speed', 'パワーアタッカー': 'power', '文明つきのスレイヤー': 'slayer', 'スレイヤー': 'slayer',
+    'ステルス': 'stealth', 'セイバー': 'saver', 'G・ゼロ': 'gzero', 'シンパシー': 'sympathy', 'チャージャー': 'charger', 'サイレントスキル（SS）': 'ss', 'タップ・トリガー（TT）': 'tt',
+    'サバイバー（SV）': 'sv', 'ウェーブストライカー（WS）': 'ws', 'メタモーフ（MM）': 'mm', 'アクセル（AC）': 'ac', 'ターボラッシュ（TR）': 'tr', '進化': 'evolution' };
+  /** デッキ作成画面の「？ 説明」：キーワード能力の一覧から選んで説明を見る窓。onFilter(key) で一覧を絞り込む */
+  function showKwHelp(i, onFilter) {
+    const it = KW_HELP[i], key = KW_HELP_KEY[it[1]];
+    const ex = key ? ORIGINALS.filter((c) => kwOf(c).includes(key)).slice(0, 3) : [];
+    const groups = [['基本のキーワード', (x) => !/（/.test(x[1])], ['「○○−」がつく能力', (x) => /（/.test(x[1])]];
+    const box = h('div.box.kwbox', { onclick: (e) => e.stopPropagation() },
+      h('div.kw-hd', null, h('b', null, 'キーワード能力の説明'), h('span.note', null, '左から選ぶと説明が出ます'), h('button.btn.kw-x', { onclick: closeModal }, '閉じる')),
+      h('div.kw-list', null, groups.map(([g, f]) => [h('div.kw-grp', null, g),
+        KW_HELP.map((x, j) => f(x) ? h('button', { class: j === i ? 'on' : '', onclick: () => showKwHelp(j, onFilter) }, x[1]) : null)])),
+      h('div.kw-body', null, h('h3', null, it[1]), h('div.kw-help', null, it[2]),
+        ex.length ? [h('div.note', { style: 'margin-top:14px' }, 'この能力を持つカードの例'),
+          h('div.kw-exs', null, ex.map((c) => h('span.kw-ex', { style: civStyle(c), 'data-cid': c.id }, c.name)))] : null,
+        key ? h('button.btn.primary', { style: 'margin-top:4px', onclick: () => { closeModal(); onFilter(key); } }, 'この能力で一覧を絞り込む') : null));
+    $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+  }
   const KW_SCAN = new RegExp('(S・トリガーX|S・トリガー|W・ブレイカー|T・ブレイカー|クルー・ブレイカー|' + KW_CIVS + '*(?:ドラゴン・)?ブロッカー|スピードアタッカー|パワーアタッカー(?:\\+\\d+)?|' + KW_CIVS + '*スレイヤー|(?:光|水|闇|火|自然)ステルス|セイバー|G・ゼロ|シンパシー|チャージャー|サイレントスキル|ウェーブストライカー|メタモーフ|アクセル|ターボラッシュ|サバイバー|^(?:SS|TT|SV|WS|MM|AC|TR)(?=[−－―-])|^進化V?(?=[−－―：:-]))', 'g');
   const kwHelpOf = (w) => KW_HELP.find(([re]) => re.test(w));
   /** 能力の文の中のキーワード能力を、押すと説明が出るボタンにする（《カード名》の中は対象外） */
