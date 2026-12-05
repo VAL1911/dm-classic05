@@ -816,7 +816,7 @@
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
       if (ui.tab === 'battle') { closeMenu(); render(); try { if (mvRun(prevState, bt.state, snap, freshActs)) render(); } catch (e) { console.warn(e); } }
       if (bt.effQueue && bt.effQueue.length) setTimeout(runImmediate, 0);
-      setTimeout(maybeAttackGo, 0); setTimeout(maybeOffer, 0);
+      setTimeout(maybeAttackGo, 0); setTimeout(maybeOffer, 0); setTimeout(maybeAutoResolve, 0);
       setTimeout(answerAsks, 0);
       // 入室より前に始まっていたターンには出さない
       const lastTurnAct = [...bt.actions].reverse().find((x) => ['end', 'extraTurn', 'start'].includes(x.t));
@@ -1457,6 +1457,27 @@
   }
 
   /** 自動処理だけの「攻撃する時」の効果は、処理し終えたらそのままブロックへ進む */
+  /**
+   * バトルの結果（どちらが破壊されるか）とダイレクトアタックを、手動モードがオフなら攻撃した側の画面で自動で確定する。
+   * 結果は盤面の演出（破壊・ゆれ）とログで分かる。数値を直したい時は手動モードにすると、確定の画面が出る
+   */
+  function maybeAutoResolve() {
+    const s = bt.state, me = bt.net.uid, pd = s && s.pending;
+    if (!pd || s.winner || pd.stage !== 'resolve' || pd.by !== me || manualOn() || bt.effBusy || $('#modal').classList.contains('on')) return;
+    const atk = DMBattle.find(s, pd.k);
+    if (!atk) return;
+    const foe = (pd.blocker && DMBattle.find(s, pd.blocker)) || (pd.target !== 'player' ? DMBattle.find(s, pd.target) : null);
+    const dp = s.players[pd.def];
+    if (!foe && dp.shield.length) return; // ブレイクするシールドは自分で選ぶ
+    const key = `${s.turn}:${pd.k}:${foe ? foe.card.k : 'direct'}`;
+    if (bt.autoResolved === key) return;
+    bt.autoResolved = key;
+    if (!foe) { send({ t: 'resolve', direct: true }); return; }
+    const bk = R.battleKills(s, atk.card, foe.card, R.power(s, atk.card, true, foe.card), R.power(s, foe.card, false, atk.card), !!pd.blocker);
+    setTimeout(() => send({ t: 'resolve', destroy: [bk.killA ? atk.card.k : null, bk.killD ? foe.card.k : null].filter(Boolean) }), 250);
+  }
+  /** 自動で確定するバトルか（手動モードがオフで、攻撃した側がまだ確定していない） */
+  const autoBattle = (s, pd) => !manualOn() && pd.stage === 'resolve' && (!!pd.blocker || pd.target !== 'player' || !s.players[pd.def].shield.length);
   function maybeAttackGo() {
     const s = bt.state, pd = s && s.pending;
     if (!pd || pd.stage !== 'attackFx' || pd.by !== bt.net.uid || bt.effBusy) return;
@@ -1474,7 +1495,7 @@
     const an = card(atk.card.id).name;
     const tgt = pd.target === 'player' ? null : DMBattle.find(s, pd.target);
     const head = h('div.pending-head', null, h('b', null, `⚔ ${ap.name} の「${an}」が ${tgt ? `${dp.name} の「${card(tgt.card.id).name}」` : dp.name} を攻撃`),
-      h('button.btn.mini-btn', { onclick: async () => { if (await askConfirm('攻撃の自動処理をやめて、ここから手動で処理します。', 'やめる')) send({ t: 'cancelAttack' }); } }, '自動処理をやめる'));
+      manualOn() ? h('button.btn.mini-btn', { onclick: async () => { if (await askConfirm('攻撃の自動処理をやめて、ここから手動で処理します。', 'やめる')) send({ t: 'cancelAttack' }); } }, '自動処理をやめる') : null);
     let body;
     if (pd.stage === 'attackFx') {
       if (me === pd.by) {
@@ -1498,6 +1519,7 @@
       const blocker = pd.blocker ? DMBattle.find(s, pd.blocker) : null;
       const foe = blocker || tgt;
       if (me !== pd.by) body = h('div.note', null, `${ap.name} が${foe ? 'バトル' : 'ブレイク'}を処理しています…`);
+      else if (autoBattle(s, pd)) body = h('div.note', null, foe ? 'バトルの結果を処理しています…' : 'ダイレクトアタック！');
       else if (foe) {
         // バトル：パワーを比べる（数値は効果に合わせて直せる）
         const d = bt.battleDraft && bt.battleDraft.key === pd.k + '/' + foe.card.k ? bt.battleDraft
@@ -2158,7 +2180,7 @@
     ].filter(([, el]) => el);
     if (!parts.length) { bt.dockSig = null; return null; }
     // 自分が操作するものがあるか（相手の操作を待っているだけなら、小さくしたまま出す）
-    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger' || pd.stage === 'guard' || pd.stage === 'defPick') && pd.def === me) || ((pd.stage === 'resolve' || pd.stage === 'attackFx') && pd.by === me)))
+    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger' || pd.stage === 'guard' || pd.stage === 'defPick') && pd.def === me) || (((pd.stage === 'resolve' && !autoBattle(s, pd)) || pd.stage === 'attackFx') && pd.by === me)))
       || (bt.effQueue || []).length > 0 || (bt.hints || []).length > 0 || !!(s.ssPending && s.ssPending.uid === me);
     const sig = JSON.stringify([pd && [pd.stage, pd.k, pd.blocker, (pd.broken || []).length], (bt.effQueue || []).map((x) => x.id + ':' + x.step), (bt.hints || []).map((x) => x.id), s.ssPending && s.ssPending.uid, myTurnToAct]);
     if (sig !== bt.dockSig) { bt.dockSig = sig; bt.dockMin = !myTurnToAct; }
