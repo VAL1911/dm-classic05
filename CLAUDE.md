@@ -18,6 +18,7 @@ GitHub Pages で公開（リポジトリ val1911/dm-classic05）。対戦相手�
   ルールの判定は `rules` にまとめて書き出している（power・breakers・battleKills・gZero・prefixActive など）。
 - `src/app.js`：画面のすべて。効果の自動処理（`hintsFromAction` → `effQueue` → `runStep`、`SPECIALS` 表、相手に選ばせる `ask`）、
   演出（`fxOnAction` の帯、`mvRun` のカードの動き）、描画。
+- `src/effect-parse.js`：能力の文から値（対象・条件・予約・一時効果・相手に選ばせる効果など）を読む処理。ブラウザに依存しない（`tools/build-effects.js` でも使う）。
 - `src/net.js`：通信（Firebase とテスト用のローカル）。`src/storage.js`：ブラウザ内の保存。
 - `src/app.css`、`src/index.template.html` → `tools/build-html.js` で **`dist/index.html` と `index.html` に1ファイルへまとめる**。
 - `data/cards.json`：カードのデータ（能力の文の行 `text`、ルビ）。キーワード能力のフラグはなく、能力の文の行から読み取る。
