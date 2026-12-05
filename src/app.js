@@ -1435,7 +1435,7 @@
     bt.offerAsking = o.id; done.add(o.id);
     try {
       const nm = card(o.snap.id).name;
-      const v = await askChoice(`「${nm}」が破壊されます。かわりの処理を使いますか？`, [['no', '使わない'], ...o.opts.map((x, i) => [i, x.label, true])]);
+      const v = await askChoice(o.ask || `「${nm}」が破壊されます。かわりの処理を使いますか？`, [['no', o.ask ? 'しない' : '使わない'], ...o.opts.map((x, i) => [i, x.label, true])]);
       if (v === null || v === 'no') { send({ t: 'declineReplace', offer: o.id }); return; }
       const opt = o.opts[v], a = { t: 'replaceDestroy', offer: o.id, opt: v };
       if (opt.type === 'saver') a.saver = opt.by;
@@ -1558,6 +1558,12 @@
           h('div.row', { style: 'gap:6px;margin:6px 0' }, dp.shield.map((x, i) => h('button.shield-pick', { class: d.ks.includes(x.k) ? 'on' : '', onclick: () => { d.ks = d.ks.includes(x.k) ? d.ks.filter((k) => k !== x.k) : [...d.ks, x.k]; render(); } }, i + 1))),
           h('button.btn.primary', { disabled: !d.ks.length, onclick: () => { bt.breakDraft = null; send({ t: 'resolve', breaks: d.ks }); } }, `${d.ks.length}枚ブレイクする`)];
       }
+    } else if (pd.stage === 'aqua' || pd.stage === 'bbPick') {
+      // アクア・マスター（表向きにする）／ブロックされた時のブレイク：攻撃した側がシールドを1枚選ぶ
+      const dp = s.players[pd.def], aq = pd.stage === 'aqua';
+      if (me !== pd.by) body = h('div.note', null, `${ap.name} が${aq ? '表向きにする' : 'ブレイクする'}シールドを選んでいます…`);
+      else body = [h('div', null, aq ? `「${card(atk.card.id).name}」の効果：表向きにする${dp.name}のシールドを1枚選んでください` : `「${pd.bbName}」の効果：ブロックされたので、ブレイクする${dp.name}のシールドを1枚選んでください`),
+        h('div.row', { style: 'gap:6px;margin:6px 0' }, dp.shield.map((x, i) => h('button.shield-pick', { disabled: aq && x.up, title: x.up ? `表向き：${card(x.id).name}` : null, onclick: () => send({ t: aq ? 'aquaUp' : 'bbPick', k: x.k }) }, i + 1)))];
     } else if (pd.stage === 'defPick') {
       // メロッペ・キュロロ：ブレイクされるシールドを守る側が選ぶ
       if (me === pd.def) {
@@ -2186,7 +2192,7 @@
     ].filter(([, el]) => el);
     if (!parts.length) { bt.dockSig = null; return null; }
     // 自分が操作するものがあるか（相手の操作を待っているだけなら、小さくしたまま出す）
-    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger' || pd.stage === 'guard' || pd.stage === 'defPick') && pd.def === me) || (((pd.stage === 'resolve' && !autoBattle(s, pd)) || pd.stage === 'attackFx') && pd.by === me)))
+    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger' || pd.stage === 'guard' || pd.stage === 'defPick') && pd.def === me) || (((pd.stage === 'resolve' && !autoBattle(s, pd)) || pd.stage === 'attackFx' || pd.stage === 'aqua' || pd.stage === 'bbPick') && pd.by === me)))
       || (bt.effQueue || []).length > 0 || (bt.hints || []).length > 0 || !!(s.ssPending && s.ssPending.uid === me);
     const sig = JSON.stringify([pd && [pd.stage, pd.k, pd.blocker, (pd.broken || []).length], (bt.effQueue || []).map((x) => x.id + ':' + x.step), (bt.hints || []).map((x) => x.id), s.ssPending && s.ssPending.uid, myTurnToAct]);
     if (sig !== bt.dockSig) { bt.dockSig = sig; bt.dockMin = !myTurnToAct; }
@@ -3996,6 +4002,7 @@
     else if (pd && pd.stage === 'defPick' && pd.def !== me) t = `${s.players[pd.def].name} がブレイクされるシールドを選んでいます…`;
     else if (pd && pd.stage === 'guard' && pd.def !== me) t = `${s.players[pd.def].name} がシールドを守るか選んでいます…`;
     else if (pd && pd.stage === 'trigger' && pd.def !== me) t = `${s.players[pd.def].name} が S・トリガーを使うか選んでいます…`;
+    else if (pd && (pd.stage === 'aqua' || pd.stage === 'bbPick') && pd.by !== me) t = `${s.players[pd.by].name} がシールドを選んでいます…`;
     else if (pd && pd.stage === 'resolve' && pd.by !== me) t = `${s.players[pd.by].name} がブレイクするシールドを選んでいます…`;
     else if (s.ssPending && s.ssPending.uid && s.ssPending.uid !== me) t = '相手がサイレントスキルを使うか選んでいます…';
     return t ? h('span.opp-status', null, t) : null;

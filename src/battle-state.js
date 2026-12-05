@@ -22,6 +22,8 @@
  *   attack    { k, target: 'player' | カードのk, breaks?: [シールドのk] }  攻撃の宣言（攻撃するカードをタップ）。攻撃の処理（pending）が始まる。
  *             プレイヤーへの攻撃で breaks を選んでいれば、ブロックされなかったときにそのシールドを自動でブレイクする（シールドがなければダイレクトアタック）
  *   block     { k | null }             攻撃された側：ブロックするクリーチャー（null はブロックしない）
+ *   aquaUp    { k }  攻撃した側：アクア・マスターで表向きにするシールド（stage 'aqua'）
+ *   bbPick    { k }  攻撃した側：ブロックされた時にブレイクするシールド（stage 'bbPick'）
  *   resolve   { destroy: [k], breaks: [k], direct }  攻撃した側：バトルの結果（破壊するクリーチャー）、ブレイクするシールド、ダイレクトアタック
  *   trigger   { k, use }               攻撃された側：ブレイクされたシールドの S・トリガーを使うか
  *   cancelAttack {}                    攻撃の処理を途中でやめる（手動で処理するとき）
@@ -1053,9 +1055,17 @@
     if (!opts.length) return;
     s.offers.push({ id: `${aid}:${snap.k}`, k: snap.k, uid, snap: JSON.parse(JSON.stringify(snap)), opts, turn: s.turn });
   }
+  /**
+   * 「〜してもよい」を持ち主に聞く申し出（置き換えの申し出と同じ仕組み）。いったん既定の処理（墓地へ・タップのまま）をしておき、
+   * 使うと答えたら opt.type の処理をする：toBattle（墓地からバトルゾーンへ）・toMana（墓地からマナへ）・untap（アンタップ）
+   */
+  function offerMay(s, uid, aid, c, opt, ask, snap) {
+    s.offers.push({ id: `${aid}:${c.k}:${opt.type}`, k: c.k, uid, snap: snap || { ...fresh(c), under: [], gears: [] }, opts: [opt], ask, turn: s.turn });
+  }
   /** 申し出のカードが、破壊した直後の場所にまだあるか */
   function offerIntact(s, o) {
     const pl = s.players[o.uid];
+    if (o.opts[0] && o.opts[0].type === 'untap') return pl.battle.some((x) => x.k === o.k && x.tapped);
     const inGrave = (k) => pl.grave.some((x) => x.k === k);
     return inGrave(o.k) && o.snap.under.every((u) => inGrave(u.k)) && o.snap.gears.every((g) => pl.battle.some((x) => x.k === g.k));
   }
@@ -1104,14 +1114,19 @@
   function handToGrave(s, uid, c, aid) {
     const pl = s.players[uid], info = s.infoOf(c.id), x = fresh(c);
     if (info && info.type.includes('クリーチャー') && s.active !== uid
-      && has(info, /^(?:相手のターンに、このクリーチャーが自分の手札から自分の墓地に置かれるとき|相手のターン中、このクリーチャーが自分の手札から捨てられる時)、墓地に置くかわりにバトルゾーンに(?:置く|出す|出してもよい)/)) {
+      && has(info, /^(?:相手のターンに、このクリーチャーが自分の手札から自分の墓地に置かれるとき|相手のターン中、このクリーチャーが自分の手札から捨てられる時)、墓地に置くかわりにバトルゾーンに(?:置く|出す)/)) {
       x.entered = s.turn; if (entersTapped(s, c.id, uid)) x.tapped = true;
       pl.battle.push(x); recordEvent(s, aid, { t: 'enter', k: x.k, uid });
       s.log.push({ by: uid, text: `「${s.nameOf(c.id)}」は相手のターン中に捨てられたので、墓地に置くかわりにバトルゾーンに出た` });
       return 'battle';
     }
     if (anyGraveToMana(s, uid, c.k)) { x.tapped = true; pl.mana.push(x); return 'mana'; }
-    pl.grave.push(x); return 'grave';
+    pl.grave.push(x);
+    // 無頼聖者サンフィスト：かわりにバトルゾーンに出して「もよい」→ 持ち主に聞く
+    if (info && info.type.includes('クリーチャー') && s.active !== uid && has(info, /^相手のターン中、このクリーチャーが自分の手札から捨てられる時、墓地に置くかわりにバトルゾーンに出してもよい/)) {
+      offerMay(s, uid, aid, x, { type: 'toBattle', label: 'バトルゾーンに出す' }, `「${s.nameOf(c.id)}」が手札から捨てられました。墓地に置くかわりにバトルゾーンに出しますか？`);
+    }
+    return 'grave';
   }
   /** G・ゼロの条件。満たしていれば true、満たしていなければ false、読み取れなければ null */
   function gZero(s, info, uid) {
@@ -1317,6 +1332,29 @@
   function revertTransforms(s) {
     for (const u of s.order) for (const c of s.players[u].battle) if (c.orig) { c.id = c.orig; delete c.orig; delete c.asTurn; delete c.asAid; }
   }
+  /**
+   * アクア・マスター：相手プレイヤーを攻撃してブロックされなかった時、相手のシールドをひとつ選び、表向きにする。
+   * 裏向きのシールドが2枚以上あれば攻撃した側が選ぶ（stage 'aqua'。aquaUp 操作で続きへ）。1枚ならそれを表向きにする。待つなら true
+   */
+  function aquaStep(s, pd) {
+    if (pd.aqDone || pd.target !== 'player' || pd.blocker) return false;
+    const atk = find(s, pd.k), dp = s.players[pd.def];
+    if (!atk || !has(s.infoOf(atk.card.id), /^このクリーチャーが相手プレイヤーを攻撃してブロックされなかった時、相手のシールドをひとつ選び、表向きにする/)) return false;
+    const cand = dp.shield.filter((x) => !x.up);
+    if (cand.length > 1) {
+      pd.stage = 'aqua';
+      s.log.push({ by: pd.by, text: `${s.players[pd.by].name} が「${s.nameOf(atk.card.id)}」の効果で表向きにするシールドを選んでいます`, attack: true });
+      return true;
+    }
+    pd.aqDone = true;
+    if (cand.length) aquaFlip(s, pd, cand[0]);
+    return false;
+  }
+  function aquaFlip(s, pd, x) {
+    const dp = s.players[pd.def], i = dp.shield.indexOf(x) + 1;
+    x.up = true;
+    s.log.push({ by: pd.by, text: `「アクア・マスター」の効果で${dp.name}のシールド（${i}枚目）を表向きにした：「${s.nameOf(x.id)}」`, attack: true });
+  }
   function unblockedToPlayer(s, pd, aid) {
     const ap = s.players[pd.by], dp = s.players[pd.def];
     if (!dp.shield.length) {
@@ -1324,18 +1362,13 @@
       s.log.push({ by: pd.by, text: `${ap.name} のダイレクトアタック！ → ${ap.name} の勝ち`, attack: true });
       return;
     }
+    if (aquaStep(s, pd)) return;
     if (!pd.breaks) { pd.stage = 'resolve'; return; }
     const atk = find(s, pd.k);
     const n = Math.min(atk ? rules.breakers(s, atk.card) : 1, dp.shield.length);
     let ks = pd.breaks.filter((k) => dp.shield.some((x) => x.k === k)).slice(0, n);
     // 選んだシールドが減っていたら、残りから足す
     for (const x of dp.shield) { if (ks.length >= n) break; if (!ks.includes(x.k)) ks.push(x.k); }
-    // アクア・マスター：相手プレイヤーを攻撃してブロックされなかった時、相手のシールドをひとつ表向きにする（ブレイクしないシールドから。裏向きなのでどれでも同じ）
-    if (atk && has(s.infoOf(atk.card.id), /^このクリーチャーが相手プレイヤーを攻撃してブロックされなかった時、相手のシールドをひとつ選び、表向きにする/)) {
-      const cand = dp.shield.filter((x) => !x.up && !ks.includes(x.k));
-      const pool = cand.length ? cand : dp.shield.filter((x) => !x.up);
-      if (pool.length) { const x = pool[Math.floor(mulberry32((s.seed ^ strHash(String(aid) + ':aq')) >>> 0)() * pool.length)]; x.up = true; s.log.push({ by: pd.by, text: `「アクア・マスター」の効果で${dp.name}のシールドを1枚表向きにした：「${s.nameOf(x.id)}」`, attack: true }); }
-    }
     breakShields(s, pd, ks, aid);
   }
 
@@ -1566,15 +1599,46 @@
         log(`${p.name} はブロックしない`);
         if (s.pending.target === 'player') unblockedToPlayer(s, s.pending, a.id); else s.pending.stage = 'resolve';
         return true;
+      case 'aquaUp': {
+        // アクア・マスター：表向きにするシールドを選んだ
+        const pd = s.pending;
+        if (!pd || pd.stage !== 'aqua' || pd.by !== a.by) return false;
+        const x = s.players[pd.def].shield.find((y) => y.k === a.k && !y.up) || s.players[pd.def].shield.find((y) => !y.up);
+        pd.aqDone = true;
+        if (x) aquaFlip(s, pd, x);
+        unblockedToPlayer(s, pd, a.id);
+        return true;
+      }
+      case 'bbPick': {
+        // ブロックされた時に1枚ブレイクするシールドを選んだ
+        const pd = s.pending;
+        if (!pd || pd.stage !== 'bbPick' || pd.by !== a.by) return false;
+        const sh = s.players[pd.def].shield, x = sh.find((y) => y.k === a.k) || sh[0];
+        const resume = { ...pd, stage: pd.bbPrev }; delete resume.bbName; delete resume.bbPrev;
+        s.pending = resume;
+        if (x) breakShields(s, { by: pd.by, def: pd.def, k: pd.k, target: 'player', stage: 'break', broken: [], extra: true, resume }, [x.k], a.id);
+        return true;
+      }
       case 'replaceDestroy':
       case 'declineReplace': {
         const i = s.offers.findIndex((o) => o.id === a.offer);
         if (i < 0) return false;
         const o = s.offers[i], pl = s.players[o.uid];
         if (o.uid !== a.by) return false;
-        if (a.t === 'declineReplace') { s.offers.splice(i, 1); log(`${pl.name}：「${name(o.snap.id)}」の置き換えを使わない`); return true; }
+        if (a.t === 'declineReplace') { s.offers.splice(i, 1); log(`${pl.name}：「${name(o.snap.id)}」の${o.ask ? '効果' : '置き換え'}を使わない`); return true; }
         const opt = o.opts[a.opt | 0];
-        if (!opt || !offerIntact(s, o)) { s.offers.splice(i, 1); return warn('置き換えはもう使えません'); }
+        if (!opt || !offerIntact(s, o)) { s.offers.splice(i, 1); return warn(o.ask ? 'その効果はもう使えません' : '置き換えはもう使えません'); }
+        if (opt.type === 'toBattle' || opt.type === 'toMana' || opt.type === 'untap') {
+          s.offers.splice(i, 1);
+          const nm = name(o.snap.id);
+          if (opt.type === 'untap') { pl.battle.find((x) => x.k === o.k).tapped = false; log(`「${nm}」をアンタップ`); return true; }
+          pl.grave = pl.grave.filter((x) => x.k !== o.k);
+          const x = fresh(o.snap);
+          if (opt.type === 'toMana') { x.tapped = !!o.snap.tapped; pl.mana.push(x); log(`${pl.name}：「神魂の守護者シュノーク・ラー」の効果で「${nm}」をマナゾーンに戻した`); return true; }
+          x.entered = s.turn; if (entersTapped(s, x.id, o.uid)) x.tapped = true;
+          pl.battle.push(x); recordEvent(s, a.id, { t: 'enter', k: x.k, uid: o.uid });
+          log(`${pl.name}：「${nm}」を墓地に置くかわりにバトルゾーンに出した`); return true;
+        }
         // コスト：手札のカード（種族の指定があれば合うもの）／クロスしてあるクロスギア
         let costCard = null;
         if (opt.cost === 'hand') {
@@ -1883,8 +1947,10 @@
           const x = fresh(c);
           const atkF = pd.k ? find(s, pd.k) : null;
           const ev = { cid: c.id, kind: 'S・トリガー', trig: atkF ? `「${name(atkF.card.id)}」のブレイク` : 'シールドのブレイク' };
-          // ポコルル：シールドをブレイクしたこのクリーチャーは、相手がS・トリガーを使ったらアンタップ（してもよい。しない理由はほぼないので自動）
-          if (atkF && atkF.zone === 'battle' && atkF.card.tapped && has(s.infoOf(atkF.card.id), /^このクリーチャーがシールドをブレイクし、相手が「S・トリガー」を使った場合、このクリーチャーをアンタップしてもよい/)) { atkF.card.tapped = false; s.log.push({ by: pd.by, text: `「${name(atkF.card.id)}」は相手がS・トリガーを使ったのでアンタップ` }); }
+          // ポコルル：シールドをブレイクしたこのクリーチャーは、相手がS・トリガーを使ったらアンタップしてもよい → 攻撃した側に聞く
+          if (atkF && atkF.zone === 'battle' && atkF.card.tapped && has(s.infoOf(atkF.card.id), /^このクリーチャーがシールドをブレイクし、相手が「S・トリガー」を使った場合、このクリーチャーをアンタップしてもよい/)) {
+            if (!s.offers.some((o) => o.k === atkF.card.k && o.opts[0].type === 'untap')) offerMay(s, pd.by, a.id, atkF.card, { type: 'untap', label: 'アンタップする' }, `相手がS・トリガーを使いました。「${name(atkF.card.id)}」をアンタップしますか？`);
+          }
           if (rules.isCreature(info)) (s.summonThisTurn ||= {})[a.by] = true; else if (info && info.type === '呪文') { (s.castThisTurn ||= {})[a.by] = true; (s.castCount ||= {})[a.by] = ((s.castCount || {})[a.by] || 0) + 1; }
           if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true, ev }); }
           else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true, ev }); }
@@ -1949,7 +2015,7 @@
       case 'block': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'block' || pd.def !== a.by) return false;
-        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd, a.id); return true; }
+        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd, a.id); aquaStep(s, pd); return true; }
         if (f.p !== a.by || f.zone !== 'battle' || f.parent || c.tapped) return warn('そのクリーチャーではブロックできません');
         c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
         // ブロックされた時、相手のシールドを1枚ブレイクする（ガイアクロウ・ワスプ・カーボナイト・ビートル・爆転の化身・獣達の挽歌）
@@ -1972,9 +2038,15 @@
         log(`${p.name} が${cn}でブロック`, { attack: true });
         akashicCheck(s, pd, a.id);
         if (bb && s.players[pd.def].shield.length) {
-          const sh = s.players[pd.def].shield, r = mulberry32((s.seed ^ strHash(a.id + ':bb')) >>> 0);
-          s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイク）`, attack: true });
-          breakShields(s, { by: pd.by, def: pd.def, k: pd.k, target: 'player', stage: 'break', broken: [], extra: true, resume: pd }, [sh[Math.floor(r() * sh.length)].k], a.id);
+          // ブレイクするシールドは攻撃した側が選ぶ（2枚以上あれば stage 'bbPick'。bbPick 操作で続きへ）
+          const sh = s.players[pd.def].shield;
+          if (sh.length > 1) {
+            s.pending = { ...pd, stage: 'bbPick', bbName: bb, bbPrev: pd.stage };
+            s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイクする。${s.players[pd.by].name} がシールドを選んでいます）`, attack: true });
+          } else {
+            s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイク）`, attack: true });
+            breakShields(s, { by: pd.by, def: pd.def, k: pd.k, target: 'player', stage: 'break', broken: [], extra: true, resume: pd }, [sh[0].k], a.id);
+          }
         }
         return true;
       }
@@ -2104,9 +2176,12 @@
           recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 });
           log(`${p.name} が${whose(f.p)}手札の${cn}を${where === 'grave' ? '墓地へ' : where === 'mana' ? '墓地のかわりにマナゾーンへ（生命と霊力の変換）' : '捨てた'}`); return true;
         }
-        // 神魂の守護者シュノーク・ラー：相手によってマナゾーンのカードが墓地に置かれる時、マナゾーンに戻す（戻さない理由はほぼないので自動）
+        // 神魂の守護者シュノーク・ラー：相手によってマナゾーンのカードが墓地に置かれる時、マナゾーンに戻してもよい → 持ち主に聞く
         if (f.zone === 'mana' && to === 'grave' && (a.by !== f.p || a.byOpp) && s.players[f.p].battle.some((b) => has(s.infoOf(b.id), /^このクリーチャーがバトルゾーンにある間、相手によって自分のマナゾーンのカードが自分の墓地に置かれるとき、そのカードをマナゾーンに戻してもよい|^このクリーチャーがバトルゾーンにある間、相手によって自分のマナゾーンのカードが自分の墓地に置かれるとき、そのカードを自分のマナゾーンに戻してもよい/))) {
-          log(`${p.name} が${whose(f.p)}マナの${cn}を墓地に置こうとしたが、「神魂の守護者シュノーク・ラー」の効果でマナゾーンに戻した`); return true;
+          f.list.splice(f.idx, 1);
+          const g = fresh(c); s.players[f.p].grave.push(g);
+          offerMay(s, f.p, a.id, g, { type: 'toMana', label: 'マナゾーンに戻す' }, `${cn}がマナゾーンから墓地に置かれました。「神魂の守護者シュノーク・ラー」の効果でマナゾーンに戻しますか？`, { ...g, tapped: !!c.tapped });
+          log(`${p.name} が${whose(f.p)}マナの${cn}を墓地へ`); return true;
         }
         // 生命と霊力の変換：このターン、自分の墓地に置かれるカード（このカード以外）はかわりにタップしてマナゾーンへ
         if (to === 'grave' && !repl && !charger && !(f.zone === 'battle' && !f.parent) && anyGraveToMana(s, f.p, c.k)) {

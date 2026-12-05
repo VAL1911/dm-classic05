@@ -1055,12 +1055,24 @@ test('置き換え：生命と霊力の変換のターンは、自分の墓地�
   const s = r.S(); assert.strictEqual(zoneOf(s, sp), 'grave');
   for (const k of [c, h]) { assert.strictEqual(zoneOf(s, k), 'mana'); assert.ok(B.find(s, k).card.tapped); }
 });
-test('置き換え：神魂の守護者シュノーク・ラーがいれば、相手にマナを墓地に置かれてもマナに残る', () => {
+test('置き換え：神魂の守護者シュノーク・ラーがいれば、相手にマナを墓地に置かれた時、マナに戻すか選べる', () => {
   const r = stRoom(RPX); r.put(r.O, '神魂の守護者シュノーク・ラー');
   const m = r.S().players[r.O].hand[0].k; r.add(r.O, 'move', { k: m, to: 'mana' });
-  r.add(r.P, 'move', { k: m, to: 'grave' }); assert.strictEqual(zoneOf(r.S(), m), 'mana');
-  r.add(r.O, 'move', { k: m, to: 'grave', byOpp: true }); assert.strictEqual(zoneOf(r.S(), m), 'mana', '相手の効果で自分が選んで置く時も');
-  r.add(r.O, 'move', { k: m, to: 'grave' }); assert.strictEqual(zoneOf(r.S(), m), 'grave', '自分で置くなら墓地');
+  let s = r.add(r.P, 'move', { k: m, to: 'grave' }); assert.strictEqual(zoneOf(s, m), 'grave', 'いったん墓地へ');
+  let o = s.offers.find((x) => x.k === m); assert.ok(o && o.uid === r.O && o.ask, '持ち主に「戻すか」を聞く');
+  s = r.add(r.O, 'replaceDestroy', { offer: o.id, opt: 0 }); assert.strictEqual(zoneOf(s, m), 'mana', '戻すと答えたらマナへ');
+  s = r.add(r.O, 'move', { k: m, to: 'grave', byOpp: true }); o = s.offers.find((x) => x.k === m); assert.ok(o, '相手の効果で自分が選んで置く時も');
+  s = r.add(r.O, 'declineReplace', { offer: o.id }); assert.strictEqual(zoneOf(s, m), 'grave', '戻さないと答えたら墓地のまま');
+  r.add(r.O, 'move', { k: m, to: 'mana' });
+  s = r.add(r.O, 'move', { k: m, to: 'grave' }); assert.ok(!s.offers.some((x) => x.k === m), '自分で置くなら聞かない');
+});
+test('置き換え：無頼聖者サンフィストは、相手のターン中に捨てられた時、バトルゾーンに出すか選べる', () => {
+  const r = stRoom(['無頼聖者サンフィスト', ...RPX.slice(1)]);
+  const k = [...r.S().players[r.O].deck, ...r.S().players[r.O].hand].find((x) => byId[x.id].name === '無頼聖者サンフィスト').k;
+  r.add(r.O, 'move', { k, to: 'hand' });
+  let s = r.add(r.P, 'discard', { k }); assert.strictEqual(zoneOf(s, k), 'grave');
+  const o = s.offers.find((x) => x.k === k); assert.ok(o && o.uid === r.O);
+  s = r.add(r.O, 'replaceDestroy', { offer: o.id, opt: 0 }); assert.strictEqual(zoneOf(s, k), 'battle', '出すと答えたらバトルゾーンへ');
 });
 test('割り込み：光封樹がいれば、シールドがブレイクされる時にかわりに破壊して守れる', () => {
   const r = stRoom(RPX); const atk = r.put(r.P, 'ボルシャック・ドラゴン'); const tree = r.put(r.O, '光封樹');
@@ -1131,8 +1143,12 @@ test('ブロックされた時のブレイク：ガイアクロウ・ワスプ�
   const n0 = r.S().players[r.O].shield.length;
   r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [r.S().players[r.O].shield[0].k] });
   let s = r.add(r.O, 'block', { k: bl });
+  assert.strictEqual(s.pending.stage, 'bbPick', '攻撃した側がブレイクするシールドを選ぶ');
+  const pick = s.players[r.O].shield[2].k;
+  s = r.add(r.P, 'bbPick', { k: pick });
   if (s.pending && s.pending.stage === 'trigger') for (const k of s.pending.broken.slice()) s = r.add(r.O, 'trigger', { k, use: false });
-  assert.strictEqual(s.players[r.O].shield.length, n0 - 1); assert.strictEqual(s.pending && s.pending.stage, 'resolve', 'その後バトルへ');
+  assert.strictEqual(s.players[r.O].shield.length, n0 - 1); assert.ok(!s.players[r.O].shield.some((x) => x.k === pick), '選んだシールドをブレイク');
+  assert.strictEqual(s.pending && s.pending.stage, 'resolve', 'その後バトルへ');
 });
 test('宣凶師ルベルス：自分のクリーチャーがブレイクしたシールドを、相手は見せる（ログに名前が出る）', () => {
   const r = stRoom(SHL); r.put(r.P, '宣凶師ルベルス'); const atk = r.put(r.P, 'ボルシャック・ドラゴン');
@@ -1189,13 +1205,29 @@ for (const who of ['キュロロ', 'メロッペ']) {
     assert.strictEqual(zoneOf(s, sh[3]), 'hand'); assert.strictEqual(zoneOf(s, sh[4]), 'hand'); assert.strictEqual(zoneOf(s, sh[0]), 'shield');
   });
 }
-test('アクア・マスター：ブロックされずにプレイヤーを攻撃すると、ブレイクしないシールドを1枚表向きにする', () => {
+test('アクア・マスター：ブロックされずにプレイヤーを攻撃すると、選んだシールドを1枚表向きにしてから、ブレイクを選ぶ', () => {
   const r = stRoom(PKS); const atk = r.put(r.P, 'アクア・マスター');
   r.add(r.P, 'end'); r.add(r.O, 'end');
   const sh = r.S().players[r.O].shield.map((x) => x.k);
-  let s = r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [sh[0]] });
-  const up = s.players[r.O].shield.filter((x) => x.up);
-  assert.strictEqual(up.length, 1); assert.notStrictEqual(up[0].k, sh[0]);
+  let s = r.add(r.P, 'attack', { k: atk, target: 'player' });
+  if (s.pending.stage === 'block') s = r.add(r.O, 'noblock', {});
+  assert.strictEqual(s.pending.stage, 'aqua', '表向きにするシールドを選ぶ段階');
+  s = r.add(r.P, 'aquaUp', { k: sh[3] });
+  assert.ok(s.players[r.O].shield.find((x) => x.k === sh[3]).up, '選んだシールドが表向き');
+  assert.strictEqual(s.pending.stage, 'resolve', 'その後ブレイクするシールドを選ぶ');
+});
+test('ポコルル：ブレイクで相手がS・トリガーを使ったら、アンタップするか選べる', () => {
+  const r = stRoom(LST); const atk = r.put(r.P, 'ポコルル');
+  const st = [...r.S().players[r.O].deck, ...r.S().players[r.O].hand].find((x) => byId[x.id].name === 'ホーリー・スパーク').k;
+  r.add(r.O, 'move', { k: st, to: 'shield' });
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  let s = r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [st] });
+  if (s.pending && s.pending.stage === 'block') s = r.add(r.O, 'noblock', {});
+  assert.strictEqual(s.pending && s.pending.stage, 'trigger');
+  s = r.add(r.O, 'trigger', { k: st, use: true });
+  assert.ok(r.card(atk).tapped, 'まだタップのまま');
+  const o = s.offers.find((x) => x.k === atk); assert.ok(o && o.uid === r.P, '攻撃した側に聞く');
+  s = r.add(r.P, 'replaceDestroy', { offer: o.id, opt: 0 }); assert.ok(!r.card(atk).tapped, 'アンタップした');
 });
 test('ラッキー・ダーツ：相手が、頼んだ人のシールドを1つ選ぶ（pickOppShield）', () => {
   const r = stRoom(PKS); const sh = r.S().players[r.P].shield.map((x) => x.k);
