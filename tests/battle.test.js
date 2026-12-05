@@ -1140,3 +1140,37 @@ test('宣凶師ルベルス：自分のクリーチャーがブレイクした�
   const sh = r.S().players[r.O].shield[0]; const s = r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [sh.k] });
   assert.ok(s.log.some((l) => l.text.includes('見せる') && l.text.includes(byId[sh.id].name)));
 });
+
+// ---------- 進化・クロスギア・個別の効果 ----------
+const EVX = ['シャムシャム・カブキリ', '式神シャーマン', 'ルナ・エクリプス', 'ポイズン・ティアラ', '日輪の守護者ソル・ガーラ', 'ボルシャック・ドラゴン', '青銅の鎧', 'ホーリー・スパーク', '汽車男', 'ヘル・ダブルクロー'];
+const findIn = (r, u, nm) => [...r.S().players[u].deck, ...r.S().players[u].hand, ...r.S().players[u].shield].find((x) => byId[x.id].name === nm).k;
+test('シャムシャム・カブキリ：他のクリーチャーが進化すると破壊される／一番上だけを墓地へ（peelTop）', () => {
+  const r = stRoom(EVX); const sk = r.put(r.P, 'シャムシャム・カブキリ'); const base = r.put(r.O, '青銅の鎧');
+  const k = findIn(r, r.O, 'ボルシャック・ドラゴン'); r.add(r.O, 'move', { k, to: 'hand' });
+  // 進化の可否は画面側で見ていないので、状態の操作として進化させる
+  let s = r.add(r.O, 'evolve', { k, onto: base });
+  assert.strictEqual(zoneOf(s, sk), 'grave', '他のクリーチャーが進化したので破壊');
+  s = r.add(r.P, 'peelTop', { k, to: 'grave' });
+  assert.strictEqual(zoneOf(s, k), 'grave'); assert.strictEqual(zoneOf(s, base), 'battle', '下のカードはクリーチャーとして残る');
+});
+test('式神シャーマン：クロスした時、山札の上から1枚をタップしてマナへ', () => {
+  const r = stRoom(EVX); const sh = r.put(r.P, '式神シャーマン'); const g = r.put(r.P, 'ヘル・ダブルクロー');
+  const m0 = r.S().players[r.P].mana.length; const s = r.add(r.P, 'cross', { k: g, onto: sh });
+  assert.strictEqual(s.players[r.P].mana.length, m0 + 1); assert.ok(s.players[r.P].mana.at(-1).tapped);
+});
+test('ルナ・エクリプス：自分の他のクリーチャーを出すと手札に戻る', () => {
+  const r = stRoom(EVX); const lu = r.put(r.P, 'ルナ・エクリプス'); r.put(r.P, '青銅の鎧');
+  assert.strictEqual(zoneOf(r.S(), lu), 'hand');
+});
+test('ポイズン・ティアラ：攻撃を受けたターンはスレイヤー', () => {
+  const r = stRoom(EVX); const atk = r.put(r.P, 'ボルシャック・ドラゴン'); const pt = r.put(r.O, 'ポイズン・ティアラ');
+  r.add(r.P, 'end'); r.add(r.O, 'tap', { k: pt, v: true }); r.add(r.O, 'end');
+  assert.ok(!SR.slayer(r.S(), r.card(pt)));
+  r.add(r.P, 'attack', { k: atk, target: pt }); assert.ok(SR.slayer(r.S(), r.card(pt)));
+});
+test('日輪の守護者ソル・ガーラ：誰かが呪文を唱えるたび、そのターン+3000', () => {
+  const r = stRoom(EVX); const sg = r.put(r.P, '日輪の守護者ソル・ガーラ'); const p0 = SR.power(r.S(), r.card(sg));
+  const k = findIn(r, r.O, 'ホーリー・スパーク'); r.add(r.O, 'move', { k, to: 'hand' }); r.add(r.O, 'move', { k, to: 'grave', as: 'cast' });
+  assert.strictEqual(SR.power(r.S(), r.card(sg)), p0 + 3000);
+  r.add(r.P, 'end'); assert.strictEqual(SR.power(r.S(), r.card(sg)), p0, 'ターンが変わると戻る');
+});

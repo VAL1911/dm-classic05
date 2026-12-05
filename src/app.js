@@ -1655,6 +1655,7 @@
     ['discard', /^相手のターン中、自分の手札を捨てた時、捨てた枚数と同じ数のカードを引く/, 'self', (ev, s) => s.active !== ev.uid],
     ['discard', /^相手が自分自身の手札を捨てた時、その捨てられたカードと同じ枚数のカードを引いてもよい/, 'opp'],
     ['draw', /^ターンのはじめにカードを引く時以外に、相手がカードを引いた時、同じ枚数のカードを引く/, 'opp', (ev) => ev.src !== 'echo'],
+    ['sTrigger', /^このクリーチャーがバトルゾーンにある間、相手が「S・トリガー」を使うとき、カードを2枚まで引く/, 'opp'],
     ['spell', /^相手が光または水の呪文を唱えた時/, 'opp', (ev) => ev.civ.some((v) => v === '光' || v === '水')],
     ['spell', /^相手が火または自然の呪文を唱えた時/, 'opp', (ev) => ev.civ.some((v) => v === '火' || v === '自然')],
     ['sTrigger', /^相手が「S・トリガー」を使った時|^相手が自分自身のシールドの「S・トリガー」を使った時/, 'opp'],
@@ -1683,6 +1684,13 @@
   /** 行ごとの処理（SPECIALS）を、処理待ちに積む。ctx：出来事の中身 */
   function queueSpecial(cardId, srcK, text, ctx) {
     bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId, srcK, timing: 'event', line: { kind: 'ability', text, timing: 'event', effects: [{ type: 'special', ctx }], optional: false }, step: 0, asked: false }];
+  }
+  /** 自分のマナゾーンの条件に合うクリーチャーを1体、バトルゾーンへ（min 0 なら出さなくてもよい） */
+  async function manaToBattle(pred, label, min = 0) {
+    const me = bt.net.uid, cs = bt.state.players[me].mana.filter((x) => R.isCreature(card(x.id)) && pred(x)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
+    if (!cs.length) { toast(`マナゾーンに${label}がありません`); return; }
+    const ks = await askPick(`バトルゾーンに出す${label}を選んでください${min ? '' : '（出さなくてもよい）'}`, cs, Math.min(min, cs.length), 1); if (!ks) return false;
+    if (ks.length) mv(ks[0], 'battle');
   }
   /** 手札を n 枚までシールドに加え、同じ枚数のシールドを手札に加える（S・トリガーは使えない。シールドからの移動なので確認は出ない） */
   async function handShieldSwap(src, n) {
@@ -1774,7 +1782,7 @@
     }
     // ブルー・メルキス：ブレイクしたシールドのS・トリガー呪文を、攻撃した側が唱える
     for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'stealCast' && ev.by === bt.net.uid) addHint(ev.id, 'spell', ev.by, ev.k);
-    for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'after' && ev.uid === bt.net.uid) queueSpecial(ev.id, ev.k, ev.text, {}); // 置き換えの「その後」
+    for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'after' && ev.uid === bt.net.uid) queueSpecial(ev.id, ev.k, ev.text, ev); // 置き換えの「その後」
     // 山札から出たクリーチャー（転生プログラム）の「バトルゾーンに出た時」
     for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'enter') { addHint(idOf(ev.k), 'enter', ev.uid, ev.k); otherEnterHints(ev.k); }
     // バトルゾーンを離れた時
@@ -1920,6 +1928,16 @@
     }
     if (/^このクリーチャーを(?:バトルゾーンから)?(?:自分の)?手札に戻す/.test(body)) return { desc: 'このクリーチャーを手札に戻す', optional, run: async () => mv(c.k, 'hand') };
     if (/^破壊する|^このクリーチャーを破壊/.test(body)) return { desc: 'このクリーチャーを破壊', optional, run: async () => mv(c.k, 'grave', { as: 'destroy' }) };
+    // アクア・オフィサー：自分のクリーチャーを2体タップする
+    if (/^自分のクリーチャーを2体タップする/.test(body)) {
+      const cs = s.players[u].battle.filter((b) => R.isCreature(card(b.id)) && !b.tapped).map((b) => ({ k: b.k, id: b.id, uid: u, zone: 'battle', label: '自分' }));
+      return { desc: '自分のクリーチャーを2体タップする', run: async () => { if (!cs.length) return; const ks = cs.length <= 2 ? cs.map((x) => x.k) : await askPick('タップする自分のクリーチャーを2体選んでください', cs, 2, 2); for (const k of ks || cs.slice(0, 2).map((x) => x.k)) { send({ t: 'tap', k, v: true }); await sleep(60); } } };
+    }
+    // 超剛勇幻風ジャガスター：自分のワイルド・ベジーズとレインボー・ファントムを、好きな数アンタップしてもよい
+    if (/^自分のワイルド・ベジーズとレインボー・ファントムを、好きな数アンタップしてもよい/.test(body)) {
+      const cs = s.players[u].battle.filter((b) => b.tapped && card(b.id).races.some((r) => r === 'ワイルド・ベジーズ' || r === 'レインボー・ファントム')).map((b) => ({ k: b.k, id: b.id, uid: u, zone: 'battle', label: '自分' }));
+      return cs.length ? { desc: '自分のワイルド・ベジーズとレインボー・ファントムを、好きな数アンタップ', run: async () => { const ks = await askPick('アンタップするクリーチャーを選んでください（好きな数）', cs, 0, cs.length); for (const k of ks || []) { send({ t: 'tap', k, v: false }); await sleep(60); } } } : null;
+    }
     return { desc: body.replace(/。$/, ''), manual: true };
   }
   /** ターン終了（kind: 'end' か 'extraTurn'）。強制攻撃の確認 → ターンの終わりの処理 → ターンを渡す */
@@ -2688,6 +2706,37 @@
       send({ t: 'playerFx', kind: 'lure', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
     [/^このターン、自分のクリーチャーをブロックした相手クリーチャーはすべて、バトルに勝っても持ち主の墓地に置かれる/, 'このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルの後で墓地へ', (src) => {
       send({ t: 'playerFx', kind: 'blockerDies', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
+    // ---- 進化・クロスギア・破壊された時など ----
+    [/^このクリーチャーがバトルゾーンにある間、相手が「S・トリガー」を使うとき、カードを2枚まで引く/, 'カードを2枚まで引く', async () => {
+      const n = await askNumber('相手がS・トリガーを使いました。何枚引きますか？（2枚まで）', 2, 2); if (n) send({ t: 'draw', n }); }],
+    [/^このクリーチャーがバトルゾーンに出たとき、バトルゾーンにある相手の進化クリーチャーを1体選び、そのクリーチャーの一番上のカードを持ち主の墓地に置/, '相手の進化クリーチャーを1体選び、一番上のカードを墓地へ（してもよい）', async () => {
+      const ks = await pickCreatures('一番上のカードを墓地に置く相手の進化クリーチャーを選んでください（しなくてもよい）', (c, u) => u !== bt.net.uid && c.under.length > 0, 0, 1); if (!ks) return false;
+      if (ks.length) send({ t: 'peelTop', k: ks[0], to: 'grave' }); }],
+    [/^これをクロスしたクリーチャーが破壊された時、自分のクリーチャー1体に、コストを支払わずにこれをクロスしてもよい/, 'このクロスギアを自分のクリーチャー1体にクロスしてもよい', async (src) => {
+      const f = src.k && DMBattle.find(bt.state, src.k); if (!f || f.zone !== 'battle') return;
+      const ks = await pickCreatures(`「${card(f.card.id).name}」をクロスするクリーチャーを選んでください（しなくてもよい）`, (c, u) => u === bt.net.uid && c.k !== src.k, 0, 1); if (!ks) return false;
+      if (ks.length) send({ t: 'cross', k: src.k, onto: ks[0] }); }],
+    [/^このクリーチャーが破壊された時、このクリーチャーにクロスしてあったクロスギアをすべて、自分の他のクリーチャー1体に、コストを支払わずにクロスしてもよい/, 'クロスしてあったクロスギアをすべて、自分の他のクリーチャー1体にクロスしてもよい', async (src, ctx) => {
+      const gks = ((ctx && ctx.gks) || []).filter((k) => { const f = DMBattle.find(bt.state, k); return f && f.zone === 'battle'; });
+      if (!gks.length) return;
+      const ks = await pickCreatures('クロスギアをクロスするクリーチャーを選んでください（しなくてもよい）', (c, u) => u === bt.net.uid && !gks.includes(c.k), 0, 1); if (!ks) return false;
+      if (ks.length) for (const g of gks) { send({ t: 'cross', k: g, onto: ks[0] }); await sleep(60); } }],
+    [/^(?:TT\s*[−\-ー]\s*)?バトルゾーンにある自分のクロスギアを1枚、コストを支払わずに自分のクリーチャー1体にクロスする/, '自分のクロスギアを1枚、自分のクリーチャー1体にクロス', async () => {
+      const me = bt.net.uid, gs = bt.state.players[me].battle.flatMap((c) => (card(c.id).type === 'クロスギア' ? [c] : c.gears)).map((g) => ({ k: g.k, id: g.id, uid: me, zone: 'battle', label: 'クロスギア' }));
+      if (!gs.length) { toast('自分のクロスギアがありません'); return; }
+      const gk = await askPick('クロスするクロスギアを選んでください', gs, 1, 1); if (!gk) return false;
+      const ks = await pickCreatures('クロスする先のクリーチャーを選んでください', (c, u) => u === me, 1, 1); if (!ks) return false;
+      if (ks.length) send({ t: 'cross', k: gk[0], onto: ks[0] }); }],
+    [/^このクリーチャーが破壊された時、《(.+?)》を1体、自分のマナゾーンからバトルゾーンに置いてもよい/, '同じ名前のクリーチャーを1体、マナゾーンからバトルゾーンへ（してもよい）', async (src) => {
+      const f = src.k && DMBattle.find(bt.state, src.k), nm = f ? card(f.card.id).name : null;
+      if (!nm) return;
+      return manaToBattle((x) => card(x.id).name === nm, `「${nm}」`); }],
+    [/^このクリーチャーが破壊された時、ドラゴン・クリーチャーを1体、自分の手札から出してもよい/, '手札のドラゴン・クリーチャーを1体出してもよい', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].hand.filter((x) => R.isCreature(card(x.id)) && card(x.id).races.some((r) => r.includes('ドラゴン'))).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+      if (!cs.length) { toast('手札にドラゴン・クリーチャーがありません'); return; }
+      const ks = await askPick('出すドラゴン・クリーチャーを選んでください（出さなくてもよい）', cs, 0, 1); if (!ks) return false;
+      if (ks.length) mv(ks[0], 'battle'); }],
+    [/^(?:SS\s*[−\-ー]\s*)?自分のマナゾーンからドラゴンを1体、バトルゾーンに出す/, 'マナゾーンからドラゴンを1体バトルゾーンへ', () => manaToBattle((x) => card(x.id).races.some((r) => r.includes('ドラゴン')), 'ドラゴン', 1)],
     // ---- シールドを表向きにする・手札と入れ替える ----
     [/^自分の手札を1枚(?:選び)?、裏向きにして自分のシールドに加える/, '自分の手札を1枚、裏向きにしてシールドに加える', async () => {
       const me = bt.net.uid, cs = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
@@ -3548,7 +3597,12 @@
         attackCost(p.k).then((ok) => { if (ok) send(a); });
       }
     else if (p.kind === 'evolve') payThen(p.k, '進化させる', (pay) => send(withPay({ t: 'evolve', k: p.k, onto: target }, pay)));
-    else if (p.kind === 'cross') payThen(p.k, 'クロスする', (pay) => send(withPay({ t: 'cross', k: p.k, onto: target }, pay)), target);
+    else if (p.kind === 'cross') {
+      const tf = DMBattle.find(bt.state, target);
+      // ボルベルグ・クロス・ドラゴン：自分のクロスギアを、コストを支払わずにこのクリーチャーにクロスしてもよい
+      if (tf && card(tf.card.id).text.some((t) => /^自分のクロスギアを、コストを支払わずにこのクリーチャーにクロスしてもよい/.test(t))) send({ t: 'cross', k: p.k, onto: target });
+      else payThen(p.k, 'クロスする', (pay) => send(withPay({ t: 'cross', k: p.k, onto: target }, pay)), target);
+    }
     render();
   }
 

@@ -704,7 +704,8 @@
   const rules = {
     speedAttacker: (info) => has(info, kw('スピードアタッカー')),
     blocker: (s, c) => has(s.infoOf(c.id), kw('ブロッカー')) || gearInfos(s, c).some((g) => has(g, /「ブロッカー」を得る/)) || staticKeyword(s, c, 'ブロッカー') || oppActedBlocker(s, c),
-    slayer: (s, c) => has(s.infoOf(c.id), kw('スレイヤー')) || staticKeyword(s, c, 'スレイヤー'),
+    slayer: (s, c) => has(s.infoOf(c.id), kw('スレイヤー')) || staticKeyword(s, c, 'スレイヤー')
+      || ((s.attackedThisTurn || []).includes(c.k) && has(s.infoOf(c.id), /^攻撃を受けたとき、このクリーチャーはこのターンが終わるまで「スレイヤー」を得る/)), // ポイズン・ティアラ
     /** 攻撃できないか（条件つき・ほかのカードの効果も） */
     cantAttack: (s, c) => {
       const info = s.infoOf(c.id), uid = ownerOf(s, c.k);
@@ -810,6 +811,11 @@
         p += Math.max(m ? +m[1] : 0, grantedPA(s, c));
       }
       try { p += staticPower(s, c, attacking, vs); } catch (e) { /* 読み取れない能力は無視 */ }
+      // 予言者ポラリス：自分のクリーチャーが攻撃された時（そのバトルの間）、パワー+2000
+      const pdx = s.pending, own = ownerOf(s, c.k);
+      if (pdx && pdx.target === c.k && s.players[own] && s.players[own].battle.some((b) => has(s.infoOf(b.id), /^自分のクリーチャーが攻撃された時、そのクリーチャーのパワーは\+2000される/))) p += 2000;
+      // 日輪の守護者ソル・ガーラ：誰かが呪文を唱えた時、そのターンが終わるまで+3000（唱えた回数ぶん）
+      if (has(info, /^誰かが呪文を唱えた時、そのターンが終わるまで、このクリーチャーのパワーは\+3000される/)) p += 3000 * Object.values(s.castCount || {}).reduce((a, b) => a + b, 0);
       const tm = tmpOf(s, c);
       if (tm) p += (tm.power || 0) + (attacking ? tm.atk || 0 : 0);
       return double ? p * 2 : p;
@@ -1118,12 +1124,19 @@
     return null;
   }
   /** バトルゾーンのクリーチャーを墓地へ（破壊）。置き換えがあればそちらへ。ログ用の文を返す */
+  /** クリーチャーが破壊された時の、クロスギア・クロスしていたクロスギアの能力（クイック・ディフェンス・アイス・メデューサ）を画面に知らせる */
+  function gearAfter(s, c, uid, aid) {
+    for (const g of c.gears) { const t = (s.infoOf(g.id) || { text: [] }).text.find((x) => /^これをクロスしたクリーチャーが破壊された時、自分のクリーチャー1体に、コストを支払わずにこれをクロスしてもよい/.test(x)); if (t) recordEvent(s, aid, { t: 'after', uid, id: g.id, k: g.k, text: t }); }
+    const t = c.gears.length && (s.infoOf(c.id) || { text: [] }).text.find((x) => /^このクリーチャーが破壊された時、このクリーチャーにクロスしてあったクロスギアをすべて、自分の他のクリーチャー1体に、コストを支払わずにクロスしてもよい/.test(x));
+    if (t) recordEvent(s, aid, { t: 'after', uid, id: c.id, k: c.k, text: t, gks: c.gears.map((g) => g.k) });
+  }
   function sendToGrave(s, d, destroy, seedId, force) {
     const owner = s.players[d.p], c = d.card;
     const r = force || destroyReplace(s, c, d.p, destroy);
     if (r && r.stay) return `（「${r.by}」の効果で墓地に置かれずバトルゾーンにとどまる）`;
     if (destroy && !r) offerReplace(s, c, d.p, seedId);
     if (r && r.after) recordEvent(s, seedId, { t: 'after', uid: d.p, id: c.id, k: c.k, text: r.after });
+    if (destroy) gearAfter(s, c, d.p, seedId);
     recordEvent(s, seedId, { t: 'leave', k: c.k, id: c.id, uid: d.p });
     d.list.splice(d.idx, 1);
     const moving = [fresh(c), ...(soulSplit(s, c) ? [] : c.under.map(fresh))];
@@ -1422,7 +1435,7 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
-        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
+        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift());
@@ -1433,7 +1446,7 @@
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         s.offers = []; // 答えていない「かわりに〜してもよい」は、ターンが終わったら使わなかったことにする
-        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
+        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
@@ -1771,9 +1784,10 @@
           const x = fresh(c);
           const atkF = pd.k ? find(s, pd.k) : null;
           const ev = { cid: c.id, kind: 'S・トリガー', trig: atkF ? `「${name(atkF.card.id)}」のブレイク` : 'シールドのブレイク' };
-          if (rules.isCreature(info)) (s.summonThisTurn ||= {})[a.by] = true; else if (info && info.type === '呪文') (s.castThisTurn ||= {})[a.by] = true;
+          if (rules.isCreature(info)) (s.summonThisTurn ||= {})[a.by] = true; else if (info && info.type === '呪文') { (s.castThisTurn ||= {})[a.by] = true; (s.castCount ||= {})[a.by] = ((s.castCount || {})[a.by] || 0) + 1; }
           if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true, ev }); }
           else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true, ev }); }
+          else if (p.battle.some((b) => has(s.infoOf(b.id), /^このクリーチャーがバトルゾーンにある間、S・トリガーを使って自分の呪文を唱えたとき、その呪文を墓地に置くかわりに自分の手札に戻す/))) { p.hand.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（「超神龍バイラス・ゲイル」の効果で墓地に置くかわりに手札へ）`, { attack: true, ev }); }
           else { p.grave.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（効果は手動で処理）`, { attack: true, ev }); }
         } else log(`${p.name} は${cn}のS・トリガーを使わない`);
         if (!pd.broken.length) s.pending = pd.resume || null;
@@ -1862,8 +1876,25 @@
         x.under = [fresh(t.card), ...t.card.under.map(fresh)];
         x.gears = t.card.gears; x.tapped = t.card.tapped || entersTapped(s, x.id, a.by); x.entered = s.turn; x.evo = true;
         (s.summonThisTurn ||= {})[a.by] = true;
+        // シャムシャム・カブキリ：他のクリーチャーが進化した時、このクリーチャーを破壊する
+        for (const u of s.order) for (const b of s.players[u].battle.slice()) {
+          if (b.k === x.k || !has(s.infoOf(b.id), /^他のクリーチャーが進化した時、このクリーチャーを破壊する/)) continue;
+          const d = find(s, b.k); if (d) { const note = sendToGrave(s, d, true, a.id); s.log.push({ by: u, text: `「${name(b.id)}」は他のクリーチャーが進化したので破壊${note}` }); }
+        }
         t.list.splice(t.idx, 1, x);
         log(`${p.name} が${cn}を「${name(t.card.id)}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: '進化', trig: `「${name(t.card.id)}」から進化` } }); return true;
+      }
+      case 'peelTop': {
+        // 進化クリーチャーの一番上のカードだけを墓地（to：grave／mana）へ。下のカードはクリーチャーとして残る（シェル・ポーチなど）
+        if (f.zone !== 'battle' || f.parent || !c.under.length) return warn('進化クリーチャーを選んでください');
+        const to = a.to === 'mana' ? 'mana' : 'grave', owner = s.players[f.p];
+        const [nx, ...rest] = c.under;
+        const keep = { ...fresh(nx), tapped: c.tapped, entered: c.entered, under: rest.map(fresh), gears: c.gears };
+        f.list.splice(f.idx, 1, keep);
+        const top = fresh(c); if (to === 'mana') top.tapped = isMulti(s, top.id);
+        owner[to].push(top);
+        recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p });
+        log(`${p.name} が${whose(f.p)}「${cn}」の一番上のカードを${ZONE_NAME[to]}へ（「${name(nx.id)}」が残る）`); return true;
       }
       case 'shieldUp': {
         // シールドを表向きにする（処罰の精霊ウラルス・アクア・マスター）。シールドゾーンにある間は表向きのまま
@@ -1880,6 +1911,11 @@
         f.list.splice(f.idx, 1);
         const g = fresh(c); g.tapped = c.tapped;
         t.card.gears.push(g);
+        // 式神シャーマン：このクリーチャーにクロスする時、山札の上から1枚をタップしてマナへ
+        if (has(s.infoOf(t.card.id), /^このクリーチャーにクロスギアをクロスする時、自分の山札の上から1枚目を、タップして自分のマナゾーンに置く/) && p.deck.length) {
+          const m = fresh(p.deck.shift()); m.tapped = true; p.mana.push(m);
+          s.log.push({ by: a.by, text: `「${name(t.card.id)}」の効果で山札の上から1枚をタップしてマナゾーンへ（「${name(m.id)}」）` });
+        }
         log(`${p.name} が${cn}を「${name(t.card.id)}」にクロス${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: 'クロス', trig: `「${name(t.card.id)}」にクロス` } }); return true;
       }
       case 'uncross': {
@@ -1941,7 +1977,7 @@
       case 'move': {
         if (!ZONES.includes(a.to)) return false;
         if (a.as === 'summon' || a.as === 'cast') { const why = playLock(s, s.infoOf(c.id), a.by, a.as); if (why) return warn(why); }
-        if (a.as === 'cast') (s.castThisTurn ||= {})[a.by] = true;
+        if (a.as === 'cast') { (s.castThisTurn ||= {})[a.by] = true; (s.castCount ||= {})[a.by] = ((s.castCount || {})[a.by] || 0) + 1; }
         if (a.as === 'summon') (s.summonThisTurn ||= {})[a.by] = true;
         // バトルゾーンから墓地へ：「墓地に置くかわりに〜」の置き換え
         const repl = a.to === 'grave' && f.zone === 'battle' && !f.parent && !a.noReplace ? destroyReplace(s, c, f.p, a.as === 'destroy') : null;
@@ -1965,7 +2001,7 @@
           log(`${p.name} が${cn}を墓地のかわりにマナゾーンへ（生命と霊力の変換）`); return true;
         }
         if (f.zone === 'battle' && !f.parent && to !== 'battle') recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p }); // バトルゾーンを離れた
-        if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) offerReplace(s, c, f.p, a.id);
+        if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) { offerReplace(s, c, f.p, a.id); gearAfter(s, c, f.p, a.id); }
         if (repl && repl.stay) { log(`「${cn}」は「${repl.by}」の効果で墓地に置かれず、バトルゾーンにとどまる`); return true; }
         if (to === f.zone && !f.parent && to !== 'deck') return false;
         const dest = s.players[f.p]; // カードは持ち主のゾーンへ
@@ -1982,6 +2018,15 @@
         for (const x of moving) {
           if (to === 'deck') { if (a.pos === 'bottom') dest.deck.push(x); else dest.deck.unshift(x); }
           else { x.tapped = to === 'mana' && (!!a.tapped || !!(repl && repl.tapped) || isMulti(s, x.id) || manaEntersTapped(s, f.p)); if (to === 'battle') { x.entered = s.turn; if (x === moving[0] && entersTapped(s, x.id, f.p)) x.tapped = true; } dest[to].push(x); }
+        }
+        // ルナ・エクリプス：自分の他のクリーチャーをバトルゾーンに出す時、このクリーチャーを手札に戻す
+        if (to === 'battle' && f.zone !== 'battle' && rules.isCreature(s.infoOf(c.id))) {
+          for (const lu of dest.battle.slice()) {
+            if (lu.k === c.k || !has(s.infoOf(lu.id), /^自分の他のクリーチャーをバトルゾーンに出す時、このクリーチャーを自分の手札に戻す/)) continue;
+            dest.battle.splice(dest.battle.indexOf(lu), 1); for (const g of lu.gears) dest.battle.push(fresh(g));
+            dest.hand.push(fresh(lu), ...lu.under.map(fresh)); recordEvent(s, a.id, { t: 'leave', k: lu.k, id: lu.id, uid: f.p });
+            s.log.push({ by: f.p, text: `「${name(lu.id)}」は自分の他のクリーチャーがバトルゾーンに出たので手札に戻った` });
+          }
         }
         const from = f.parent ? (f.sub === 'under' ? '進化元' : 'クロスギア') : ZONE_NAME[f.zone];
         const shown = PUBLIC[f.zone] || PUBLIC[to] || f.parent;
