@@ -1388,7 +1388,7 @@
       case 'ask': {
         // 相手に選んでもらう（「相手は自分自身のクリーチャーを1体選び、破壊する」など）。相手の画面に選ぶ画面が出る
         // putFromHand：手札からクリーチャーを出す／keepMana：マナを n 枚残して残りを墓地へ／shuffle：山札をシャッフル／reshield：シールドを山札に入れてシャッフルし、同じ枚数をシールドに置き直す
-        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield'];
+        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield'];
         if (!KINDS.includes(a.kind) || !s.players[a.to] || a.to === a.by) return false;
         const af = a.f || {};
         const x = { id: a.id, by: a.by, to: a.to, kind: a.kind, n: Math.max(1, Math.min(9, a.n | 0 || 1)),
@@ -1401,6 +1401,12 @@
       case 'answerAsk': {
         const x = (s.asks || []).find((y) => y.id === a.sid);
         if (!x || x.done || x.to !== a.by) return false;
+        // pickOppShield：頼んだ人のシールドを、相手が裏向きのまま1つ選ぶ（ラッキー・ダーツ）
+        if (x.kind === 'pickOppShield' && !a.none) {
+          const i = s.players[x.by].shield.findIndex((y) => y.k === a.pick);
+          if (i < 0) return warn('シールドを1つ選んでください');
+          x.pick = a.pick; log(`${p.name} が ${s.players[x.by].name} のシールドを1つ選んだ（${i + 1}枚目）`);
+        }
         x.done = true; x.got = Math.max(0, a.n | 0);
         if (a.none) log(`${p.name}：選べるカードがなかった`);
         else if (x.f.upTo && !x.got) log(`${p.name}：「${x.text}」で何も選ばなかった`);

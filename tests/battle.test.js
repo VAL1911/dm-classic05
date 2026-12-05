@@ -1197,3 +1197,12 @@ test('アクア・マスター：ブロックされずにプレイヤーを攻�
   const up = s.players[r.O].shield.filter((x) => x.up);
   assert.strictEqual(up.length, 1); assert.notStrictEqual(up[0].k, sh[0]);
 });
+test('ラッキー・ダーツ：相手が、頼んだ人のシールドを1つ選ぶ（pickOppShield）', () => {
+  const r = stRoom(PKS); const sh = r.S().players[r.P].shield.map((x) => x.k);
+  let s = r.add(r.P, 'ask', { to: r.O, kind: 'pickOppShield', n: 1, f: {}, text: 'シールドを1つ選ぶ' });
+  const x = s.asks.at(-1); assert.strictEqual(x.kind, 'pickOppShield');
+  s = r.add(r.O, 'answerAsk', { sid: x.id, n: 1, pick: r.S().players[r.O].shield[0].k });
+  assert.ok(!s.asks.at(-1).done, '自分のシールドは選べない');
+  s = r.add(r.O, 'answerAsk', { sid: x.id, n: 1, pick: sh[2] });
+  assert.ok(s.asks.at(-1).done); assert.strictEqual(s.asks.at(-1).pick, sh[2]);
+});

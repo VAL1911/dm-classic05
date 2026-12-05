@@ -2455,6 +2455,14 @@
       // 選ぶもののない頼み：山札をシャッフル／シールドを置き直す
       if (x.kind === 'shuffle') { send({ t: 'shuffle' }); await sleep(60); done.add(x.id); send({ t: 'answerAsk', sid: x.id }); toast(`${who}で山札をシャッフルしました`); return; }
       if (x.kind === 'reshield') { send({ t: 'reshield' }); await sleep(60); done.add(x.id); send({ t: 'answerAsk', sid: x.id }); toast(`${who}でシールドを置き直しました`); return; }
+      // ラッキー・ダーツ：相手（頼んだ人）のシールドを裏向きのまま1つ選ぶ
+      if (x.kind === 'pickOppShield') {
+        const sh = s.players[x.by].shield.map((y, i) => ({ k: y.k, id: y.id, uid: x.by, zone: 'shield', label: `相手のシールド ${i + 1}枚目` }));
+        if (!sh.length) { done.add(x.id); send({ t: 'answerAsk', sid: x.id, none: true }); return; }
+        const ks = await askPick(`${who}：相手のシールドを1つ選んでください（相手がそのシールドを見ます）`, sh, 1, 1);
+        if (!ks) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; }
+        done.add(x.id); send({ t: 'answerAsk', sid: x.id, n: 1, pick: ks[0] }); return;
+      }
       const cs = askCands(me, x.kind, x.f);
       const n = Math.min(x.n, cs.length);
       if (!n) { done.add(x.id); send({ t: 'answerAsk', sid: x.id, none: true }); return; }
@@ -2766,14 +2774,21 @@
       if (!src.k) return;
       send({ t: 'schedule', kind: 'destroy', ks: [src.k], turn: bt.state.turn, optional: false, ...srcOf(src), text: 'このクリーチャーを破壊' });
       send({ t: 'schedule', kind: 'manaEach', turn: bt.state.turn, optional: false, ...srcOf(src), text: '各プレイヤーはマナゾーンからカードを1枚墓地へ' }); }],
-    [/^自分のシールドを1つ相手に選ばせ、見る。その中から、呪文を好きな数、コストを支払わずに唱えてもよい/, '自分のシールドを1つ（相手が選ぶ）見て、呪文なら唱えてもよい', async () => {
-      const me = bt.net.uid, sh = bt.state.players[me].shield;
-      if (!sh.length) { toast('シールドがありません'); return; }
-      const x = sh[Math.floor(Math.random() * sh.length)]; // 相手が裏向きのまま選ぶ（どれを選んでも同じなので、ここでランダムに選ぶ）
-      send({ t: 'chat', text: `ラッキー・ダーツ：シールドの${sh.indexOf(x) + 1}枚目を見た` });
-      const c = card(x.id); showCard(c);
-      if (c.type === '呪文' && await askChoice(`シールドは「${c.name}」でした。コストを支払わずに唱えますか？`, [['no', '唱えない'], ['yes', '唱える', true]]) === 'yes') mv(x.k, 'grave', { as: 'cast' });
-      else if (c.type !== '呪文') toast(`シールドは「${c.name}」でした（呪文ではないのでそのまま）`); }],
+    [/^自分のシールドを1つ相手に選ばせ、見る。その中から、呪文を好きな数、コストを支払わずに唱えてもよい/, '自分のシールドを1つ相手に選んでもらって見て、呪文なら唱えてもよい', async (src) => {
+      const me = bt.net.uid, opp = oppOf();
+      if (!bt.state.players[me].shield.length) { toast('シールドがありません'); return; }
+      const before = new Set((bt.state.asks || []).map((x) => x.id));
+      send({ t: 'ask', to: opp, kind: 'pickOppShield', n: 1, f: {}, text: 'シールドを1つ選ぶ（ラッキー・ダーツ）', ...srcOf(src) });
+      // 相手が選ぶのを待つ（最大3分）
+      let x = null;
+      for (let i = 0; i < 600 && !(x && x.done); i++) { await sleep(300); x = (bt.state.asks || []).find((y) => !before.has(y.id) && y.by === me && y.kind === 'pickOppShield'); }
+      if (!x || !x.done) { toast('相手がシールドを選ばなかったので、ラッキー・ダーツの効果を終えます'); return; }
+      const f = x.pick && DMBattle.find(bt.state, x.pick);
+      if (!f || f.zone !== 'shield') { toast('選ばれたシールドがありません'); return; }
+      const c = card(f.card.id); showCard(c);
+      send({ t: 'chat', text: '選ばれたシールドを見た' });
+      if (c.type === '呪文' && await askChoice(`相手が選んだシールドは「${c.name}」でした。コストを支払わずに唱えますか？`, [['no', '唱えない'], ['yes', '唱える', true]]) === 'yes') mv(f.card.k, 'grave', { as: 'cast' });
+      else if (c.type !== '呪文') toast(`相手が選んだシールドは「${c.name}」でした（呪文ではないのでそのまま）`); }],
     // ---- 進化・クロスギア・破壊された時など ----
     [/^このクリーチャーがバトルゾーンにある間、相手が「S・トリガー」を使うとき、カードを2枚まで引く/, 'カードを2枚まで引く', async () => {
       const n = await askNumber('相手がS・トリガーを使いました。何枚引きますか？（2枚まで）', 2, 2); if (n) send({ t: 'draw', n }); }],
