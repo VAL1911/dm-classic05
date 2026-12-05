@@ -1612,6 +1612,15 @@
             return h('div.deck-row', { style: civStyle(x), 'data-cid': x.id }, h('span.cost', null, x.cost), h('span', { style: 'flex:1' }, x.name, h('span.note', null, '　' + x.type)),
               h('button.btn', { onclick: () => send({ t: 'trigger', k, use: false }) }, '使わない'),
               R.sTriggerLocked(s, x) ? h('span.warn-text', { style: 'font-size:12px' }, R.sTriggerLocked(s, x))
+                : R.isCreature(x) && x.type.includes('進化') ? (() => {
+                  // 進化クリーチャー（シータ・トゥレイト）：進化元を選んで重ねる
+                  const srcs = s.players[me].battle.filter((b) => R.evoOk(s, x.id, b, me));
+                  if (!srcs.length) return h('span.warn-text', { style: 'font-size:12px' }, '進化元がいないので使えません');
+                  return h('button.btn.primary', { onclick: async () => {
+                    const pick = srcs.length === 1 ? [srcs[0].k] : await askPick(`「${x.name}」の進化元を選んでください`, srcs.map((b) => ({ k: b.k, id: b.id, uid: me, zone: 'battle', label: 'バトルゾーン' })), 1, 1);
+                    if (pick) send({ t: 'trigger', k, use: true, onto: pick[0] });
+                  } }, '使う（進化）');
+                })()
                 : h('button.btn.primary', { onclick: () => send({ t: 'trigger', k, use: true }) }, R.isCreature(x) ? '使う（召喚）' : x.type === 'クロスギア' ? '使う（ジェネレート）' : '使う（唱える）'));
           }))];
       } else body = h('div.note', null, `${dp.name} が S・トリガーを使うか選んでいます…`);

@@ -1765,7 +1765,7 @@ body.duel .app > p.note{display:none}
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
-    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid),
+    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid), evoOk: (s, evoId, c, uid) => evoOk(s, evoId, c, uid),
     /** attacker がプレイヤー target を攻撃できないようにする効果（調和と繁栄の罠）。あれば理由の文 */
     protectedFrom: (s, attacker, target) => {
       const ai = s.infoOf(attacker.id);
@@ -2243,6 +2243,39 @@ body.duel .app > p.note{display:none}
       // 変身先のパワーが0以下なら、すぐ破壊される（黒神龍イゾリストヴァルなど）
       if (got && rules.power(s, d.card) <= 0) { const nm = s.nameOf(d.card.id), note = sendToGrave(s, d, true, aid); s.log.push({ by: d.p, text: `「${nm}」はパワーが0以下なので破壊${note}`, attack: true }); }
     }
+  }
+  /**
+   * 進化元に指定できるか（S・トリガーで出す進化クリーチャー用）。「進化−自分の○○1体の上に置く」の○○（種族）を見る。
+   * サバイバーはシータ・トゥレイトがいれば自分のクリーチャーすべて
+   */
+  function evoOk(s, evoId, t, uid) {
+    const info = s.infoOf(evoId), ti = t && s.infoOf(t.id);
+    if (!info || !ti || !ti.type.includes('クリーチャー')) return false;
+    const m = info.text.map((x) => x.match(/^進化\s*[−\-ー]\s*自分の(.+?)1体の上に置く/)).find(Boolean);
+    if (!m) return true;
+    if (m[1] === 'サバイバー') return isSurvivor(ti) || battleCards(s, uid).some((o) => has(s.infoOf(o.id), /^自分のクリーチャーはすべて、種族にサバイバーを追加する/));
+    return ti.races.some((r) => r.includes(m[1]));
+  }
+  /**
+   * 進化クリーチャー x を、バトルゾーンのクリーチャー t の上に重ねる。
+   * t が変身中（アカシック・サード）なら、進化クリーチャーもターンの終わりまで変身先のまま（公式Q&A：進化しても効果を引き継ぐ）。
+   * ターンの終わりに進化クリーチャーに戻る
+   */
+  function putEvolution(s, uid, x, t, aid) {
+    x.under = [fresh(t.card), ...t.card.under.map(fresh)];
+    x.gears = t.card.gears; x.tapped = t.card.tapped || entersTapped(s, x.id, uid); x.entered = s.turn; x.evo = true;
+    if (t.card.orig) {
+      x.orig = x.id; x.id = t.card.id; x.asTurn = t.card.asTurn; x.asAid = null;
+      s.log.push({ by: uid, text: `（変身中の「${s.nameOf(t.card.id)}」から進化したので、ターンの終わりまで「${s.nameOf(t.card.id)}」のまま）` });
+    }
+    (s.summonThisTurn ||= {})[uid] = true;
+    // シャムシャム・カブキリ：他のクリーチャーが進化した時、このクリーチャーを破壊する
+    for (const u of s.order) for (const b of s.players[u].battle.slice()) {
+      if (b.k === x.k || b.k === t.card.k || !has(s.infoOf(b.id), /^他のクリーチャーが進化した時、このクリーチャーを破壊する/)) continue;
+      const d = find(s, b.k); if (d) { const note = sendToGrave(s, d, true, aid); s.log.push({ by: u, text: `「${s.nameOf(b.id)}」は他のクリーチャーが進化したので破壊${note}` }); }
+    }
+    const tt = find(s, t.card.k);
+    if (tt) tt.list.splice(tt.idx, 1, x); else s.players[uid].battle.push(x);
   }
   /** ターンが終わる時：変身していたカードを元に戻す（ターンの終わりの処理は、ターンを渡す前に済んでいる） */
   function revertTransforms(s) {
@@ -2856,6 +2889,10 @@ body.duel .app > p.note{display:none}
       case 'trigger': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'trigger' || pd.def !== a.by || !pd.broken.includes(c.k) || f.zone !== 'hand') return false;
+        // 進化クリーチャー（シータ・トゥレイト）は、進化元を選んで重ねる（いなければ使えない）
+        const evoT = a.use && rules.isCreature(s.infoOf(c.id)) && s.infoOf(c.id).type.includes('進化') ? find(s, a.onto) : null;
+        if (a.use && rules.isCreature(s.infoOf(c.id)) && s.infoOf(c.id).type.includes('進化')
+          && !(evoT && evoT.zone === 'battle' && !evoT.parent && evoT.p === a.by && evoOk(s, c.id, evoT.card, a.by))) return warn('進化元のクリーチャーを選んでください');
         pd.broken = pd.broken.filter((k) => k !== c.k);
         if (a.use) {
           const info = s.infoOf(c.id);
@@ -2867,8 +2904,9 @@ body.duel .app > p.note{display:none}
           if (atkF && atkF.zone === 'battle' && atkF.card.tapped && has(s.infoOf(atkF.card.id), /^このクリーチャーがシールドをブレイクし、相手が「S・トリガー」を使った場合、このクリーチャーをアンタップしてもよい/)) {
             if (!s.offers.some((o) => o.k === atkF.card.k && o.opts[0].type === 'untap')) offerMay(s, pd.by, a.id, atkF.card, { type: 'untap', label: 'アンタップする' }, `相手がS・トリガーを使いました。「${name(atkF.card.id)}」をアンタップしますか？`);
           }
-          if (rules.isCreature(info)) (s.summonThisTurn ||= {})[a.by] = true; else if (info && info.type === '呪文') { (s.castThisTurn ||= {})[a.by] = true; (s.castCount ||= {})[a.by] = ((s.castCount || {})[a.by] || 0) + 1; }
-          if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true, ev }); }
+          if (rules.isCreature(info) && !evoT) (s.summonThisTurn ||= {})[a.by] = true; else if (info && info.type === '呪文') { (s.castThisTurn ||= {})[a.by] = true; (s.castCount ||= {})[a.by] = ((s.castCount || {})[a.by] || 0) + 1; }
+          if (evoT) { const tn = name(evoT.card.id); putEvolution(s, a.by, x, evoT, a.id); log(`${p.name} が S・トリガーで${cn}を「${tn}」から進化`, { attack: true, ev }); }
+          else if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true, ev }); }
           else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true, ev }); }
           else if (p.battle.some((b) => has(s.infoOf(b.id), /^このクリーチャーがバトルゾーンにある間、S・トリガーを使って自分の呪文を唱えたとき、その呪文を墓地に置くかわりに自分の手札に戻す/))) { p.hand.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（「超神龍バイラス・ゲイル」の効果で墓地に置くかわりに手札へ）`, { attack: true, ev }); }
           else { p.grave.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（効果は手動で処理）`, { attack: true, ev }); }
@@ -2973,17 +3011,9 @@ body.duel .app > p.note{display:none}
         const paid = [];
         if (Array.isArray(a.pay)) for (const mk of a.pay) { const m = p.mana.find((y) => y.k === mk && !y.tapped); if (m) { m.tapped = true; paid.push(m); } }
         f.list.splice(f.idx, 1);
-        const x = fresh(c);
-        x.under = [fresh(t.card), ...t.card.under.map(fresh)];
-        x.gears = t.card.gears; x.tapped = t.card.tapped || entersTapped(s, x.id, a.by); x.entered = s.turn; x.evo = true;
-        (s.summonThisTurn ||= {})[a.by] = true;
-        // シャムシャム・カブキリ：他のクリーチャーが進化した時、このクリーチャーを破壊する
-        for (const u of s.order) for (const b of s.players[u].battle.slice()) {
-          if (b.k === x.k || !has(s.infoOf(b.id), /^他のクリーチャーが進化した時、このクリーチャーを破壊する/)) continue;
-          const d = find(s, b.k); if (d) { const note = sendToGrave(s, d, true, a.id); s.log.push({ by: u, text: `「${name(b.id)}」は他のクリーチャーが進化したので破壊${note}` }); }
-        }
-        t.list.splice(t.idx, 1, x);
-        log(`${p.name} が${cn}を「${name(t.card.id)}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: '進化', trig: `「${name(t.card.id)}」から進化` } }); return true;
+        const tn = name(t.card.id);
+        putEvolution(s, a.by, fresh(c), t, a.id);
+        log(`${p.name} が${cn}を「${tn}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: '進化', trig: `「${tn}」から進化` } }); return true;
       }
       case 'peelTop': {
         // 進化クリーチャーの一番上のカードだけを墓地（to：grave／mana）へ。下のカードはクリーチャーとして残る（シェル・ポーチなど）
@@ -5076,6 +5106,15 @@ body.duel .app > p.note{display:none}
             return h('div.deck-row', { style: civStyle(x), 'data-cid': x.id }, h('span.cost', null, x.cost), h('span', { style: 'flex:1' }, x.name, h('span.note', null, '　' + x.type)),
               h('button.btn', { onclick: () => send({ t: 'trigger', k, use: false }) }, '使わない'),
               R.sTriggerLocked(s, x) ? h('span.warn-text', { style: 'font-size:12px' }, R.sTriggerLocked(s, x))
+                : R.isCreature(x) && x.type.includes('進化') ? (() => {
+                  // 進化クリーチャー（シータ・トゥレイト）：進化元を選んで重ねる
+                  const srcs = s.players[me].battle.filter((b) => R.evoOk(s, x.id, b, me));
+                  if (!srcs.length) return h('span.warn-text', { style: 'font-size:12px' }, '進化元がいないので使えません');
+                  return h('button.btn.primary', { onclick: async () => {
+                    const pick = srcs.length === 1 ? [srcs[0].k] : await askPick(`「${x.name}」の進化元を選んでください`, srcs.map((b) => ({ k: b.k, id: b.id, uid: me, zone: 'battle', label: 'バトルゾーン' })), 1, 1);
+                    if (pick) send({ t: 'trigger', k, use: true, onto: pick[0] });
+                  } }, '使う（進化）');
+                })()
                 : h('button.btn.primary', { onclick: () => send({ t: 'trigger', k, use: true }) }, R.isCreature(x) ? '使う（召喚）' : x.type === 'クロスギア' ? '使う（ジェネレート）' : '使う（唱える）'));
           }))];
       } else body = h('div.note', null, `${dp.name} が S・トリガーを使うか選んでいます…`);

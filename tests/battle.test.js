@@ -1287,6 +1287,36 @@ test('電磁無頼アカシック・サード：バトルする時、山札か�
   }
   assert.ok(s.log.some((l) => l.text.includes('表向きにした')));
 });
+test('電磁無頼アカシック・サード：変身中に進化すると、ターンの終わりまで変身先のまま。終わると進化クリーチャーに戻る', () => {
+  const r = stRoom(LST); const ak = r.put(r.P, '電磁無頼アカシック・サード'); const t = r.put(r.O, '青銅の鎧'); const akId = r.card(ak).id;
+  r.add(r.P, 'end'); r.add(r.O, 'tap', { k: t, v: true }); r.add(r.O, 'end');
+  r.add(r.P, 'attack', { k: ak, target: t });
+  if (!r.card(ak).orig) return; // 山札にクリーチャーがなかった
+  r.add(r.P, 'resolve', { destroy: [] });
+  const asId = r.card(ak).id;
+  const th = [...r.S().players[r.P].deck, ...r.S().players[r.P].hand].find((x) => byId[x.id].name === 'シータ・トゥレイト');
+  r.add(r.P, 'move', { k: th.k, to: 'hand' });
+  let s = r.add(r.P, 'evolve', { k: th.k, onto: ak });
+  const e = r.card(th.k);
+  assert.strictEqual(e.id, asId, '進化しても変身先のまま'); assert.strictEqual(e.orig, th.id); assert.strictEqual(e.under[0].id, akId, '下のアカシック・サードは元に戻る');
+  s = r.add(r.P, 'end');
+  assert.strictEqual(r.card(th.k).id, th.id, 'ターンの終わりに進化クリーチャーに戻る'); assert.ok(!r.card(th.k).orig);
+});
+test('シータ・トゥレイト：S・トリガーで使う時は、自分のサバイバーを選んで重ねる（いなければ使えない）', () => {
+  const r = stRoom(['シータ・トゥレイト', 'フウセンアワダケβ', ...LST.slice(2)]);
+  const atk = r.put(r.P, 'ボルシャック・ドラゴン');
+  const th = [...r.S().players[r.O].deck, ...r.S().players[r.O].hand].find((x) => byId[x.id].name === 'シータ・トゥレイト').k;
+  r.add(r.O, 'move', { k: th, to: 'shield' });
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  let s = r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [th] });
+  if (s.pending && s.pending.stage === 'block') s = r.add(r.O, 'noblock', {});
+  assert.strictEqual(s.pending.stage, 'trigger');
+  s = r.add(r.O, 'trigger', { k: th, use: true });
+  assert.strictEqual(s.pending.stage, 'trigger', 'サバイバーがいないと使えない'); assert.strictEqual(zoneOf(s, th), 'hand');
+  const sv = r.put(r.O, 'フウセンアワダケβ');
+  s = r.add(r.O, 'trigger', { k: th, use: true, onto: sv });
+  const f = B.find(s, th); assert.strictEqual(f.zone, 'battle'); assert.strictEqual(f.card.under[0].k, sv, 'サバイバーの上に重ねた');
+});
 test('電磁無頼アカシック・サード：変身中にバトルゾーンを離れると元のカードに戻る', () => {
   const r = stRoom(LST); const ak = r.put(r.P, '電磁無頼アカシック・サード'); const t = r.put(r.O, '青銅の鎧'); const akId = r.card(ak).id;
   r.add(r.P, 'end'); r.add(r.O, 'tap', { k: t, v: true }); r.add(r.O, 'end');
