@@ -1447,6 +1447,16 @@
         if (!pick) { send({ t: 'declineReplace', offer: o.id }); return; }
         a.cost = pick[0];
       }
+      if (opt.cost === 'manaPair') {
+        // 緑神龍ソウルガルダス：墓地に置くファイアー・バードとアース・ドラゴンを1体ずつ選ぶ（1枚しかなければそれ）
+        const ofRace = (r, not) => pl.mana.filter((x) => x.k !== not && R.isCreature(card(x.id)) && card(x.id).races.includes(r)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
+        const pickOne = async (r, not) => { const cs = ofRace(r, not); if (cs.length <= 1) return cs.length ? cs[0].k : null; const p = await askPick(`墓地に置く${r}を1枚選んでください`, cs, 1, 1); return p ? p[0] : undefined; };
+        const fb = await pickOne('ファイアー・バード');
+        if (fb === undefined) { send({ t: 'declineReplace', offer: o.id }); return; }
+        const ed = await pickOne('アース・ドラゴン', fb);
+        if (ed === undefined) { send({ t: 'declineReplace', offer: o.id }); return; }
+        if (fb && ed) a.pair = [fb, ed];
+      }
       if (opt.cost === 'gear') {
         const pick = await askPick('墓地に置くクロスギアを1枚選んでください', o.snap.gears.map((g) => ({ k: g.k, id: g.id, uid: me, zone: 'battle', label: 'クロスギア' })), 1, 1);
         if (!pick) { send({ t: 'declineReplace', offer: o.id }); return; }
@@ -2046,6 +2056,8 @@
   }
   /** ターン終了（kind: 'end' か 'extraTurn'）。強制攻撃の確認 → ターンの終わりの処理 → ターンを渡す */
   async function endTurnFlow(kind, before) {
+    const waitOffer = (bt.state.offers || []).find((o) => o.uid !== bt.net.uid && R.offerIntact(bt.state, o));
+    if (waitOffer) return toast(`${bt.state.players[waitOffer.uid].name} が「${card(waitOffer.snap.id).name}」の確認に答えるまで待ってください`);
     if (!(await mustAttackOK())) return;
     if (before && !(await before())) return;
     bt.endingTurn = true;

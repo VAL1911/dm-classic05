@@ -158,18 +158,48 @@ test('山札の上を並べ替えて下へ・表向きにして公開ゾーン�
   assert.strictEqual(s.players[r.P].reveal.length, 0);
 });
 
-test('EXターン：対象のカードがバトルゾーンに出たターンだけ', () => {
-  const r = room(DECK);
+test('EXターン：ボルバルザークは出たターンだけ、バーレスクはブロックされずにプレイヤーを攻撃したターンだけ', () => {
+  const r = stRoom(['無双竜機ボルバルザーク', '聖剣炎獣バーレスク', ...DECK.filter((n) => n !== '聖剣炎獣バーレスク').slice(0, 8)]);
   let s = r.add(r.P, 'extraTurn');
-  assert.strictEqual(s.active, r.P);
   assert.strictEqual(s.turn, 1, 'カードがないので何も起きない');
-  const bur = r.get(s, r.P, '聖剣炎獣バーレスク');
-  s = r.add(r.P, 'move', { k: bur.k, to: 'battle' });
-  s = r.add(r.P, 'move', { k: bur.k, to: 'hand' });
-  assert.ok(s.exReady);
+  const bur = r.put(r.P, '聖剣炎獣バーレスク');
+  assert.ok(!r.S().exReady, 'バーレスクはバトルゾーンにいるだけでは追加ターンを得ない');
+  const bol = r.put(r.P, '無双竜機ボルバルザーク');
+  assert.ok(r.S().exReady, 'ボルバルザークは出たターンに追加ターンを得る');
+  s = r.add(r.P, 'end'); s = r.add(r.O, 'end');
+  assert.ok(!s.exReady, '前のターンから残っているボルバルザークでは追加ターンを得ない');
+  r.add(r.P, 'move', { k: bol, to: 'hand' });
+  s = r.add(r.P, 'attack', { k: bur, target: 'player' });
+  if (s.pending && s.pending.stage === 'block') s = r.add(r.O, 'noblock', {});
+  assert.ok(r.S().exReady && r.S().exReady.name === '聖剣炎獣バーレスク', 'ブロックされずにプレイヤーを攻撃したら追加ターン');
+  while (r.S().pending) {
+    const pd = r.S().pending;
+    if (pd.stage === 'resolve') r.add(r.P, 'resolve', { breaks: [r.S().players[r.O].shield[0].k] });
+    else if (pd.stage === 'trigger') r.add(r.O, 'trigger', { k: pd.broken[0], use: false });
+    else break;
+  }
   s = r.add(r.P, 'extraTurn');
-  assert.strictEqual(s.active, r.P);
-  assert.strictEqual(s.turn, 2);
+  assert.strictEqual(s.active, r.P); assert.strictEqual(s.turn, 4, 'EXターンが始まる');
+});
+test('S・トリガーで出たクリーチャーも「タップして出る」効果を受ける（聖霊王エルフェウス）', () => {
+  const r = stRoom(['聖霊王エルフェウス', '予言者コロン', ...DECK.slice(0, 8)]);
+  const atk = r.put(r.P, '青銅の鎧'); r.put(r.P, '聖霊王エルフェウス');
+  const st = [...r.S().players[r.O].deck, ...r.S().players[r.O].hand].find((x) => byId[x.id].name === '予言者コロン').k;
+  r.add(r.O, 'move', { k: st, to: 'shield' });
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  let s = r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [st] });
+  if (s.pending && s.pending.stage === 'block') s = r.add(r.O, 'noblock', {});
+  s = r.add(r.O, 'trigger', { k: st, use: true });
+  assert.strictEqual(zoneOf(s, st), 'battle'); assert.ok(r.card(st).tapped, 'タップして出た');
+});
+test('相手が「〜してもよい」の確認に答えるまで、ターンを終えられない', () => {
+  const r = stRoom(['神魂の守護者シュノーク・ラー', ...DECK.slice(0, 9)]); r.put(r.O, '神魂の守護者シュノーク・ラー');
+  const m = r.S().players[r.O].hand[0].k; r.add(r.O, 'move', { k: m, to: 'mana' });
+  let s = r.add(r.P, 'move', { k: m, to: 'grave' });
+  const o = s.offers.find((x) => x.k === m);
+  s = r.add(r.P, 'end'); assert.strictEqual(s.active, r.P, '確認が残っている間は終えられない');
+  s = r.add(r.O, 'declineReplace', { offer: o.id });
+  s = r.add(r.P, 'end'); assert.strictEqual(s.active, r.O, '答えたら終えられる');
 });
 
 test('再戦：2人がそろうと新しい対戦（戦績は残る）', () => {
@@ -1330,4 +1360,15 @@ test('シータ・トゥレイト：自分のクリーチャーはすべてサ�
   assert.ok(!SR.blocker(r.S(), r.card(c)), 'シータがいなければサバイバーではない');
   r.put(r.P, 'シータ・トゥレイト');
   assert.ok(SR.blocker(r.S(), r.card(c)), 'サバイバーになって SV−ブロッカー を得る');
+});
+test('緑神龍ソウルガルダス：とどまる時に墓地に置くファイアー・バードとアース・ドラゴンを選べる', () => {
+  const r = stRoom(['緑神龍ソウルガルダス', 'チッチ・ホッピー', 'ピッピ・クッピー', '緑神龍グレガリゴン', ...DECK.slice(0, 6)]);
+  const g = r.put(r.P, '緑神龍ソウルガルダス');
+  const any = (nm) => [...r.S().players[r.P].deck, ...r.S().players[r.P].hand].find((x) => byId[x.id].name === nm).k;
+  const fb1 = any('チッチ・ホッピー'), fb2 = any('ピッピ・クッピー'), ed = any('緑神龍グレガリゴン');
+  for (const k of [fb1, fb2, ed]) r.add(r.P, 'move', { k, to: 'mana' });
+  let s = r.add(r.P, 'move', { k: g, to: 'grave', as: 'destroy' });
+  const o = s.offers.find((x) => x.k === g); assert.ok(o);
+  s = r.add(r.P, 'replaceDestroy', { offer: o.id, opt: 0, pair: [fb2, ed] });
+  assert.strictEqual(zoneOf(s, g), 'battle'); assert.strictEqual(zoneOf(s, fb2), 'grave', '選んだファイアー・バードを墓地へ'); assert.strictEqual(zoneOf(s, fb1), 'mana');
 });

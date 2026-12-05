@@ -53,7 +53,7 @@
   'use strict';
   const DECK_SIZE = 40, MAX_COPIES = 4;
   /** 追加ターンを得るカード（クラシック05の範囲ではこの2枚）。値は EXターン開始時のログに添える注意 */
-  const EX_TURN_CARDS = { 聖剣炎獣バーレスク: '', 無双竜機ボルバルザーク: '※ボルバルザーク：このEXターンの終わりにゲームに負けます（手動で投了してください）' };
+  const EX_TURN_CARDS = { 聖剣炎獣バーレスク: '', 無双竜機ボルバルザーク: '※ボルバルザーク：このEXターンの終わりにゲームに負けます' };
   const ZONES = ['deck', 'hand', 'mana', 'battle', 'shield', 'grave', 'reveal'];
   const ZONE_NAME = { deck: '山札', hand: '手札', mana: 'マナゾーン', battle: 'バトルゾーン', shield: 'シールド', grave: '墓地', reveal: '公開ゾーン' };
   const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
@@ -849,7 +849,7 @@
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
-    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid), evoOk: (s, evoId, c, uid) => evoOk(s, evoId, c, uid),
+    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid), evoOk: (s, evoId, c, uid) => evoOk(s, evoId, c, uid), offerIntact: (s, o) => offerIntact(s, o),
     /** attacker がプレイヤー target を攻撃できないようにする効果（調和と繁栄の罠）。あれば理由の文 */
     protectedFrom: (s, attacker, target) => {
       const ai = s.infoOf(attacker.id);
@@ -1044,9 +1044,15 @@
     return out;
   }
   /** マナゾーンのファイアー・バードとアース・ドラゴン（クリーチャー）を1枚ずつ。なければ null */
-  function manaPair(s, uid) {
+  /** 緑神龍ソウルガルダス：マナのファイアー・バードとアース・ドラゴン1体ずつ。pick（[ファイアー・バードのk, アース・ドラゴンのk]）で選べる */
+  function manaPair(s, uid, pick) {
     const isR = (x, r) => { const xi = s.infoOf(x.id); return xi && xi.type.includes('クリーチャー') && xi.races.includes(r); };
-    const m = s.players[uid].mana, fb = m.find((x) => isR(x, 'ファイアー・バード')), ed = m.find((x) => x !== fb && isR(x, 'アース・ドラゴン'));
+    const m = s.players[uid].mana;
+    if (Array.isArray(pick)) {
+      const fb = m.find((x) => x.k === pick[0] && isR(x, 'ファイアー・バード')), ed = m.find((x) => x !== fb && x.k === pick[1] && isR(x, 'アース・ドラゴン'));
+      if (fb && ed) return [fb, ed];
+    }
+    const fb = m.find((x) => isR(x, 'ファイアー・バード')), ed = m.find((x) => x !== fb && isR(x, 'アース・ドラゴン'));
     return fb && ed ? [fb, ed] : null;
   }
   /** 破壊した後に、持ち主が選べる置き換えがあれば申し出を残す（snap：破壊する前のクリーチャー） */
@@ -1390,6 +1396,7 @@
   }
   function unblockedToPlayer(s, pd, aid) {
     const ap = s.players[pd.by], dp = s.players[pd.def];
+    if (!pd.unblockedNoted) { pd.unblockedNoted = true; noteUnblocked(s, pd); }
     if (!dp.shield.length) {
       s.pending = null; s.winner = pd.by;
       s.log.push({ by: pd.by, text: `${ap.name} のダイレクトアタック！ → ${ap.name} の勝ち`, attack: true });
@@ -1405,12 +1412,23 @@
     breakShields(s, pd, ks, aid);
   }
 
-  /** 自分のターン中に、追加ターンを得るカードが自分のバトルゾーンにあったら覚えておく（ターンが変わると消える） */
+  /**
+   * 追加ターンを得たかを覚えておく（ターンが変わると消える）。
+   * 無双竜機ボルバルザーク：このターンに自分のバトルゾーンに出た時。聖剣炎獣バーレスク：相手プレイヤーを攻撃してブロックされなかった時（exUnblocked）
+   */
   function checkExTurn(s) {
     if (!s.active || s.winner) return;
     const p = s.players[s.active];
-    const c = p && p.battle.find((x) => s.nameOf(x.id) in EX_TURN_CARDS);
+    const c = p && p.battle.find((x) => s.nameOf(x.id) === '無双竜機ボルバルザーク' && x.entered === s.turn);
     if (c && (!s.exReady || s.exReady.uid !== s.active)) s.exReady = { uid: s.active, name: s.nameOf(c.id) };
+  }
+  /** 相手プレイヤーへの攻撃がブロックされなかった（聖剣炎獣バーレスクの追加ターン） */
+  function noteUnblocked(s, pd) {
+    const atk = find(s, pd.k);
+    if (atk && pd.by === s.active && s.nameOf(atk.card.id) === '聖剣炎獣バーレスク' && (!s.exReady || s.exReady.uid !== s.active)) {
+      s.exReady = { uid: s.active, name: '聖剣炎獣バーレスク' };
+      s.log.push({ by: pd.by, text: '「聖剣炎獣バーレスク」がブロックされなかったので、このターンの後に自分のターンを追加する（「EXターン開始」で始める）', attack: true });
+    }
   }
   /** 1件の操作を盤面に反映する（undo は replay 側で処理する） */
   function apply(s, a) {
@@ -1573,7 +1591,9 @@
       }
       case 'extraTurn': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
-        if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
+        if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得ていません');
+        if (s.offers.some((o) => o.uid !== a.by && offerIntact(s, o))) return warn('相手が確認に答えるまで、ターンを終えられません');
+        s.offers = [];
         const src = s.exReady.name;
         revertTransforms(s);
         p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
@@ -1586,7 +1606,9 @@
       }
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
-        s.offers = []; // 答えていない「かわりに〜してもよい」は、ターンが終わったら使わなかったことにする
+        // 相手がまだ答えていない「〜してもよい」の確認があれば、ターンを終えずに待つ
+        if (s.offers.some((o) => o.uid !== a.by && offerIntact(s, o))) return warn('相手が確認に答えるまで、ターンを終えられません');
+        s.offers = []; // 自分が答えていない「かわりに〜してもよい」は、ターンが終わったら使わなかったことにする
         revertTransforms(s); // 変身は「ターンの終わりまで」
         p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
         s.active = s.order.find((u) => u !== a.by); s.turn++;
@@ -1680,7 +1702,7 @@
           if (!costCard || (opt.race && !(ci && ci.races.some((r) => r.includes(opt.race))))) return warn('コストにするカードを選んでください');
         }
         if (opt.cost === 'gear' && !o.snap.gears.some((g) => g.k === a.cost)) return warn('墓地に置くクロスギアを選んでください');
-        const pair = opt.cost === 'manaPair' ? manaPair(s, o.uid) : null;
+        const pair = opt.cost === 'manaPair' ? manaPair(s, o.uid, a.pair) : null;
         if (opt.cost === 'manaPair' && !pair) { s.offers.splice(i, 1); return warn('マナゾーンにファイアー・バードとアース・ドラゴンがそろっていません'); }
         if (opt.type === 'saver' || opt.type === 'saverGear') {
           const sv = find(s, opt.by);
@@ -1990,10 +2012,10 @@
           }
           if (rules.isCreature(info) && !evoT) (s.summonThisTurn ||= {})[a.by] = true; else if (info && info.type === '呪文') { (s.castThisTurn ||= {})[a.by] = true; (s.castCount ||= {})[a.by] = ((s.castCount || {})[a.by] || 0) + 1; }
           if (evoT) { const tn = name(evoT.card.id); putEvolution(s, a.by, x, evoT, a.id); log(`${p.name} が S・トリガーで${cn}を「${tn}」から進化`, { attack: true, ev }); }
-          else if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true, ev }); }
+          else if (rules.isCreature(info)) { x.entered = s.turn; if (entersTapped(s, x.id, a.by)) x.tapped = true; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚${x.tapped ? '（タップして出た）' : ''}`, { attack: true, ev }); }
           else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true, ev }); }
           else if (p.battle.some((b) => has(s.infoOf(b.id), /^このクリーチャーがバトルゾーンにある間、S・トリガーを使って自分の呪文を唱えたとき、その呪文を墓地に置くかわりに自分の手札に戻す/))) { p.hand.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（「超神龍バイラス・ゲイル」の効果で墓地に置くかわりに手札へ）`, { attack: true, ev }); }
-          else { p.grave.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（効果は手動で処理）`, { attack: true, ev }); }
+          else { p.grave.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた`, { attack: true, ev }); }
         } else log(`${p.name} は${cn}のS・トリガーを使わない`);
         if (!pd.broken.length) s.pending = pd.resume || null;
         return true;
@@ -2053,7 +2075,7 @@
       case 'block': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'block' || pd.def !== a.by) return false;
-        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd, a.id); aquaStep(s, pd); return true; }
+        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd, a.id); if (pd.target === 'player') { pd.unblockedNoted = true; noteUnblocked(s, pd); } aquaStep(s, pd); return true; }
         if (f.p !== a.by || f.zone !== 'battle' || f.parent || c.tapped) return warn('そのクリーチャーではブロックできません');
         c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
         // ブロックされた時、相手のシールドを1枚ブレイクする（ガイアクロウ・ワスプ・カーボナイト・ビートル・爆転の化身・獣達の挽歌）
