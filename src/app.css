@@ -547,3 +547,5 @@ body.duel .app > p.note{display:none}
 @keyframes mvGuard{0%{transform:scale(.6);opacity:0}25%{transform:scale(1.05);opacity:.85}35%{transform:scale(.92);opacity:1}45%{transform:scale(1)}80%{opacity:.75}100%{transform:scale(1);opacity:0}}
 /* 表向きのシールド（処罰の精霊ウラルスなど） */
 .bcard.shield-up{outline:2px dashed #8fd3ff;outline-offset:1px}
+/* 変身中（電磁無頼アカシック・サード） */
+.bcard .morph-on{font-size:10px;padding:0 4px;border-radius:4px;background:#5b3a8c;color:#f0e0ff}

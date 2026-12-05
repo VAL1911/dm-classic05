@@ -914,7 +914,7 @@
         bt.detail && bt.detail.k === bc.k ? 'sel' : '', flashCls(bc), fxCardCls(bc), mvWaitCls(bc), opts.cls || ''].join(' '),
       style: civStyle(c) + ';' + flashStyle(bc) + fxCardStyle(bc), 'data-cid': c.id, 'data-k': bc.k, onclick: opts.onclick, title: opts.canAtk ? '攻撃できます' : null,
     },
-      h('div.bc-top', null, h('span.cost', null, c.cost), opts.active && opts.active.length ? h('span.pfx-on', { title: opts.active.map((p) => ({ WS: 'ウェーブストライカー', MM: 'メタモーフ', AC: 'アクセル', TR: 'ターボラッシュ' }[p])).join('・') + 'の能力が有効' }, opts.active.join(' ')) : null, opts.must ? h('span.must-on', { title: '可能であれば攻撃しなければならない' }, '⚔') : null, opts.tmp ? h('span.tmp-on', { title: 'このターンの一時効果：' + tmpText(opts.tmp) }, '⏳') : null, bc.tapped ? h('span.tap', null, 'タップ') : null, opts.sick ? h('span.sick', { title: 'このターンに出たクリーチャーは攻撃できません' }, '召喚酔い') : null),
+      h('div.bc-top', null, h('span.cost', null, c.cost), opts.active && opts.active.length ? h('span.pfx-on', { title: opts.active.map((p) => ({ WS: 'ウェーブストライカー', MM: 'メタモーフ', AC: 'アクセル', TR: 'ターボラッシュ' }[p])).join('・') + 'の能力が有効' }, opts.active.join(' ')) : null, opts.must ? h('span.must-on', { title: '可能であれば攻撃しなければならない' }, '⚔') : null, opts.tmp ? h('span.tmp-on', { title: 'このターンの一時効果：' + tmpText(opts.tmp) }, '⏳') : null, bc.orig ? h('span.morph-on', { title: `変身中（元のカード：「${card(bc.orig).name}」）。このターンの終わりに戻る` }, '変身') : null, bc.tapped ? h('span.tap', null, 'タップ') : null, opts.sick ? h('span.sick', { title: 'このターンに出たクリーチャーは攻撃できません' }, '召喚酔い') : null),
       h('div.bc-name', null, c.name),
       bc.race ? h('div.note', { style: 'font-size:9px;line-height:1.1' }, `選んだ種族：${bc.race}`) : null,
       h('div.bc-bottom', null, opts.power != null && String(opts.power) !== String(parseInt(c.power || '0', 10))
@@ -1764,17 +1764,19 @@
     if (a.t === 'attack' && a.by === bt.net.uid && lureFx(bt.state, a.by)) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, MC_TEXT, {}); }
     // S・トリガーX：ジェネレートしたクロスギアを、自分のクリーチャーがいれば1体にクロスする（公式Q&Aではクリーチャーがいるならクロスは強制）
     if (a.t === 'trigger' && a.use && a.by === bt.net.uid) { const id = idOf(a.k); if (id && card(id).type === 'クロスギア' && card(id).text.some((t) => /^S・トリガーX/.test(t))) queueSpecial(id, a.k, 'S・トリガーX', {}); }
+    // この操作で変身したカード（アカシック・サード）の「攻撃する時」「ブロックした時」などは、もう過ぎているので使わない
+    const morphed = (k) => { const f = k && DMBattle.find(bt.state, k); return !!(f && f.card.orig && f.card.asAid === a.id); };
     if (a.t === 'attack') {
       bt.lastAttack = { k: a.k, by: a.by, target: a.target };
       const hintsBefore = (bt.hints || []).map((x) => x.id).join();
-      addHint(idOf(a.k), 'attack', a.by, a.k);
+      if (!morphed(a.k)) addHint(idOf(a.k), 'attack', a.by, a.k);
       // クロスしたクロスギアの「これをクロスしたクリーチャーが攻撃する時」
       const af = DMBattle.find(s, a.k);
       for (const g of (af && af.card.gears) || []) addHint(g.id, 'attack', a.by, g.k);
       // 攻撃する時の効果を待っている：案内（手動の行）が出たら「ブロックへ進む」を押してもらう。自動処理だけなら終わりしだい進む
       if (a.hold && a.by === bt.net.uid) bt.attackFx = { k: a.k, manual: (bt.hints || []).map((x) => x.id).join() !== hintsBefore };
       // 攻撃されたクリーチャーの「攻撃された時」
-      if (a.target && a.target !== 'player') addHint(idOf(a.target), 'attacked', ownerOf(a.target), a.target);
+      if (a.target && a.target !== 'player' && !morphed(a.target)) addHint(idOf(a.target), 'attacked', ownerOf(a.target), a.target);
     }
     // TT：ほかのカードから使ったTT能力（a.via）は、そのカードのTT能力を処理する
     if (a.t === 'tap' && a.as === 'tt') { if (a.via && idOf(a.via)) addHint(idOf(a.via), 'tapAbility', a.by, a.via); else addHint(idOf(a.k), 'tapAbility', a.by, a.k); }
@@ -1785,8 +1787,8 @@
     }
     if (a.t === 'block' && bt.lastAttack) bt.lastAttack.blocker = a.k || null;
     if (a.t === 'block' && bt.lastAttack) {
-      if (a.k) { addHint(idOf(a.k), 'block', a.by, a.k); addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); }
-      else addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k);
+      if (a.k) { if (!morphed(a.k)) addHint(idOf(a.k), 'block', a.by, a.k); if (!morphed(bt.lastAttack.k)) addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); }
+      else if (!morphed(bt.lastAttack.k)) addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k);
     }
     const destroyed = a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : [];
     // 「かわりに〜してもよい」の答えを待っている破壊は、「破壊された時」をまだ誘発させない（使わなかったら誘発）

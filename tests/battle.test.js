@@ -1238,14 +1238,30 @@ test('リーン・セウス：自分のクロスギアが墓地に置かれる�
   s = r.add(r.P, 'replaceDestroy', { offer: o.id, opt: 0 });
   assert.strictEqual(zoneOf(s, ls), 'grave'); assert.ok(r.card(host).gears.some((x) => x.k === g), 'クロスギアは元のクリーチャーにクロスされたまま');
 });
-test('電磁無頼アカシック・サード：バトルする時、山札から出たクリーチャーのパワーになる', () => {
+test('電磁無頼アカシック・サード：バトルする時、山札から出たクリーチャーに変身し、ターンの終わりか離れる時に戻る', () => {
   const r = stRoom(LST); const ak = r.put(r.P, '電磁無頼アカシック・サード'); const t = r.put(r.O, '青銅の鎧');
+  const akId = r.card(ak).id;
   r.add(r.P, 'end'); r.add(r.O, 'tap', { k: t, v: true }); r.add(r.O, 'end');
-  const s = r.add(r.P, 'attack', { k: ak, target: t });
+  let s = r.add(r.P, 'attack', { k: ak, target: t });
   assert.strictEqual(s.pending.stage, 'resolve');
-  const note = s.log.find((l) => l.text.includes('表向きにした'));
-  assert.ok(note);
-  const m = note.text.match(/パワー(\d+)/); if (m) assert.strictEqual(SR.power(s, r.card(ak)), +m[1]);
+  const c = r.card(ak);
+  assert.ok(c.orig, '山札の上から出たクリーチャーに変身している');
+  {
+    assert.strictEqual(c.orig, akId); assert.notStrictEqual(c.id, akId, '名前・能力は変身先のもの');
+    assert.strictEqual(SR.power(s, c), parseInt(byId[c.id].power, 10) || 0, 'パワーは変身先のもの');
+    assert.ok(!SR.sick(s, c), '変身しても召喚酔いにはならない');
+    s = r.add(r.P, 'resolve', { destroy: [] });
+    s = r.add(r.P, 'end'); assert.strictEqual(r.card(ak).id, akId, 'ターンが終わると元に戻る'); assert.ok(!r.card(ak).orig);
+  }
+  assert.ok(s.log.some((l) => l.text.includes('表向きにした')));
+});
+test('電磁無頼アカシック・サード：変身中にバトルゾーンを離れると元のカードに戻る', () => {
+  const r = stRoom(LST); const ak = r.put(r.P, '電磁無頼アカシック・サード'); const t = r.put(r.O, '青銅の鎧'); const akId = r.card(ak).id;
+  r.add(r.P, 'end'); r.add(r.O, 'tap', { k: t, v: true }); r.add(r.O, 'end');
+  r.add(r.P, 'attack', { k: ak, target: t });
+  if (!r.card(ak).orig) return; // 山札にクリーチャーがなかった
+  const s = r.add(r.P, 'resolve', { destroy: [ak] });
+  const f = B.find(s, ak); assert.ok(f.zone !== 'battle'); assert.strictEqual(f.card.id, akId);
 });
 test('シータ・トゥレイト：自分のクリーチャーはすべてサバイバーになり、SV能力を共有する', () => {
   const r = stRoom(['シータ・トゥレイト', '鉄壁の守護者ガリア・ゾールα', ...LST.slice(2)]); r.put(r.P, '鉄壁の守護者ガリア・ゾールα'); const c = r.put(r.P, '青銅の鎧');

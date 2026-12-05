@@ -837,7 +837,7 @@
     sTrigger: (info) => has(info, /^S・トリガー/),
     isCreature: (info) => !!info && info.type.includes('クリーチャー'),
     /** 召喚酔い：このターンに出た進化でないクリーチャー（スピードアタッカーは除く） */
-    sick: (s, c) => c.entered === s.turn && !c.evo && !has(s.infoOf(c.id), kw('スピードアタッカー')) && !staticKeyword(s, c, 'スピードアタッカー'),
+    sick: (s, c) => c.entered === s.turn && !c.evo && !(c.orig && (s.infoOf(c.id) || { type: '' }).type.includes('進化')) && !has(s.infoOf(c.id), kw('スピードアタッカー')) && !staticKeyword(s, c, 'スピードアタッカー'),
     cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier, payCost, playLock, untargetable, grantedTT,
     /** 「このターン」の一時効果（なければ null） */
     tmp: tmpOf,
@@ -917,7 +917,7 @@
     }
     return null;
   }
-  const fresh = (c) => ({ k: c.k, id: c.id, tapped: false, under: [], gears: [] });
+  const fresh = (c) => ({ k: c.k, id: c.orig || c.id, tapped: false, under: [], gears: [] }); // 変身中のカードは、離れると元のカードに戻る
   const isMulti = (s, id) => { const i = s.infoOf(id); return !!i && i.civ.length > 1; };
 
   /** サイレントスキルを持つカードか */
@@ -1272,23 +1272,25 @@
       if (lb) {
         lb.tapped = true; pd.blocker = lb.k; pd.stage = 'resolve';
         s.log.push({ by: pd.def, text: `${dp.name} の「${s.nameOf(lb.id)}」は可能であればブロックするので、ブロックした`, attack: true });
-        akashicCheck(s, pd);
+        akashicCheck(s, pd, aid);
         return;
       }
       canBlock = [];
     }
     pd.stage = canBlock.length ? 'block' : 'resolve';
-    if (!canBlock.length) akashicCheck(s, pd);
+    if (!canBlock.length) akashicCheck(s, pd, aid);
     if (!canBlock.length) {
       s.log.push({ by: pd.by, text: ub === true ? '（このクリーチャーはブロックされない）' : `（${dp.name} はブロックできるクリーチャーがいません）` });
       if (!t) unblockedToPlayer(s, pd, aid);
     }
   }
   /**
-   * 電磁無頼アカシック・サード：バトルする時、山札の上からクリーチャーが出るまで表向きにし、このターン、そのクリーチャーになる
-   * （パワーを、表向きにしたクリーチャーのパワーにする。能力は写さない）。表向きにしたカードはすべて墓地へ
+   * 電磁無頼アカシック・サード：バトルする時、山札の上からクリーチャーが出るまで表向きにし、このターン、そのクリーチャーに変身する。表向きにしたカードはすべて墓地へ
+   * 変身：カードの id を変身先に置き換え、元の id を orig に残す（名前・パワー・能力などはすべて変身先のものになる。元の能力は働かない）。
+   * ターンが終わる時、またはバトルゾーンを離れる時に元に戻る（fresh が orig を使う）。タップ・クロスギア・召喚酔い・ほかから受けている効果は引き継ぐ。
+   * 変身によってバトルゾーンに出たわけではないので、出た時の能力は使えない。変身先の「バトルする時」「攻撃する時」「ブロックした時」などは、もう過ぎているので誘発しない
    */
-  function akashicCheck(s, pd) {
+  function akashicCheck(s, pd, aid) {
     if (pd.akashic || pd.stage !== 'resolve') return;
     const other = pd.blocker || (pd.target !== 'player' ? pd.target : null);
     if (!other) return;
@@ -1299,14 +1301,21 @@
       const pl = s.players[d.p], shown = [];
       let got = null;
       while (pl.deck.length) { const x = pl.deck.shift(); shown.push(x); const xi = s.infoOf(x.id); if (xi && xi.type.includes('クリーチャー')) { got = x; break; } }
+      const from = s.nameOf(d.card.id);
       pl.grave.push(...shown.map(fresh));
       if (got) {
-        const base = rules.power(s, d.card), np = parseInt(s.infoOf(got.id).power || '0', 10) || 0;
-        const t = d.card.tmp && d.card.tmp.turn === s.turn ? d.card.tmp : (d.card.tmp = { turn: s.turn, power: 0, atk: 0, kws: [], notes: [] });
-        t.power += np - base; t.notes.push(`「${s.nameOf(got.id)}」になっている`);
+        d.card.orig = d.card.orig || d.card.id; d.card.id = got.id; d.card.asTurn = s.turn; d.card.asAid = aid || null;
+        recordEvent(s, aid, { t: 'transform', k: d.card.k, id: got.id, uid: d.p });
       }
-      s.log.push({ by: d.p, text: `「${s.nameOf(d.card.id)}」：山札の上から${shown.length}枚を表向きにした（${shown.map((x) => '「' + s.nameOf(x.id) + '」').join('')}）` + (got ? `。このターン「${s.nameOf(got.id)}」になる（パワー${s.infoOf(got.id).power}）` : '。クリーチャーは出なかった') + '。表向きにしたカードはすべて墓地へ', attack: true });
+      s.log.push({ by: d.p, text: `「${from}」：山札の上から${shown.length}枚を表向きにした（${shown.map((x) => '「' + s.nameOf(x.id) + '」').join('')}）`
+        + (got ? `。このターン「${s.nameOf(got.id)}」に変身（パワー${s.infoOf(got.id).power || 0}）` : '。クリーチャーは出なかった') + '。表向きにしたカードはすべて墓地へ', attack: true });
+      // 変身先のパワーが0以下なら、すぐ破壊される（黒神龍イゾリストヴァルなど）
+      if (got && rules.power(s, d.card) <= 0) { const nm = s.nameOf(d.card.id), note = sendToGrave(s, d, true, aid); s.log.push({ by: d.p, text: `「${nm}」はパワーが0以下なので破壊${note}`, attack: true }); }
     }
+  }
+  /** ターンが終わる時：変身していたカードを元に戻す（ターンの終わりの処理は、ターンを渡す前に済んでいる） */
+  function revertTransforms(s) {
+    for (const u of s.order) for (const c of s.players[u].battle) if (c.orig) { c.id = c.orig; delete c.orig; delete c.asTurn; delete c.asAid; }
   }
   function unblockedToPlayer(s, pd, aid) {
     const ap = s.players[pd.by], dp = s.players[pd.def];
@@ -1500,6 +1509,7 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
+        revertTransforms(s);
         p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
@@ -1511,6 +1521,7 @@
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         s.offers = []; // 答えていない「かわりに〜してもよい」は、ターンが終わったら使わなかったことにする
+        revertTransforms(s); // 変身は「ターンの終わりまで」
         p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
@@ -1938,7 +1949,7 @@
       case 'block': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'block' || pd.def !== a.by) return false;
-        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd); return true; }
+        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd, a.id); return true; }
         if (f.p !== a.by || f.zone !== 'battle' || f.parent || c.tapped) return warn('そのクリーチャーではブロックできません');
         c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
         // ブロックされた時、相手のシールドを1枚ブレイクする（ガイアクロウ・ワスプ・カーボナイト・ビートル・爆転の化身・獣達の挽歌）
@@ -1959,7 +1970,7 @@
           const u = find(s, a.untapAfter); if (u && u.zone === 'battle' && u.p === a.by && !u.parent) pd.untapAfter = u.card.k;
         }
         log(`${p.name} が${cn}でブロック`, { attack: true });
-        akashicCheck(s, pd);
+        akashicCheck(s, pd, a.id);
         if (bb && s.players[pd.def].shield.length) {
           const sh = s.players[pd.def].shield, r = mulberry32((s.seed ^ strHash(a.id + ':bb')) >>> 0);
           s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイク）`, attack: true });
