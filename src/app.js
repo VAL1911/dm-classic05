@@ -65,10 +65,10 @@
   const ui = {
     tab: 'open', set: SETS.sets[0].id, mode: 'single', looseN: 5,
     current: null, revealed: 0, // 開封中の結果
-    filter: { set: '', civ: '', rarity: '', type: '', cost: '', q: '', owned: 'owned', sort: 'no' },
+    filter: { set: '', civ: '', rarity: '', type: '', kw: '', cost: '', q: '', owned: 'owned', sort: 'no' },
     deck: null, // 編集中のデッキ／レシピの下書き（保存するまで反映しない）
     deckView: 'decks', // デッキタブの表示: decks | recipes
-    deckFilter: { set: '', civ: '', cost: '', type: '', q: '', owned: '', sort: 'no', page: 0 },
+    deckFilter: { set: '', civ: '', cost: '', type: '', kw: '', q: '', owned: '', sort: 'no', page: 0 },
   };
   if (new URLSearchParams(location.search).get('room')) ui.tab = 'battle';
   function setSaveState(t) { $('#save-state').textContent = t; }
@@ -308,6 +308,18 @@
     return out;
   }
 
+  // ---------- キーワード能力のフィルター ----------
+  const kwCache = new Map();
+  /** カードのキーワード能力（判定は DMEffects.keywordsOf。カードごとに1回だけ計算） */
+  const kwOf = (c) => { let r = kwCache.get(c.id); if (!r) { r = DMEffects.keywordsOf(c); kwCache.set(c.id, r); } return r; };
+  /** プルダウンの選択肢。後ろの数は、そのキーワードを持つカードの種類数（同名カードは1つと数える） */
+  const KW_OPTIONS = (() => {
+    const names = {};
+    for (const k of DMEffects.KEYWORDS) names[k.key] = new Set();
+    for (const c of CARDS.cards) for (const k of kwOf(c)) names[k].add(c.name);
+    return [['', 'すべて'], ...DMEffects.KEYWORDS.map((k) => [k.key, `${k.label}（${names[k.key].size}）`])];
+  })();
+
   // ---------- 所持リスト ----------
   function renderCollection() {
     const f = ui.filter;
@@ -318,6 +330,7 @@
       sel('civ', '文明', [['', 'すべて'], ...CIVS.map((c) => [c, c + '（多色含む）']), ['mono', '単色のみ'], ['multi', '多色のみ']]),
       sel('rarity', 'レアリティ', [['', 'すべて'], ...CARD_RAR_ORDER.map((r) => [r, r])]),
       sel('type', 'タイプ', [['', 'すべて'], ...[...new Set(CARDS.cards.map((c) => c.type))].map((t) => [t, t])]),
+      sel('kw', 'キーワード能力', KW_OPTIONS),
       sel('cost', 'コスト', [['', 'すべて'], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)]), ['8+', '8以上']]),
       sel('owned', '表示', [['owned', '所持カードのみ'], ['all', '未所持も表示'], ['missing', '未所持のみ'], ['dupes', '2枚以上']]),
       sel('sort', '並び順', [...SORT_OPTIONS, ['rarity', 'レアリティ順'], ['count', '所持数順'], ['name', '名前順']]),
@@ -338,6 +351,7 @@
       if (f.civ === 'mono' ? c.civ.length > 1 : f.civ === 'multi' ? c.civ.length < 2 : f.civ && !c.civ.includes(f.civ)) return false;
       if (f.rarity && c.rarity !== f.rarity) return false;
       if (f.type && c.type !== f.type) return false;
+      if (f.kw && !kwOf(c).includes(f.kw)) return false;
       if (f.cost && (f.cost === '8+' ? c.cost < 8 : c.cost !== +f.cost)) return false;
       if (q && !(c.name + (c.ruby || '') + c.races.join() + c.text.join()).includes(q)) return false;
       return true;
@@ -707,6 +721,7 @@
       if (f.owned === 'missing' && groupCount(c)) return false;
       if (f.civ === 'multi' ? c.civ.length < 2 : f.civ && !c.civ.includes(f.civ)) return false;
       if (f.type && c.type !== f.type) return false;
+      if (f.kw && !kwOf(c).includes(f.kw)) return false;
       if (f.cost && (f.cost === '8+' ? c.cost < 8 : c.cost !== +f.cost)) return false;
       if (q && !(c.name + (c.ruby || '') + c.races.join() + c.text.join()).includes(q)) return false;
       return true;
@@ -763,6 +778,7 @@
       sel('owned', '表示', [['', 'すべて'], ['owned', '所持カードのみ'], ['missing', '未所持のみ']]),
       sel('civ', '文明', [['', 'すべて'], ...CIVS.map((c) => [c, c + '（多色含む）']), ['multi', '多色のみ']]),
       sel('type', 'タイプ', [['', 'すべて'], ...[...new Set(CARDS.cards.map((c) => c.type))].map((t) => [t, t])]),
+      sel('kw', 'キーワード能力', KW_OPTIONS),
       sel('cost', 'コスト', [['', 'すべて'], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)]), ['8+', '8以上']]),
       sel('sort', '並び順', SORT_OPTIONS),
       h('div', null, h('div.label', null, '検索（名前・種族・効果）'),

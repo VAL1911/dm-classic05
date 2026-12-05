@@ -168,5 +168,55 @@
     return 'partial';
   }
 
-  root.DMEffects = { classifyLine, classifyCard, automation, TIMINGS, TIMING_LABEL, EFFECTS, SIMPLE };
+  // ---------- キーワード能力（所持リスト・デッキ作成画面のフィルター用） ----------
+  /**
+   * そのカード自身が、能力の行としてキーワード能力を持つか（行の頭がキーワード名）で判定する。
+   * 「…に『ブロッカー』を与える／得る」「説明文の中の名前」などは数えない。
+   * 行の頭に SS−／WS−／MM−／AC−／TR−／SV−／TT− が付いていても、そのあとがキーワード名なら数える。
+   * 文明つきの変種（光ブロッカー・ドラゴン・ブロッカー・闇ステルス・自然・光スレイヤー）は親のキーワードに含める。
+   * サバイバーは種族ではなく、能力の行「サバイバー（…）」で判定する（種族だけのカードは持たない）。
+   * 進化は能力の行「進化：／進化−」で判定する。
+   */
+  const PFX = '(?:(?:WS|MM|AC|TR|SS|SV|TT)[−－―-])?';
+  const CIVW = '(?:(?:光|水|闇|火|自然|ドラゴン)・?)*';
+  const END = '(?=$|[（(：:+＋\\s])';
+  const kwRe = (body) => new RegExp('^' + PFX + body + END);
+  const KEYWORDS = [
+    { key: 'blocker', label: 'ブロッカー', re: kwRe(CIVW + 'ブロッカー') },
+    { key: 'wbreaker', label: 'W・ブレイカー', re: kwRe('W・ブレイカー') },
+    { key: 'tbreaker', label: 'T・ブレイカー', re: kwRe('T・ブレイカー') },
+    { key: 'crewbreaker', label: 'クルー・ブレイカー', re: kwRe('クルー・ブレイカー') },
+    { key: 'strigger', label: 'S・トリガー', re: kwRe('S・トリガー(?!X)') },
+    { key: 'striggerx', label: 'S・トリガーX', re: kwRe('S・トリガーX') },
+    { key: 'speed', label: 'スピードアタッカー', re: kwRe('スピードアタッカー') },
+    { key: 'power', label: 'パワーアタッカー', re: kwRe('パワーアタッカー') },
+    { key: 'slayer', label: 'スレイヤー', re: kwRe(CIVW + 'スレイヤー') },
+    { key: 'stealth', label: 'ステルス', re: kwRe('(?:光|水|闇|火|自然)ステルス') },
+    { key: 'saver', label: 'セイバー', re: kwRe('セイバー') },
+    { key: 'gzero', label: 'G・ゼロ', re: /^G・ゼロ[−－―：:-]/ },
+    { key: 'sympathy', label: 'シンパシー', re: kwRe('シンパシー') },
+    { key: 'charger', label: 'チャージャー', re: kwRe('チャージャー') },
+    { key: 'evolution', label: '進化', re: /^進化V?[−－―：:-]/ },
+    { key: 'ss', label: 'サイレントスキル（SS）', re: /^(?:サイレントスキル|SS[−－―-])/ },
+    { key: 'tt', label: 'タップ・トリガー（TT）', re: /^TT[−－―-]/ },
+    { key: 'sv', label: 'サバイバー（SV）', re: /^サバイバー(?=$|[（(])/ },
+    { key: 'ws', label: 'ウェーブストライカー（WS）', re: /^(?:ウェーブストライカー|WS[−－―-])/ },
+    { key: 'mm', label: 'メタモーフ（MM）', re: /^(?:メタモーフ|MM[−－―-])/ },
+    { key: 'ac', label: 'アクセル（AC）', re: /^(?:アクセル|AC[−－―-])/ },
+    { key: 'tr', label: 'ターボラッシュ（TR）', re: /^(?:ターボラッシュ|TR[−－―-])/ },
+  ];
+  /** 接頭つきの行（SV−…）はそのキーワードの能力名の行がなくても、接頭の種類のキーワードを持つ */
+  const PREFIX_KEY = { SS: 'ss', TT: 'tt', SV: 'sv', WS: 'ws', MM: 'mm', AC: 'ac', TR: 'tr' };
+  /** カードが持つキーワード能力の key の配列 */
+  function keywordsOf(card) {
+    const got = new Set();
+    for (const t of card.text || []) {
+      for (const k of KEYWORDS) if (k.re.test(t)) got.add(k.key);
+      const m = /^(WS|MM|AC|TR|SS|SV|TT)[−－―-]/.exec(t);
+      if (m) got.add(PREFIX_KEY[m[1]]);
+    }
+    return KEYWORDS.filter((k) => got.has(k.key)).map((k) => k.key);
+  }
+
+  root.DMEffects = { classifyLine, classifyCard, automation, keywordsOf, KEYWORDS, TIMINGS, TIMING_LABEL, EFFECTS, SIMPLE };
 })(typeof window !== 'undefined' ? window : globalThis);
