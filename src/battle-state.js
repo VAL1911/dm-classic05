@@ -1159,7 +1159,7 @@
     return fx ? (fx.src ? s.nameOf(fx.src) : 'このターンの効果') : null;
   }
   /** このターンにシールドをブレイクしたクリーチャー（ターボラッシュの判定用。ターンが変わると消す） */
-  const noteBreak = (s, pd) => { const b = (s.brokeThisTurn ||= {}); (b[pd.by] ||= []).push(pd.k); };
+  const noteBreak = (s, pd, n = 1) => { const b = (s.brokeThisTurn ||= {}); (b[pd.by] ||= []).push(pd.k); const c = (s.brokenCount ||= {}); c[pd.by] = (c[pd.by] || 0) + n; };
   /** 盤面の出来事を、きっかけになった操作IDごとに記録する（画面側で能力の自動処理に使う） */
   const recordEvent = (s, aid, ev) => { if (aid) (s.events[aid] ||= []).push(ev); };
 
@@ -1179,8 +1179,22 @@
     }
     return out;
   }
+  /** ブレイクされるシールドを守る側が選ぶか（理由のカード名）。メロッペはどちらの側にいても、キュロロは守る側（相手のクリーチャーのブレイク） */
+  function defenderPicks(s, pd) {
+    const mer = (u) => s.players[u].battle.some((b) => has(s.infoOf(b.id), /^自分のシールドを相手が選ぶ時、相手が選ぶかわりに自分が選ぶ|^相手のシールドを自分が選ぶ時、自分が選ぶかわりに相手自身が選ぶ/));
+    if (mer(pd.def) || mer(pd.by)) return 'メロッペ';
+    if (pd.k && s.players[pd.def].battle.some((b) => has(s.infoOf(b.id), /^このクリーチャーがバトルゾーンにある間、自分のシールドが相手のクリーチャーにブレイクされるとき、ブレイクされるシールドを裏向きのまま自分で選ぶ/))) return 'キュロロ';
+    return null;
+  }
   function breakShields(s, pd, ks, aid) {
     const ap = s.players[pd.by], dp = s.players[pd.def];
+    // メロッペ・キュロロ：ブレイクされるシールドを、守る側が選ぶ（stage 'defPick'。答えると defPick 操作でここに戻る）
+    const live = ks.filter((k) => dp.shield.some((x) => x.k === k));
+    if (!pd.defChosen && live.length && live.length < dp.shield.length && defenderPicks(s, pd)) {
+      s.pending = { ...pd, stage: 'defPick', defPick: { n: live.length, prev: pd.stage || null } };
+      s.log.push({ by: pd.def, text: `${dp.name} がブレイクされるシールドを${live.length}枚選んでいます（${defenderPicks(s, pd)}）`, attack: true });
+      return;
+    }
     // 守る側が「かわりに」を使えるなら、先に選んでもらう（stage 'guard'。答えると guard 操作でここに戻る）
     if (!pd.guarded && ks.some((k) => dp.shield.some((x) => x.k === k)) && guardOptions(s, pd.def).length) {
       s.pending = { ...pd, stage: 'guard', guard: { ks: ks.filter((k) => dp.shield.some((x) => x.k === k)), prev: pd.stage || null } };
@@ -1200,7 +1214,7 @@
     if (toGrave && broken.length) {
       s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク（「${s.nameOf(atk.card.id)}」の効果で手札ではなく墓地へ：${broken.map((k) => '「' + s.nameOf(dp.grave.find((x) => x.k === k).id) + '」').join('')}）`, attack: true });
       recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
-      noteBreak(s, pd);
+      noteBreak(s, pd, broken.length);
       s.pending = pd.resume || null;
       return;
     }
@@ -1214,7 +1228,7 @@
       s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク（「${s.nameOf(atk.card.id)}」の効果で見せる：${broken.map((k) => '「' + s.nameOf((dp.hand.find((x) => x.k === k) || cast.find((x) => x.k === k)).id) + '」').join('')}）`
         + (cast.length ? `。${ap.name} が${cast.map((x) => '「' + s.nameOf(x.id) + '」').join('')}をコストを支払わずに唱えた` : ''), attack: true });
       recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
-      noteBreak(s, pd);
+      noteBreak(s, pd, broken.length);
       s.pending = pd.resume || null;
       return;
     }
@@ -1223,7 +1237,7 @@
       const show = !!atk && ap.battle.some((b) => has(s.infoOf(b.id), /^自分のクリーチャーがブレイクしたシールドを、相手は見せる/));
       s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク` + (show ? `（宣凶師ルベルスの効果で見せる：${broken.map((k) => '「' + s.nameOf(dp.hand.find((x) => x.k === k).id) + '」').join('')}）` : ''), attack: true });
       recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
-      noteBreak(s, pd);
+      noteBreak(s, pd, broken.length);
     }
     const triggers = broken.filter((k) => rules.sTrigger(s.infoOf(dp.hand.find((x) => x.k === k).id)));
     s.pending = triggers.length ? { ...pd, stage: 'trigger', broken: triggers } : pd.resume || null;
@@ -1269,6 +1283,12 @@
     let ks = pd.breaks.filter((k) => dp.shield.some((x) => x.k === k)).slice(0, n);
     // 選んだシールドが減っていたら、残りから足す
     for (const x of dp.shield) { if (ks.length >= n) break; if (!ks.includes(x.k)) ks.push(x.k); }
+    // アクア・マスター：相手プレイヤーを攻撃してブロックされなかった時、相手のシールドをひとつ表向きにする（ブレイクしないシールドから。裏向きなのでどれでも同じ）
+    if (atk && has(s.infoOf(atk.card.id), /^このクリーチャーが相手プレイヤーを攻撃してブロックされなかった時、相手のシールドをひとつ選び、表向きにする/)) {
+      const cand = dp.shield.filter((x) => !x.up && !ks.includes(x.k));
+      const pool = cand.length ? cand : dp.shield.filter((x) => !x.up);
+      if (pool.length) { const x = pool[Math.floor(mulberry32((s.seed ^ strHash(String(aid) + ':aq')) >>> 0)() * pool.length)]; x.up = true; s.log.push({ by: pd.by, text: `「アクア・マスター」の効果で${dp.name}のシールドを1枚表向きにした：「${s.nameOf(x.id)}」`, attack: true }); }
+    }
     breakShields(s, pd, ks, aid);
   }
 
@@ -1350,8 +1370,9 @@
     switch (a.t) {
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
-        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure', 'blockedBreak'].includes(a.kind) || !s.players[a.target]) return false;
+        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure', 'blockedBreak', 'sekihi'].includes(a.kind) || !s.players[a.target]) return false;
         const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)), srcK: a.srcK ? String(a.srcK).slice(0, 20) : null };
+        if (x.kind === 'sekihi') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーを召喚した時、山札から同じ名前のクリーチャーを1体出してもよい`); return true; }
         if (x.kind === 'blockedBreak') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分の${x.civ ? x.civ + 'の' : ''}クリーチャーが${x.n ? '相手プレイヤーを' : ''}攻撃してブロックされた時、相手のシールドを1枚ブレイクする`); return true; }
         if (x.kind === 'blockerDies') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルに勝っても墓地に置かれる`); return true; }
         if (x.kind === 'lure') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーが攻撃する時、相手のブロッカーを1体選んで、そのクリーチャーにだけブロックさせられる`); return true; }
@@ -1397,7 +1418,7 @@
       }
       case 'schedule': {
         // 「このターンの終わりに〜」の予約。kind：untap（ks）・untapOwn（civ）・untapRace（race）・toHand（ks）・destroy（ks）・pickDestroyEntered（race）・lose・note
-        const KINDS = ['untap', 'untapOwn', 'untapRace', 'toHand', 'destroy', 'pickDestroyEntered', 'lose', 'note'];
+        const KINDS = ['untap', 'untapOwn', 'untapRace', 'toHand', 'destroy', 'pickDestroyEntered', 'lose', 'note', 'manaEach', 'beastCharge'];
         if (!KINDS.includes(a.kind)) return false;
         const x = { id: a.id, by: a.by, when: 'turnEnd', turn: a.turn | 0 || s.turn, kind: a.kind, ks: Array.isArray(a.ks) ? a.ks.slice(0, 10) : [],
           race: a.race ? String(a.race).slice(0, 40) : null, civ: a.civ ? String(a.civ).slice(0, 4) : null, optional: !!a.optional, src: a.src || null, text: String(a.text || '').slice(0, 200), done: false };
@@ -1435,7 +1456,7 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
-        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
+        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift());
@@ -1446,7 +1467,7 @@
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         s.offers = []; // 答えていない「かわりに〜してもよい」は、ターンが終わったら使わなかったことにする
-        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
+        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
@@ -1591,6 +1612,18 @@
         pd.lure = d.card.k;
         if (pd.stage === 'block') toBlockStage(s, pd, a.id);
         log(`${p.name}：${s.players[d.p].name}の「${name(d.card.id)}」は可能であればこのクリーチャーの攻撃をブロックし、他のクリーチャーにはブロックされない`, { attack: true });
+        return true;
+      }
+      case 'defPick': {
+        // メロッペ・キュロロ：ブレイクされるシールドを守る側が選んだ
+        const pd = s.pending;
+        if (!pd || pd.stage !== 'defPick' || pd.def !== a.by) return false;
+        const dp = s.players[pd.def], ks = [...new Set(Array.isArray(a.ks) ? a.ks : [])].filter((k) => dp.shield.some((x) => x.k === k));
+        if (ks.length !== Math.min(pd.defPick.n, dp.shield.length)) return warn(`シールドを${pd.defPick.n}枚選んでください`);
+        log(`${dp.name} がブレイクされるシールドを選んだ`, { attack: true });
+        const back = { ...pd, stage: pd.defPick.prev, defChosen: true }; delete back.defPick;
+        if (!back.stage) delete back.stage;
+        breakShields(s, back, ks, a.id);
         return true;
       }
       case 'guard': {

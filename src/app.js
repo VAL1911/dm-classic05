@@ -1520,6 +1520,16 @@
           h('div.row', { style: 'gap:6px;margin:6px 0' }, dp.shield.map((x, i) => h('button.shield-pick', { class: d.ks.includes(x.k) ? 'on' : '', onclick: () => { d.ks = d.ks.includes(x.k) ? d.ks.filter((k) => k !== x.k) : [...d.ks, x.k]; render(); } }, i + 1))),
           h('button.btn.primary', { disabled: !d.ks.length, onclick: () => { bt.breakDraft = null; send({ t: 'resolve', breaks: d.ks }); } }, `${d.ks.length}枚ブレイクする`)];
       }
+    } else if (pd.stage === 'defPick') {
+      // メロッペ・キュロロ：ブレイクされるシールドを守る側が選ぶ
+      if (me === pd.def) {
+        const dp = s.players[me], n = Math.min(pd.defPick.n, dp.shield.length);
+        const d = bt.defDraft && bt.defDraft.key === pd.k + ':' + n ? bt.defDraft : (bt.defDraft = { key: pd.k + ':' + n, ks: [] });
+        d.ks = d.ks.filter((k) => dp.shield.some((x) => x.k === k));
+        body = [h('div', null, `ブレイクされるシールドを${n}枚、自分で選んでください`),
+          h('div.row', { style: 'gap:6px;margin:6px 0' }, dp.shield.map((x, i) => h('button.shield-pick', { class: d.ks.includes(x.k) ? 'on' : '', onclick: () => { d.ks = d.ks.includes(x.k) ? d.ks.filter((y) => y !== x.k) : d.ks.length < n ? [...d.ks, x.k] : d.ks; render(); } }, String(i + 1)))),
+          h('button.btn.primary', { disabled: d.ks.length !== n, onclick: () => { bt.defDraft = null; send({ t: 'defPick', ks: d.ks }); } }, `この${n}枚をブレイクさせる`)];
+      } else body = [h('div', null, `${s.players[pd.def].name} がブレイクされるシールドを選んでいます…`)];
     } else if (pd.stage === 'guard') {
       // シールドがブレイクされる時の「かわりに」（光封樹・光器ナスターシャ・聖天使グライス・メジキューラ）
       if (me === pd.def) {
@@ -1685,6 +1695,14 @@
   function queueSpecial(cardId, srcK, text, ctx) {
     bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId, srcK, timing: 'event', line: { kind: 'ability', text, timing: 'event', effects: [{ type: 'special', ctx }], optional: false }, step: 0, asked: false }];
   }
+  /** 自分の山札の条件に合うクリーチャーを1体、バトルゾーンへ（出さなくてもよい）。出したカードのキー */
+  async function deckToBattle(pred, label) {
+    const me = bt.net.uid, cs = bt.state.players[me].deck.filter((x) => R.isCreature(card(x.id)) && pred(x)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
+    send({ t: 'chat', text: '山札を見た' });
+    if (!cs.length) { toast(`山札に${label}がありません`); return null; }
+    const ks = await askPick(`バトルゾーンに出す${label}を選んでください（出さなくてもよい）`, cs, 0, 1); if (!ks || !ks.length) return null;
+    mv(ks[0], 'battle'); await sleep(80); return ks[0];
+  }
   /** 自分のマナゾーンの条件に合うクリーチャーを1体、バトルゾーンへ（min 0 なら出さなくてもよい） */
   async function manaToBattle(pred, label, min = 0) {
     const me = bt.net.uid, cs = bt.state.players[me].mana.filter((x) => R.isCreature(card(x.id)) && pred(x)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
@@ -1731,6 +1749,8 @@
     if (a.t === 'move' && a.as === 'cast') addHint(idOf(a.k), 'spell', a.by, a.k);
     else if ((a.t === 'move' && a.to === 'battle') || a.t === 'evolve') { addHint(idOf(a.k), 'enter', ownerOf(a.k), a.k); otherEnterHints(a.k); }
     if (a.t === 'trigger' && a.use) { const id = idOf(a.k); if (id) { addHint(id, card(id).type === '呪文' ? 'spell' : 'enter', a.by, a.k); if (card(id).type !== '呪文') otherEnterHints(a.k); } }
+    // 神秘と創造の石碑：このターン、自分のクリーチャーを召喚した時、山札から同じ名前のクリーチャーを1体出してもよい
+    if (((a.t === 'move' && a.as === 'summon') || a.t === 'evolve') && a.by === bt.net.uid && (bt.state.playerFx || []).some((x) => x.uid === a.by && x.until >= bt.state.turn && x.kind === 'sekihi')) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, SEKIHI_TEXT, {}); }
     if (a.t === 'attack' && a.by === bt.net.uid && lureFx(bt.state, a.by)) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, MC_TEXT, {}); }
     // S・トリガーX：ジェネレートしたクロスギアを、自分のクリーチャーがいれば1体にクロスする（公式Q&Aではクリーチャーがいるならクロスは強制）
     if (a.t === 'trigger' && a.use && a.by === bt.net.uid) { const id = idOf(a.k); if (id && card(id).type === 'クロスギア' && card(id).text.some((t) => /^S・トリガーX/.test(t))) queueSpecial(id, a.k, 'S・トリガーX', {}); }
@@ -1836,6 +1856,7 @@
   const LURE_LINE = /^このクリーチャーが攻撃するとき、相手の「ブロッカー」を持つクリーチャーを1体選んでもよい/;
   const MC_TEXT = 'マインド・キャプチャーの効果：相手のアンタップされている「ブロッカー」を持つクリーチャーを1体選んでもよい（そのクリーチャーだけがブロックできる）';
   /** マインド・キャプチャーの効果がこのターン自分にかかっているか */
+  const SEKIHI_TEXT = '神秘と創造の石碑の効果：自分の山札から、召喚したクリーチャーと同じ名前のクリーチャーを1体出してもよい。その後、山札をシャッフルする';
   const lureFx = (s, uid) => (s.playerFx || []).some((x) => x.uid === uid && x.until >= s.turn && x.kind === 'lure');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const inBattle = (k) => { const f = k && DMBattle.find(bt.state, k); return f && f.zone === 'battle' && !f.parent ? f.card : null; };
@@ -1865,6 +1886,22 @@
           for (const k of ks || []) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
         },
         lose: async () => { send({ t: 'lose', target: x.by, src: x.src }); await sleep(60); },
+        // メッツアーのアイロン：各プレイヤーは自分のマナゾーンからカードを1枚選んで墓地へ（相手には選んでもらう）
+        manaEach: async () => {
+          const me = bt.net.uid, opp = s.order.find((u) => u !== me), cs = bt.state.players[me].mana.map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'mana', label: 'マナ' }));
+          if (cs.length) { const ks = await askPick('墓地に置く自分のマナを1枚選んでください', cs, 1, 1); if (ks && ks[0]) { mv(ks[0], 'grave'); await sleep(60); } }
+          if (bt.state.players[opp].mana.length) send({ t: 'ask', to: opp, kind: 'manaToGrave', n: 1, f: {}, text: 'マナゾーンからカードを1枚選んで墓地に置く', ...(x.src ? { src: x.src } : {}) });
+        },
+        // ビースト・チャージ：このターンにブレイクしたシールド1枚につき、山札からクリーチャーを1体、見せてから手札へ
+        beastCharge: async () => {
+          const me = bt.net.uid, n = (bt.state.brokenCount || {})[me] || 0;
+          if (n) {
+            const cs = bt.state.players[me].deck.filter((c) => R.isCreature(card(c.id))).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'deck', label: '山札', open: true }));
+            const ks = cs.length ? await askPick(`手札に加えるクリーチャーを選んでください（${n}体まで。相手に見せる）`, cs, 0, Math.min(n, cs.length)) : [];
+            if (ks && ks.length) { send({ t: 'chat', text: `ビースト・チャージで手札に加える：${ks.map((k) => '「' + card(DMBattle.find(bt.state, k).card.id).name + '」').join('')}` }); for (const k of ks) { mv(k, 'hand'); await sleep(60); } }
+          } else toast('このターンにブレイクしたシールドがありません');
+          send({ t: 'shuffle' }); await sleep(60);
+        },
         note: async () => {},
       }[x.kind];
       if (x.kind === 'untapRace') it.desc = `「${x.race}」のクリーチャーをすべてアンタップ`;
@@ -2097,7 +2134,7 @@
     ].filter(([, el]) => el);
     if (!parts.length) { bt.dockSig = null; return null; }
     // 自分が操作するものがあるか（相手の操作を待っているだけなら、小さくしたまま出す）
-    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger' || pd.stage === 'guard') && pd.def === me) || ((pd.stage === 'resolve' || pd.stage === 'attackFx') && pd.by === me)))
+    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger' || pd.stage === 'guard' || pd.stage === 'defPick') && pd.def === me) || ((pd.stage === 'resolve' || pd.stage === 'attackFx') && pd.by === me)))
       || (bt.effQueue || []).length > 0 || (bt.hints || []).length > 0 || !!(s.ssPending && s.ssPending.uid === me);
     const sig = JSON.stringify([pd && [pd.stage, pd.k, pd.blocker, (pd.broken || []).length], (bt.effQueue || []).map((x) => x.id + ':' + x.step), (bt.hints || []).map((x) => x.id), s.ssPending && s.ssPending.uid, myTurnToAct]);
     if (sig !== bt.dockSig) { bt.dockSig = sig; bt.dockMin = !myTurnToAct; }
@@ -2706,6 +2743,37 @@
       send({ t: 'playerFx', kind: 'lure', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
     [/^このターン、自分のクリーチャーをブロックした相手クリーチャーはすべて、バトルに勝っても持ち主の墓地に置かれる/, 'このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルの後で墓地へ', (src) => {
       send({ t: 'playerFx', kind: 'blockerDies', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
+    // ---- 一部だけ自動だったもの・シールドを選ぶ ----
+    [/^このターンの終わりに、自分の山札を見る。その中から、このターンに自分のクリーチャーがブレイクした相手のシールド1枚につきクリーチャー1体を選び/, 'このターンの終わりに、ブレイクしたシールドの数だけ山札からクリーチャーを手札へ（予約）', (src) => {
+      send({ t: 'schedule', kind: 'beastCharge', turn: bt.state.turn, optional: false, ...srcOf(src), text: 'ブレイクしたシールド1枚につき、山札からクリーチャーを1体見せて手札へ。その後シャッフル' }); }],
+    [/^このターン、自分のクリーチャーを召喚した時、自分の山札を見る。その中から、召喚したクリーチャーと同じ名前のクリーチャーを1体選び/, 'このターン、召喚するたびに山札から同じ名前のクリーチャーを出してもよい', (src) => {
+      send({ t: 'playerFx', kind: 'sekihi', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
+    [new RegExp('^' + SEKIHI_TEXT + '$'), '山札から同じ名前のクリーチャーを1体出してもよい（神秘と創造の石碑）', async (src) => {
+      const f = src.k && DMBattle.find(bt.state, src.k), nm = f ? card(f.card.id).name : null;
+      if (nm) await deckToBattle((x) => card(x.id).name === nm, `「${nm}」`);
+      send({ t: 'shuffle' }); }],
+    [/^(?:TT\s*[−\-ー]\s*)?自分の山札を見る。その中からドラゴン・クリーチャーを1体出してもよい。その後、自分の山札をシャッフルする。そのドラゴンに「スピードアタッカー」を与える。このターンの終わりに、そのドラゴンを破壊する/, '山札からドラゴンを1体出し、スピードアタッカーを与える。ターンの終わりに破壊（予約）', async (src) => {
+      const k = await deckToBattle((x) => card(x.id).races.some((r) => r.includes('ドラゴン')), 'ドラゴン・クリーチャー');
+      send({ t: 'shuffle' }); await sleep(80);
+      if (k) { send({ t: 'buff', k, kws: ['スピードアタッカー'], ...srcOf(src) }); await sleep(60); send({ t: 'schedule', kind: 'destroy', ks: [k], turn: bt.state.turn, optional: false, ...srcOf(src), text: '出したドラゴンを破壊' }); } }],
+    [/^(?:TT\s*[−\-ー]\s*)?自分の山札を見る。その中から、これをクロスしたクリーチャーと同じ名前の、進化クリーチャーではないクリーチャーを1体選び、バトルゾーンに出してもよい/, '山札から、クロスしたクリーチャーと同じ名前のクリーチャーを1体出してもよい', async (src) => {
+      const host = bt.state.players[bt.net.uid].battle.find((c) => c.gears.some((g) => g.k === src.k));
+      if (!host) { toast('クロスしていないので使えません'); return; }
+      const nm = card(host.id).name;
+      await deckToBattle((x) => card(x.id).name === nm && !card(x.id).type.includes('進化'), `「${nm}」`);
+      send({ t: 'shuffle' }); }],
+    [/^このクリーチャーがシールドをブレイクした時、そのターンの終わりにこのクリーチャーを破壊し、各プレイヤーは自分自身のマナゾーンからカードを1枚選んで持ち主の墓地に置く/, 'このターンの終わりに、このクリーチャーを破壊し、各プレイヤーはマナを1枚墓地へ（予約）', (src) => {
+      if (!src.k) return;
+      send({ t: 'schedule', kind: 'destroy', ks: [src.k], turn: bt.state.turn, optional: false, ...srcOf(src), text: 'このクリーチャーを破壊' });
+      send({ t: 'schedule', kind: 'manaEach', turn: bt.state.turn, optional: false, ...srcOf(src), text: '各プレイヤーはマナゾーンからカードを1枚墓地へ' }); }],
+    [/^自分のシールドを1つ相手に選ばせ、見る。その中から、呪文を好きな数、コストを支払わずに唱えてもよい/, '自分のシールドを1つ（相手が選ぶ）見て、呪文なら唱えてもよい', async () => {
+      const me = bt.net.uid, sh = bt.state.players[me].shield;
+      if (!sh.length) { toast('シールドがありません'); return; }
+      const x = sh[Math.floor(Math.random() * sh.length)]; // 相手が裏向きのまま選ぶ（どれを選んでも同じなので、ここでランダムに選ぶ）
+      send({ t: 'chat', text: `ラッキー・ダーツ：シールドの${sh.indexOf(x) + 1}枚目を見た` });
+      const c = card(x.id); showCard(c);
+      if (c.type === '呪文' && await askChoice(`シールドは「${c.name}」でした。コストを支払わずに唱えますか？`, [['no', '唱えない'], ['yes', '唱える', true]]) === 'yes') mv(x.k, 'grave', { as: 'cast' });
+      else if (c.type !== '呪文') toast(`シールドは「${c.name}」でした（呪文ではないのでそのまま）`); }],
     // ---- 進化・クロスギア・破壊された時など ----
     [/^このクリーチャーがバトルゾーンにある間、相手が「S・トリガー」を使うとき、カードを2枚まで引く/, 'カードを2枚まで引く', async () => {
       const n = await askNumber('相手がS・トリガーを使いました。何枚引きますか？（2枚まで）', 2, 2); if (n) send({ t: 'draw', n }); }],
@@ -3261,6 +3329,7 @@
     }).map((l) => {
       // 「このターンの終わりに〜」：その場の部分と、予約する部分に分ける（カード自身の毎ターンの「自分のターンの終わりに」は除く）
       if (!l || l.kind !== 'ability' || l.timing === 'turnEnd') return l;
+      if (specialOf(l.text)) return l; // 行全体を専用の処理で扱う（予約も専用の処理の中で行う）
       const d = splitDelayed(l.text);
       if (!d) return l;
       return { ...DMEffects.classifyLine(d.imm, c), text: d.imm, orig: l.orig || l.text, timing: l.timing, prefix: l.prefix, delayed: d.delayed };
@@ -3282,7 +3351,7 @@
     const noUntapLine = (l) => /相手は次の自分自身のターンのはじめに、そのクリーチャーをアンタップできない/.test(l.text);
     const forceLine = (l) => l.effects.length > 0 && l.effects.every((e) => e.type === 'mustAttack') && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
-    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && (noUntapLine(l) || !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text)) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l) || fxLine(l) || askLine(l) || !!specialOf(l.text))) : [];
+    const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && (noUntapLine(l) || !!specialOf(l.text) || !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text)) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l) || fxLine(l) || askLine(l) || !!specialOf(l.text))) : [];
     for (const l0 of auto) {
       // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
       let l = askLine(l0) ? { ...l0, effects: [{ type: 'ask' }] }
@@ -3821,6 +3890,7 @@
     let t = null;
     if (pd && pd.stage === 'attackFx' && pd.by !== me) t = `${s.players[pd.by].name} が攻撃する時の効果を処理しています…`;
     else if (pd && pd.stage === 'block' && pd.def !== me) t = `${s.players[pd.def].name} がブロックするか選んでいます…`;
+    else if (pd && pd.stage === 'defPick' && pd.def !== me) t = `${s.players[pd.def].name} がブレイクされるシールドを選んでいます…`;
     else if (pd && pd.stage === 'guard' && pd.def !== me) t = `${s.players[pd.def].name} がシールドを守るか選んでいます…`;
     else if (pd && pd.stage === 'trigger' && pd.def !== me) t = `${s.players[pd.def].name} が S・トリガーを使うか選んでいます…`;
     else if (pd && pd.stage === 'resolve' && pd.by !== me) t = `${s.players[pd.by].name} がブレイクするシールドを選んでいます…`;

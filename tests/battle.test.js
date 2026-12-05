@@ -1174,3 +1174,26 @@ test('日輪の守護者ソル・ガーラ：誰かが呪文を唱えるたび�
   assert.strictEqual(SR.power(r.S(), r.card(sg)), p0 + 3000);
   r.add(r.P, 'end'); assert.strictEqual(SR.power(r.S(), r.card(sg)), p0, 'ターンが変わると戻る');
 });
+
+// ---------- シールドを選ぶ人 ----------
+const PKS = ['キュロロ', 'メロッペ', 'アクア・マスター', 'ボルシャック・ドラゴン', '青銅の鎧', '汽車男', 'アクア・ソルジャー', 'クリスタル・ランサー', 'ホーリー・スパーク', 'アクア・ガード'];
+for (const who of ['キュロロ', 'メロッペ']) {
+  test(`${who}：ブレイクされるシールドを守る側が選ぶ`, () => {
+    const r = stRoom(PKS); const atk = r.put(r.P, 'ボルシャック・ドラゴン'); r.put(r.O, who);
+    r.add(r.P, 'end'); r.add(r.O, 'end');
+    const sh = r.S().players[r.O].shield.map((x) => x.k);
+    let s = r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [sh[0], sh[1]] });
+    assert.strictEqual(s.pending && s.pending.stage, 'defPick');
+    s = r.add(r.O, 'defPick', { ks: [sh[3], sh[4]] });
+    if (s.pending && s.pending.stage === 'trigger') for (const k of s.pending.broken.slice()) s = r.add(r.O, 'trigger', { k, use: false });
+    assert.strictEqual(zoneOf(s, sh[3]), 'hand'); assert.strictEqual(zoneOf(s, sh[4]), 'hand'); assert.strictEqual(zoneOf(s, sh[0]), 'shield');
+  });
+}
+test('アクア・マスター：ブロックされずにプレイヤーを攻撃すると、ブレイクしないシールドを1枚表向きにする', () => {
+  const r = stRoom(PKS); const atk = r.put(r.P, 'アクア・マスター');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  const sh = r.S().players[r.O].shield.map((x) => x.k);
+  let s = r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [sh[0]] });
+  const up = s.players[r.O].shield.filter((x) => x.up);
+  assert.strictEqual(up.length, 1); assert.notStrictEqual(up[0].k, sh[0]);
+});

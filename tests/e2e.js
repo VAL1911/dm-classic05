@@ -351,9 +351,9 @@ function serve() {
     while (await O2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await O2.click('.effect-panel button:has-text("この効果を使わない")'); await O2.waitForTimeout(150); }
     // 攻撃できるクリーチャー（アステリアは相手プレイヤーを攻撃できない）。前のターンにガミラタールの効果で出したものを使う
     const atkO = O2.locator('.side.me .battle-zone .bcard:not(.tapped):not(:has-text("アステリア"))').first();
-    await atkO.click(); await O2.waitForSelector('#bmenu'); await O2.click('#bmenu button:has-text("攻撃する")'); await O2.waitForTimeout(150);
+    await atkO.click(); await O2.waitForSelector('#bmenu'); if (await O2.isVisible('#bmenu button:has-text("攻撃する"):not([disabled])')) await O2.click('#bmenu button:has-text("攻撃する")'); else await O2.keyboard.press('Escape'); await O2.waitForTimeout(150);
     await O2.locator('.side.opp .shield-zone .bcard').last().click(); await O2.waitForTimeout(200);
-    if (!(await O2.isVisible('.pick-bar button.btn.primary'))) { // 出ていたクリーチャーがプレイヤーを攻撃できない（山札のシャッフルしだい）
+    if (!(await O2.isVisible('.pick-bar button.btn.primary')) || !(await O2.isEnabled('.pick-bar button.btn.primary'))) { // 出ていたクリーチャーがプレイヤーを攻撃できない（山札のシャッフルしだい）
       await O2.keyboard.press('Escape'); console.log('（S・トリガーXと光封樹の確認は、相手に攻撃できるクリーチャーがいなかったので省略）');
     } else {
     await O2.click('.pick-bar button.btn.primary'); await O2.waitForTimeout(500);
