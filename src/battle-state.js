@@ -19,6 +19,7 @@
  *   move      { k, to, pos?, tapped? } カードを別のゾーンへ（pos: 'top'|'bottom' は山札のとき）
  *   tap       { k, v, as? }            タップ（v=true）／アンタップ。as: 'tt' は「攻撃するかわりにタップしてTT能力を使う」
  *   untapAll  {}                       自分のカードをすべてアンタップ
+ *   stand     {}  着席を取り消す（対戦が始まる前だけ）
  *   attack    { k, target: 'player' | カードのk, breaks?: [シールドのk] }  攻撃の宣言（攻撃するカードをタップ）。攻撃の処理（pending）が始まる。
  *             プレイヤーへの攻撃で breaks を選んでいれば、ブロックされなかったときにそのシールドを自動でブレイクする（シールドがなければダイレクトアタック）
  *   block     { k | null }             攻撃された側：ブロックするクリーチャー（null はブロックしない）
@@ -1472,6 +1473,14 @@
       const left = s.order.map((u) => s.players[u].name);
       s.order = []; s.players = {};
       log(`部屋主の ${String(a.name || '').slice(0, 20) || '?'} が、使えるデッキを「${m === 'owned' ? '所持カードのみ' : '自由ルール'}」に変更` + (left.length ? `（${left.join('・')} の着席を解除）` : ''));
+      return false;
+    }
+    // 対戦が始まる前なら、着席を取り消せる（デッキを選び直す）
+    if (a.t === 'stand') {
+      if (!p || s.order.length >= 2) return false;
+      s.order = s.order.filter((u) => u !== a.by); delete s.players[a.by];
+      s.order.forEach((u, i) => { s.players[u].seat = i; });
+      log(`${p.name} が席を離れた`);
       return false;
     }
     if (a.t === 'sit') {

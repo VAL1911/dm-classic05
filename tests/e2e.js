@@ -111,6 +111,10 @@ function serve() {
     // 使えるデッキのルール：初期は自由ルール。部屋主だけが切り替えられ、着席していた人は着席が解除される
     check(await A.inputValue('.rule-select') === 'free' && await B.locator('.rule-select').count() === 0 && (await B.textContent('.rule-box')).includes('自由ルール'), '部屋は自由ルールで始まり、ルールを切り替えられるのは部屋主だけ');
     await pickDeck(A); await A.click('button:has-text("着席する")'); await A.waitForTimeout(200);
+    check(await A.isVisible('button:has-text("席を離れる")') && await A.isDisabled('select.seat-locked'), '着席するとデッキの選択が固定され、「席を離れる」が出る');
+    await A.click('button:has-text("席を離れる")'); await A.waitForTimeout(200);
+    check(await A.isVisible('button:has-text("着席する")'), '「席を離れる」で着席を取り消せる');
+    await pickDeck(A); await A.click('button:has-text("着席する")'); await A.waitForTimeout(200);
     await A.selectOption('.rule-select', 'owned'); await A.click('#modal button:has-text("変更する")'); await A.waitForTimeout(300);
     check(await A.isVisible('button:has-text("着席する")') && (await B.textContent('.rule-box')).includes('所持カードのみ'), 'ルールを変えると着席が解除され、相手の画面のルールも変わる');
     await A.selectOption('.rule-select', 'free'); await A.waitForTimeout(300);

@@ -576,3 +576,9 @@ body.duel .app > p.note{display:none}
 .kw-ex{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--civ)}
 @media (max-width:600px){.modal .box.kwbox{grid-template-columns:1fr;grid-template-rows:auto 160px 1fr}.kwbox .kw-hd{grid-column:1}.kwbox .kw-list{border-right:0;border-bottom:1px solid var(--line)}}
 .modal .box.kwbox::before{display:none}
+
+/* 多色カード：コストの丸・色の帯・色の札も2色で出す（単色は --civ2 が同じ色なので変わらない） */
+.cost,.civdot,.dot,.ev-kind,.bcard .spell-b{background:linear-gradient(135deg,var(--civ) 0 50%,var(--civ2,var(--civ)) 50% 100%)!important}
+.deck-row,.tip,.pay-item,.hint,.ev-item{border-image-source:var(--civb,none);border-image-slice:1;border-image-width:0 0 0 4px}
+.kw-ex{border-image-source:var(--civb,none);border-image-slice:1;border-image-width:0 0 0 3px}
+.seat-locked{opacity:.75;cursor:not-allowed}

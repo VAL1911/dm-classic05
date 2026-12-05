@@ -40,7 +40,7 @@
   const CIV_VAR = { '光': '--light', '水': '--water', '闇': '--dark', '火': '--fire', '自然': '--nature' };
   const CIV_CHAR = { '光': '光', '水': '水', '闇': '闇', '火': '火', '自然': '自' };
   /** 文明の色（多色なら2色目を --civ2 に） */
-  const civStyle = (c) => `--civ:var(${CIV_VAR[c.civ[0]]});--civ2:var(${CIV_VAR[c.civ[c.civ.length - 1]]})`;
+  const civStyle = (c) => `--civ:var(${CIV_VAR[c.civ[0]]});--civ2:var(${CIV_VAR[c.civ[c.civ.length - 1]]})` + (c.civ.length > 1 ? ';--civb:linear-gradient(var(--civ),var(--civ2))' : '');
 
   /** 安全なDOM生成: h('div.cls', {attr}, children...) */
   function h(tag, attrs, ...kids) {
@@ -4249,9 +4249,14 @@
           h('button.btn', { onclick: leaveRoom }, '退出'))),
       h('div.note', { style: 'margin-top:6px' }, memberText(s),
         '　同期チェック：', h('b', { 'data-digest': '' }, DMBattle.digest(s))));
-    const seatPanel = !seated && s.order.length < 2 ? h('div.panel', null,
-      h('div.label', null, 'デッキを選んで着席'),
-      decks.length ? h('div.row', null,
+    // 着席したら、デッキの選択は触れない状態で残し、「席を離れる」で選び直せる（対戦が始まる前だけ）
+    const myDeck = seated && s.players[me].deckName;
+    const seatPanel = s.order.length < 2 ? h('div.panel', null,
+      h('div.label', null, seated ? '着席中（このデッキで対戦します）' : 'デッキを選んで着席'),
+      seated ? h('div.row', null,
+        h('select.seat-locked', { disabled: true, title: '席を離れるとデッキを選び直せます' }, h('option', null, myDeck)),
+        h('button.btn', { onclick: () => bt.room.send({ t: 'stand' }) }, '席を離れる'))
+      : decks.length ? h('div.row', null,
         h('select', { onchange: (e) => { bt.deckId = e.target.value; } }, decks.map((d) => h('option', { value: d.id, selected: d.id === bt.deckId, disabled: !usable(d) }, d.name + (deckIssues(d).length ? '（制限違反）' : deckLack(d) ? '（未所持カードあり）' : '')))),
         h('button.btn.primary', { onclick: sit, disabled: !bt.deckId }, '着席する'))
         : h('p.note', { style: 'margin:0' }, '40枚のデッキがありません。「デッキ」タブで作ってください'),

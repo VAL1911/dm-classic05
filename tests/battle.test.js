@@ -1372,3 +1372,17 @@ test('緑神龍ソウルガルダス：とどまる時に墓地に置くファ�
   s = r.add(r.P, 'replaceDestroy', { offer: o.id, opt: 0, pair: [fb2, ed] });
   assert.strictEqual(zoneOf(s, g), 'battle'); assert.strictEqual(zoneOf(s, fb2), 'grave', '選んだファイアー・バードを墓地へ'); assert.strictEqual(zoneOf(s, fb1), 'mana');
 });
+
+test('席を離れる：対戦が始まる前なら着席を取り消せる。始まった後はできない', () => {
+  const deck = DECK.map((n) => byName(n).id).flatMap((id) => [id, id, id, id]);
+  const acts = [];
+  const add = (by, t, x = {}) => { acts.push({ id: 'a' + acts.length, by, t, at: acts.length, ...x }); return B.replay({ seed: 7 }, nameOf, acts, infoOf); };
+  add('u1', 'sit', { name: 'A', deckName: 'd1', cards: deck });
+  let s = add('u1', 'stand');
+  assert.strictEqual(s.order.length, 0, '着席が取り消される');
+  add('u1', 'sit', { name: 'A', deckName: 'd2', cards: deck });
+  s = add('u2', 'sit', { name: 'B', deckName: 'd', cards: deck });
+  assert.strictEqual(s.players.u1.deckName, 'd2', '選び直したデッキで着席');
+  s = add('u1', 'stand');
+  assert.strictEqual(s.order.length, 2, '対戦が始まったら席を離れられない');
+});

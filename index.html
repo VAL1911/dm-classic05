@@ -582,6 +582,12 @@ body.duel .app > p.note{display:none}
 .kw-ex{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--civ)}
 @media (max-width:600px){.modal .box.kwbox{grid-template-columns:1fr;grid-template-rows:auto 160px 1fr}.kwbox .kw-hd{grid-column:1}.kwbox .kw-list{border-right:0;border-bottom:1px solid var(--line)}}
 .modal .box.kwbox::before{display:none}
+
+/* 多色カード：コストの丸・色の帯・色の札も2色で出す（単色は --civ2 が同じ色なので変わらない） */
+.cost,.civdot,.dot,.ev-kind,.bcard .spell-b{background:linear-gradient(135deg,var(--civ) 0 50%,var(--civ2,var(--civ)) 50% 100%)!important}
+.deck-row,.tip,.pay-item,.hint,.ev-item{border-image-source:var(--civb,none);border-image-slice:1;border-image-width:0 0 0 4px}
+.kw-ex{border-image-source:var(--civb,none);border-image-slice:1;border-image-width:0 0 0 3px}
+.seat-locked{opacity:.75;cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -935,6 +941,7 @@ body.duel .app > p.note{display:none}
  *   move      { k, to, pos?, tapped? } カードを別のゾーンへ（pos: 'top'|'bottom' は山札のとき）
  *   tap       { k, v, as? }            タップ（v=true）／アンタップ。as: 'tt' は「攻撃するかわりにタップしてTT能力を使う」
  *   untapAll  {}                       自分のカードをすべてアンタップ
+ *   stand     {}  着席を取り消す（対戦が始まる前だけ）
  *   attack    { k, target: 'player' | カードのk, breaks?: [シールドのk] }  攻撃の宣言（攻撃するカードをタップ）。攻撃の処理（pending）が始まる。
  *             プレイヤーへの攻撃で breaks を選んでいれば、ブロックされなかったときにそのシールドを自動でブレイクする（シールドがなければダイレクトアタック）
  *   block     { k | null }             攻撃された側：ブロックするクリーチャー（null はブロックしない）
@@ -2390,6 +2397,14 @@ body.duel .app > p.note{display:none}
       log(`部屋主の ${String(a.name || '').slice(0, 20) || '?'} が、使えるデッキを「${m === 'owned' ? '所持カードのみ' : '自由ルール'}」に変更` + (left.length ? `（${left.join('・')} の着席を解除）` : ''));
       return false;
     }
+    // 対戦が始まる前なら、着席を取り消せる（デッキを選び直す）
+    if (a.t === 'stand') {
+      if (!p || s.order.length >= 2) return false;
+      s.order = s.order.filter((u) => u !== a.by); delete s.players[a.by];
+      s.order.forEach((u, i) => { s.players[u].seat = i; });
+      log(`${p.name} が席を離れた`);
+      return false;
+    }
     if (a.t === 'sit') {
       if (p || s.order.length >= 2) return false;
       const err = checkDeck(a.cards, s.nameOf);
@@ -3556,7 +3571,7 @@ body.duel .app > p.note{display:none}
   const CIV_VAR = { '光': '--light', '水': '--water', '闇': '--dark', '火': '--fire', '自然': '--nature' };
   const CIV_CHAR = { '光': '光', '水': '水', '闇': '闇', '火': '火', '自然': '自' };
   /** 文明の色（多色なら2色目を --civ2 に） */
-  const civStyle = (c) => `--civ:var(${CIV_VAR[c.civ[0]]});--civ2:var(${CIV_VAR[c.civ[c.civ.length - 1]]})`;
+  const civStyle = (c) => `--civ:var(${CIV_VAR[c.civ[0]]});--civ2:var(${CIV_VAR[c.civ[c.civ.length - 1]]})` + (c.civ.length > 1 ? ';--civb:linear-gradient(var(--civ),var(--civ2))' : '');
 
   /** 安全なDOM生成: h('div.cls', {attr}, children...) */
   function h(tag, attrs, ...kids) {
@@ -7765,9 +7780,14 @@ body.duel .app > p.note{display:none}
           h('button.btn', { onclick: leaveRoom }, '退出'))),
       h('div.note', { style: 'margin-top:6px' }, memberText(s),
         '　同期チェック：', h('b', { 'data-digest': '' }, DMBattle.digest(s))));
-    const seatPanel = !seated && s.order.length < 2 ? h('div.panel', null,
-      h('div.label', null, 'デッキを選んで着席'),
-      decks.length ? h('div.row', null,
+    // 着席したら、デッキの選択は触れない状態で残し、「席を離れる」で選び直せる（対戦が始まる前だけ）
+    const myDeck = seated && s.players[me].deckName;
+    const seatPanel = s.order.length < 2 ? h('div.panel', null,
+      h('div.label', null, seated ? '着席中（このデッキで対戦します）' : 'デッキを選んで着席'),
+      seated ? h('div.row', null,
+        h('select.seat-locked', { disabled: true, title: '席を離れるとデッキを選び直せます' }, h('option', null, myDeck)),
+        h('button.btn', { onclick: () => bt.room.send({ t: 'stand' }) }, '席を離れる'))
+      : decks.length ? h('div.row', null,
         h('select', { onchange: (e) => { bt.deckId = e.target.value; } }, decks.map((d) => h('option', { value: d.id, selected: d.id === bt.deckId, disabled: !usable(d) }, d.name + (deckIssues(d).length ? '（制限違反）' : deckLack(d) ? '（未所持カードあり）' : '')))),
         h('button.btn.primary', { onclick: sit, disabled: !bt.deckId }, '着席する'))
         : h('p.note', { style: 'margin:0' }, '40枚のデッキがありません。「デッキ」タブで作ってください'),
