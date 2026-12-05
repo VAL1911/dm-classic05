@@ -389,6 +389,8 @@ function serve() {
     check((await P2.textContent('#modal')).includes('S・トリガーX'), 'S・トリガーX：ジェネレートした後、クロスする自分のクリーチャーを選ぶ画面が出る');
     await P2.click('#modal .pay-item >> nth=0'); await P2.click('#modal button:has-text("決定")'); await P2.waitForTimeout(600);
     check(await P2.locator('.side.me .battle-zone .xgroup[title*="クイック・ディフェンス"]').count() === 1, 'S・トリガーX：ジェネレートしたクロスギアが、選んだクリーチャーにクロスされる');
+    { const xg = P2.locator('.side.me .battle-zone .xgroup[title*="クイック・ディフェンス"]');
+      check(await xg.locator('.bcard').count() >= 2 && !(await xg.textContent()).includes('[object'), 'クロス中のクリーチャーの横に、クロスギアのカードが表示される'); }
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'S・トリガーXの後も2人の盤面が一致');
     }
     } else console.log('（S・トリガーXの確認は、クイック・ディフェンスが最初からシールドかマナにあったので省略）');
