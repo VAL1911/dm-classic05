@@ -1219,3 +1219,37 @@ test('TT：サーベルフィーリは、バトルゾーンのTT能力を持つ�
   const ks = SR.grantedTT(r.S(), r.card(sf)).map((x) => x.src.k);
   assert.ok(ks.includes(mine) && ks.includes(theirs)); assert.strictEqual(ks.length, 2, 'TT能力のないクリーチャーは出ない');
 });
+
+// ---------- 残っていた個別の効果 ----------
+const LST = ['ポコルル', 'シータ・トゥレイト', 'デジロン', '神器の守護者リーン・セウス', '電磁無頼アカシック・サード', 'ヘル・ダブルクロー', 'ホーリー・スパーク', 'ボルシャック・ドラゴン', '青銅の鎧', 'アクア・ガード'];
+test('デジロン：ブロックした時、手札のブロッカーと入れ替わり、そのクリーチャーがバトルする', () => {
+  const r = stRoom(LST); const atk = r.put(r.P, 'ボルシャック・ドラゴン'); const dg = r.put(r.O, 'デジロン');
+  const ag = findIn(r, r.O, 'アクア・ガード'); r.add(r.O, 'move', { k: ag, to: 'hand' });
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [r.S().players[r.O].shield[0].k] });
+  const s = r.add(r.O, 'block', { k: dg, swap: ag });
+  assert.strictEqual(zoneOf(s, dg), 'hand'); assert.strictEqual(zoneOf(s, ag), 'battle'); assert.ok(r.card(ag).tapped); assert.strictEqual(s.pending.blocker, ag);
+});
+test('リーン・セウス：自分のクロスギアが墓地に置かれる時、かわりに破壊できる（クロスしていたクリーチャーに戻る）', () => {
+  const r = stRoom(LST); const ls = r.put(r.P, '神器の守護者リーン・セウス'); const host = r.put(r.P, '青銅の鎧'); const g = r.put(r.P, 'ヘル・ダブルクロー');
+  r.add(r.P, 'cross', { k: g, onto: host });
+  let s = r.add(r.O, 'move', { k: g, to: 'grave' });
+  const o = s.offers.find((x) => x.k === g); assert.ok(o && o.opts[0].type === 'saverGear');
+  s = r.add(r.P, 'replaceDestroy', { offer: o.id, opt: 0 });
+  assert.strictEqual(zoneOf(s, ls), 'grave'); assert.ok(r.card(host).gears.some((x) => x.k === g), 'クロスギアは元のクリーチャーにクロスされたまま');
+});
+test('電磁無頼アカシック・サード：バトルする時、山札から出たクリーチャーのパワーになる', () => {
+  const r = stRoom(LST); const ak = r.put(r.P, '電磁無頼アカシック・サード'); const t = r.put(r.O, '青銅の鎧');
+  r.add(r.P, 'end'); r.add(r.O, 'tap', { k: t, v: true }); r.add(r.O, 'end');
+  const s = r.add(r.P, 'attack', { k: ak, target: t });
+  assert.strictEqual(s.pending.stage, 'resolve');
+  const note = s.log.find((l) => l.text.includes('表向きにした'));
+  assert.ok(note);
+  const m = note.text.match(/パワー(\d+)/); if (m) assert.strictEqual(SR.power(s, r.card(ak)), +m[1]);
+});
+test('シータ・トゥレイト：自分のクリーチャーはすべてサバイバーになり、SV能力を共有する', () => {
+  const r = stRoom(['シータ・トゥレイト', '鉄壁の守護者ガリア・ゾールα', ...LST.slice(2)]); r.put(r.P, '鉄壁の守護者ガリア・ゾールα'); const c = r.put(r.P, '青銅の鎧');
+  assert.ok(!SR.blocker(r.S(), r.card(c)), 'シータがいなければサバイバーではない');
+  r.put(r.P, 'シータ・トゥレイト');
+  assert.ok(SR.blocker(r.S(), r.card(c)), 'サバイバーになって SV−ブロッカー を得る');
+});

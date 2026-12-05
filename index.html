@@ -990,10 +990,13 @@ body.duel .app > p.note{display:none}
     const info = s.infoOf(c.id);
     if (!info) return [];
     const own = info.text.map((t) => ({ t, src: c }));
-    if (!isSurvivor(info)) return own;
+    // シータ・トゥレイト：自分のクリーチャーはすべて、種族にサバイバーを追加する
+    const theta = battleCards(s, uid).some((o) => has(s.infoOf(o.id), /^自分のクリーチャーはすべて、種族にサバイバーを追加する/));
+    const surv = (i) => isSurvivor(i) || (theta && !!i && i.type.includes('クリーチャー'));
+    if (!surv(info)) return own;
     const shared = [];
     for (const o of battleCards(s, uid)) {
-      if (o.k === c.k || !isSurvivor(s.infoOf(o.id))) continue;
+      if (o.k === c.k || !surv(s.infoOf(o.id))) continue;
       for (const t of s.infoOf(o.id).text) if (/^SV\s*[−\-ー]/.test(t) && !own.some((x) => x.t === t) && !shared.some((x) => x.t === t)) shared.push({ t, src: o });
     }
     return own.concat(shared);
@@ -2156,14 +2159,40 @@ body.duel .app > p.note{display:none}
       if (lb) {
         lb.tapped = true; pd.blocker = lb.k; pd.stage = 'resolve';
         s.log.push({ by: pd.def, text: `${dp.name} の「${s.nameOf(lb.id)}」は可能であればブロックするので、ブロックした`, attack: true });
+        akashicCheck(s, pd);
         return;
       }
       canBlock = [];
     }
     pd.stage = canBlock.length ? 'block' : 'resolve';
+    if (!canBlock.length) akashicCheck(s, pd);
     if (!canBlock.length) {
       s.log.push({ by: pd.by, text: ub === true ? '（このクリーチャーはブロックされない）' : `（${dp.name} はブロックできるクリーチャーがいません）` });
       if (!t) unblockedToPlayer(s, pd, aid);
+    }
+  }
+  /**
+   * 電磁無頼アカシック・サード：バトルする時、山札の上からクリーチャーが出るまで表向きにし、このターン、そのクリーチャーになる
+   * （パワーを、表向きにしたクリーチャーのパワーにする。能力は写さない）。表向きにしたカードはすべて墓地へ
+   */
+  function akashicCheck(s, pd) {
+    if (pd.akashic || pd.stage !== 'resolve') return;
+    const other = pd.blocker || (pd.target !== 'player' ? pd.target : null);
+    if (!other) return;
+    pd.akashic = true;
+    for (const k of [pd.k, other]) {
+      const d = find(s, k);
+      if (!d || d.zone !== 'battle' || !has(s.infoOf(d.card.id), /^このクリーチャーがバトルする時、自分の山札の上から、クリーチャーが出るまでカードを表向きにする/)) continue;
+      const pl = s.players[d.p], shown = [];
+      let got = null;
+      while (pl.deck.length) { const x = pl.deck.shift(); shown.push(x); const xi = s.infoOf(x.id); if (xi && xi.type.includes('クリーチャー')) { got = x; break; } }
+      pl.grave.push(...shown.map(fresh));
+      if (got) {
+        const base = rules.power(s, d.card), np = parseInt(s.infoOf(got.id).power || '0', 10) || 0;
+        const t = d.card.tmp && d.card.tmp.turn === s.turn ? d.card.tmp : (d.card.tmp = { turn: s.turn, power: 0, atk: 0, kws: [], notes: [] });
+        t.power += np - base; t.notes.push(`「${s.nameOf(got.id)}」になっている`);
+      }
+      s.log.push({ by: d.p, text: `「${s.nameOf(d.card.id)}」：山札の上から${shown.length}枚を表向きにした（${shown.map((x) => '「' + s.nameOf(x.id) + '」').join('')}）` + (got ? `。このターン「${s.nameOf(got.id)}」になる（パワー${s.infoOf(got.id).power}）` : '。クリーチャーは出なかった') + '。表向きにしたカードはすべて墓地へ', attack: true });
     }
   }
   function unblockedToPlayer(s, pd, aid) {
@@ -2361,7 +2390,7 @@ body.duel .app > p.note{display:none}
         p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
-        p.hand.push(p.deck.shift());
+        p.hand.push(p.deck.shift()); s.drawCount = { [a.by]: 1 };
         log(`${p.name} がEXターンを開始（「${src}」）→ ターン${s.turn}（${p.name}）：アンタップ・ドロー`, { ex: true });
         if (EX_TURN_CARDS[src]) log(EX_TURN_CARDS[src], { warn: true });
         return true;
@@ -2378,7 +2407,7 @@ body.duel .app > p.note{display:none}
           s.winner = a.by;
           log(`${p.name} がターン終了 → ターン${s.turn}（${np.name}）：${np.name} の山札が切れました → ${p.name} の勝ち`); return true;
         }
-        np.hand.push(np.deck.shift());
+        np.hand.push(np.deck.shift()); s.drawCount = { [s.active]: 1 };
         log(`${p.name} がターン終了 → ターン${s.turn}（${np.name}）：アンタップ・ドロー`); return true;
       }
       case 'force': {
@@ -2401,6 +2430,7 @@ body.duel .app > p.note{display:none}
         const n = Math.max(1, Math.min(10, a.n | 0 || 1));
         let i = 0;
         for (; i < n && p.deck.length; i++) p.hand.push(p.deck.shift());
+        (s.drawCount ||= {})[a.by] = ((s.drawCount || {})[a.by] || 0) + i; // ギガブランド：このターンに引いた枚数
         log(`${p.name} が${i}枚ドロー` + (i < n ? '（山札がありません）' : '')); return i > 0;
       }
       case 'untapAll':
@@ -2431,9 +2461,19 @@ body.duel .app > p.note{display:none}
         if (opt.cost === 'gear' && !o.snap.gears.some((g) => g.k === a.cost)) return warn('墓地に置くクロスギアを選んでください');
         const pair = opt.cost === 'manaPair' ? manaPair(s, o.uid) : null;
         if (opt.cost === 'manaPair' && !pair) { s.offers.splice(i, 1); return warn('マナゾーンにファイアー・バードとアース・ドラゴンがそろっていません'); }
-        if (opt.type === 'saver') {
+        if (opt.type === 'saver' || opt.type === 'saverGear') {
           const sv = find(s, opt.by);
           if (!sv || sv.zone !== 'battle' || sv.parent) { s.offers.splice(i, 1); return warn('セイバーのクリーチャーがいません'); }
+        }
+        if (opt.type === 'saverGear') {
+          // クロスギアを元に戻す（クロスしていたクリーチャーがいればそこへ）。かわりにセイバーを破壊
+          s.offers.splice(i, 1);
+          pl.grave = pl.grave.filter((x) => x.k !== o.k);
+          const host = o.gearHost && find(s, o.gearHost);
+          if (host && host.zone === 'battle' && !host.parent) host.card.gears.push({ ...o.snap }); else pl.battle.push({ ...o.snap });
+          const sv = find(s, opt.by), svName = name(sv.card.id), note = sendToGrave(s, sv, true, a.id);
+          log(`${pl.name}：セイバー「${svName}」をかわりに破壊して、「${name(o.snap.id)}」はバトルゾーンに残る${note}`);
+          return true;
         }
         s.offers.splice(i, 1);
         const nm = name(o.snap.id);
@@ -2719,6 +2759,8 @@ body.duel .app > p.note{display:none}
           const x = fresh(c);
           const atkF = pd.k ? find(s, pd.k) : null;
           const ev = { cid: c.id, kind: 'S・トリガー', trig: atkF ? `「${name(atkF.card.id)}」のブレイク` : 'シールドのブレイク' };
+          // ポコルル：シールドをブレイクしたこのクリーチャーは、相手がS・トリガーを使ったらアンタップ（してもよい。しない理由はほぼないので自動）
+          if (atkF && atkF.zone === 'battle' && atkF.card.tapped && has(s.infoOf(atkF.card.id), /^このクリーチャーがシールドをブレイクし、相手が「S・トリガー」を使った場合、このクリーチャーをアンタップしてもよい/)) { atkF.card.tapped = false; s.log.push({ by: pd.by, text: `「${name(atkF.card.id)}」は相手がS・トリガーを使ったのでアンタップ` }); }
           if (rules.isCreature(info)) (s.summonThisTurn ||= {})[a.by] = true; else if (info && info.type === '呪文') { (s.castThisTurn ||= {})[a.by] = true; (s.castCount ||= {})[a.by] = ((s.castCount || {})[a.by] || 0) + 1; }
           if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true, ev }); }
           else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true, ev }); }
@@ -2783,16 +2825,28 @@ body.duel .app > p.note{display:none}
       case 'block': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'block' || pd.def !== a.by) return false;
-        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); return true; }
+        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd); return true; }
         if (f.p !== a.by || f.zone !== 'battle' || f.parent || c.tapped) return warn('そのクリーチャーではブロックできません');
         c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
         // ブロックされた時、相手のシールドを1枚ブレイクする（ガイアクロウ・ワスプ・カーボナイト・ビートル・爆転の化身・獣達の挽歌）
         const bb = blockedBreak(s, pd);
+        // デジロン：手札の進化ではないブロッカーをタップして置き、このクリーチャーは手札へ。置いたクリーチャーがかわりにバトルする
+        if (a.swap && has(s.infoOf(c.id), /^このクリーチャーがブロックした時、進化クリーチャーではない、「ブロッカー」を持つクリーチャーを1体、自分の手札からバトルゾーンにタップして置いてもよい/)) {
+          const hc = p.hand.find((x) => x.k === a.swap), hi = hc && s.infoOf(hc.id);
+          if (hc && hi && hi.type.includes('クリーチャー') && !hi.type.includes('進化') && rules.blocker(s, hc)) {
+            p.hand.splice(p.hand.indexOf(hc), 1);
+            const nx = fresh(hc); nx.tapped = true; nx.entered = s.turn; p.battle.push(nx); recordEvent(s, a.id, { t: 'enter', k: nx.k, uid: a.by });
+            f.list.splice(f.idx, 1); for (const g of c.gears) p.battle.push(fresh(g)); p.hand.push(fresh(c), ...c.under.map(fresh));
+            pd.blocker = nx.k;
+            s.log.push({ by: a.by, text: `「${cn}」の効果で、手札の「${name(nx.id)}」をタップして置き、「${cn}」は手札へ（かわりに「${name(nx.id)}」がバトルする）`, attack: true });
+          }
+        }
         // 粛清者アイザク：ブロックする時に選んだ自分のクリーチャーを、バトルの後でアンタップする
         if (a.untapAfter && has(s.infoOf(c.id), /^このクリーチャーがブロックする時、バトルゾーンにある自分のクリーチャーを1体選んでもよい。このクリーチャーのバトルの後、選んだクリーチャーをアンタップする/)) {
           const u = find(s, a.untapAfter); if (u && u.zone === 'battle' && u.p === a.by && !u.parent) pd.untapAfter = u.card.k;
         }
         log(`${p.name} が${cn}でブロック`, { attack: true });
+        akashicCheck(s, pd);
         if (bb && s.players[pd.def].shield.length) {
           const sh = s.players[pd.def].shield, r = mulberry32((s.seed ^ strHash(a.id + ':bb')) >>> 0);
           s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイク）`, attack: true });
@@ -2937,6 +2991,11 @@ body.duel .app > p.note{display:none}
         }
         if (f.zone === 'battle' && !f.parent && to !== 'battle') recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p }); // バトルゾーンを離れた
         if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) { offerReplace(s, c, f.p, a.id); gearAfter(s, c, f.p, a.id); }
+        // 神器の守護者リーン・セウス（セイバー：クロスギア）：自分のクロスギアがバトルゾーンから墓地に置かれる時、かわりにこのクリーチャーを破壊してもよい
+        if (to === 'grave' && f.zone === 'battle' && (s.infoOf(c.id) || {}).type === 'クロスギア') {
+          const sv = s.players[f.p].battle.find((b) => has(s.infoOf(b.id), /^セイバー\s*[:：]\s*クロスギア/));
+          if (sv) s.offers.push({ id: `${a.id}:${c.k}`, k: c.k, uid: f.p, snap: { ...fresh(c), tapped: !!c.tapped }, gearHost: f.parent ? f.parent.k : null, opts: [{ type: 'saverGear', by: sv.k, label: `セイバー：かわりに「${name(sv.id)}」を破壊する` }], turn: s.turn });
+        }
         if (repl && repl.stay) { log(`「${cn}」は「${repl.by}」の効果で墓地に置かれず、バトルゾーンにとどまる`); return true; }
         if (to === f.zone && !f.parent && to !== 'deck') return false;
         const dest = s.players[f.p]; // カードは持ち主のゾーンへ
@@ -3056,6 +3115,7 @@ body.duel .app > p.note{display:none}
     /^このクリーチャーで攻撃するかわりに、タップして次のTT能力を使ってもよい。?$/,
     /^このクリーチャーで攻撃する代わりに、タップして次のTT能力を使ってもよい。?$/,
     /^このクリーチャーで攻撃するかわりに、タップしてそのTT能力を使ってもよい。?$/, // 幻想妖精カチュア（書き方が違うだけ）
+    /^ターボラッシュ（.*[)）]$/, // ギガクローズ（説明の行。閉じかっこが半角）
   ];
 
   /** いつ処理するか（上から順に判定。最初に当てはまったもの） */
@@ -4937,6 +4997,7 @@ body.duel .app > p.note{display:none}
         const t = l.text;
         if (b.k === k && !/このクリーチャーまたは/.test(t)) continue; // 自分自身が出た時は「このクリーチャーまたは〜」だけ
         if (/自分の他のクリーチャーを(?:バトルゾーンに)?出した時/.test(t) && f.p !== u) continue;
+        if (/^このクリーチャーがバトルゾーンにある間、自分のドラゴンまたはドラゴノイドがバトルゾーンに出たとき/.test(t) && !(f.p === u && card(f.card.id).races.some((r) => r.includes('ドラゴン') || r.includes('ドラゴノイド')))) continue;
         if (/パワーがこのクリーチャーより大きい他のクリーチャー/.test(t) && !(R.power(s, f.card) > R.power(s, b))) continue;
         // 死皇帝ベルセバ：出たクリーチャーの持ち主がマナを選ぶ。相手のクリーチャーなら相手が選ぶので、案内だけ出す
         if (/そのクリーチャーの持ち主は/.test(t) && f.p !== u) {
@@ -5038,6 +5099,15 @@ body.duel .app > p.note{display:none}
     if (a.t === 'move' && a.as === 'cast') addHint(idOf(a.k), 'spell', a.by, a.k);
     else if ((a.t === 'move' && a.to === 'battle') || a.t === 'evolve') { addHint(idOf(a.k), 'enter', ownerOf(a.k), a.k); otherEnterHints(a.k); }
     if (a.t === 'trigger' && a.use) { const id = idOf(a.k); if (id) { addHint(id, card(id).type === '呪文' ? 'spell' : 'enter', a.by, a.k); if (card(id).type !== '呪文') otherEnterHints(a.k); } }
+    // エコロバルーン・ビートル：自分のクリーチャーが攻撃された時、手札を1枚捨ててもよい。そうしたら、そのクリーチャーのパワー+3000
+    if (a.t === 'attack' && a.target && a.target !== 'player' && ownerOf(a.target) === bt.net.uid) for (const b of bt.state.players[bt.net.uid].battle) { const t = card(b.id).text.find((x) => /^自分のクリーチャーが攻撃された時、自分の手札を1枚捨ててもよい。そうした場合、そのターンの終わりまで、そのクリーチャーのパワーは\+3000される/.test(x)); if (t) queueSpecial(b.id, b.k, t, { target: a.target }); }
+    // 絶望の魔黒ジャックバイパー：自分の他の闇のクリーチャーがバトルゾーンから墓地に置かれた時、手札に戻してもよい
+    for (const ev of (bt.state.events && bt.state.events[a.id]) || []) {
+      if (ev.t !== 'leave' || ev.uid !== bt.net.uid) continue;
+      const f = DMBattle.find(bt.state, ev.k);
+      if (!f || f.zone !== 'grave' || !card(ev.id).civ.includes('闇') || !R.isCreature(card(ev.id))) continue;
+      for (const b of bt.state.players[bt.net.uid].battle) { const t = card(b.id).text.find((x) => /^このクリーチャーがバトルゾーンにあり、自分の他の闇のクリーチャーがバトルゾーンから墓地に置かれたとき、その闇のクリーチャーを自分の手札に戻してよい/.test(x)); if (t && b.k !== ev.k) queueSpecial(b.id, b.k, t, { left: ev.k }); }
+    }
     // 神秘と創造の石碑：このターン、自分のクリーチャーを召喚した時、山札から同じ名前のクリーチャーを1体出してもよい
     if (((a.t === 'move' && a.as === 'summon') || a.t === 'evolve') && a.by === bt.net.uid && (bt.state.playerFx || []).some((x) => x.uid === a.by && x.until >= bt.state.turn && x.kind === 'sekihi')) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, SEKIHI_TEXT, {}); }
     if (a.t === 'attack' && a.by === bt.net.uid && lureFx(bt.state, a.by)) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, MC_TEXT, {}); }
@@ -5221,7 +5291,9 @@ body.duel .app > p.note{display:none}
       return act !== u && (s.attackersThisTurn || {})[act] ? untapSelf(c.k, '相手のクリーチャーが攻撃したので、このクリーチャーをアンタップ') : null;
     }
     if (/^相手プレイヤーは、カードを2枚以上引いたターンの終わりに/.test(t)) {
-      return act !== u ? { desc: '相手がこのターンにカードを2枚以上引いていれば、相手は手札をすべて捨てる', manual: true } : null;
+      if (act === u) return null;
+      const n = (s.drawCount || {})[act] || 0;
+      return n >= 2 ? { desc: `このターンにカードを${n}枚引いたので、手札をすべて捨てる（相手の「${card(c.id).name}」）`, run: async () => { send({ t: 'discardAll', target: act }); } } : null;
     }
     m = t.match(/^(?:このクリーチャーがバトルゾーンにある間、)?(?:(.+?)、)?(自分の)?ターン(?:の終わりに|が終わる(?:とき|時))、?(.+)$/);
     if (!m) return null;
@@ -6040,6 +6112,27 @@ body.duel .app > p.note{display:none}
       send({ t: 'playerFx', kind: 'lure', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
     [/^このターン、自分のクリーチャーをブロックした相手クリーチャーはすべて、バトルに勝っても持ち主の墓地に置かれる/, 'このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルの後で墓地へ', (src) => {
       send({ t: 'playerFx', kind: 'blockerDies', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
+    // ---- 残っていた個別の効果 ----
+    [/^このクリーチャーがバトルゾーンにある間、自分のドラゴンまたはドラゴノイドがバトルゾーンに出たとき、バトルゾーンにあるパワーの一番小さなクリーチャーを1体選び、持ち主の墓地に置く/, 'パワーの一番小さなクリーチャーを1体、持ち主の墓地へ', async () => {
+      const st = bt.state, all = st.order.flatMap((u) => st.players[u].battle.filter((c) => R.isCreature(card(c.id))).map((c) => [c, u]));
+      if (!all.length) return;
+      const min = Math.min(...all.map(([c]) => R.power(st, c))), cs = all.filter(([c]) => R.power(st, c) === min).map(([c, u]) => ({ k: c.k, id: c.id, uid: u, zone: 'battle', label: u === bt.net.uid ? '自分' : '相手' }));
+      const ks = cs.length === 1 ? [cs[0].k] : await askPick(`パワーが一番小さい（${min}）クリーチャーから1体選んでください`, cs, 1, 1); if (!ks) return false;
+      mv(ks[0], 'grave'); }],
+    [/^自分の他のクリーチャーをバトルゾーンに出した時、そのターンの終わりまで、バトルゾーンにあるビーストフォークのパワーは\+2000され、「W・ブレイカー」を得る/, 'ビーストフォークすべてのパワー+2000・W・ブレイカー（このターン）', (src) => {
+      const st = bt.state, bf = st.order.flatMap((u) => st.players[u].battle).filter((c) => R.isCreature(card(c.id)) && card(c.id).races.includes('ビーストフォーク'));
+      if (bf.length) send({ t: 'buff', k: bf[0].k, more: bf.slice(1).map((c) => c.k), power: 2000, kws: ['W・ブレイカー'], ...srcOf(src) }); }],
+    [/^自分のクリーチャーが攻撃された時、自分の手札を1枚捨ててもよい。そうした場合、そのターンの終わりまで、そのクリーチャーのパワーは\+3000される/, '手札を1枚捨てて、攻撃されたクリーチャーのパワー+3000（してもよい）', async (src, ctx) => {
+      const me = bt.net.uid, t = ctx && ctx.target && DMBattle.find(bt.state, ctx.target);
+      if (!t || t.zone !== 'battle') return;
+      const cs = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+      if (!cs.length) return;
+      const ks = await askPick(`「${card(t.card.id).name}」が攻撃されました。手札を1枚捨ててパワー+3000しますか？（捨てなくてもよい）`, cs, 0, 1); if (!ks) return false;
+      if (ks.length) { mv(ks[0], 'grave'); await sleep(60); send({ t: 'buff', k: ctx.target, power: 3000, ...srcOf(src) }); } }],
+    [/^このクリーチャーがバトルゾーンにあり、自分の他の闇のクリーチャーがバトルゾーンから墓地に置かれたとき、その闇のクリーチャーを自分の手札に戻してよい/, '墓地に置かれた闇のクリーチャーを手札に戻してもよい', async (src, ctx) => {
+      const f = ctx && ctx.left && DMBattle.find(bt.state, ctx.left);
+      if (!f || f.zone !== 'grave') return;
+      if (await askChoice(`「${card(f.card.id).name}」が墓地に置かれました。手札に戻しますか？`, [['no', '戻さない'], ['yes', '手札に戻す', true]]) === 'yes') mv(f.card.k, 'hand'); }],
     // ---- 一部だけ自動だったもの・シールドを選ぶ ----
     [/^このターンの終わりに、自分の山札を見る。その中から、このターンに自分のクリーチャーがブレイクした相手のシールド1枚につきクリーチャー1体を選び/, 'このターンの終わりに、ブレイクしたシールドの数だけ山札からクリーチャーを手札へ（予約）', (src) => {
       send({ t: 'schedule', kind: 'beastCharge', turn: bt.state.turn, optional: false, ...srcOf(src), text: 'ブレイクしたシールド1枚につき、山札からクリーチャーを1体見せて手札へ。その後シャッフル' }); }],
@@ -6338,7 +6431,9 @@ body.duel .app > p.note{display:none}
     return askPick(msg, cs, Math.min(min, cs.length), Math.min(max, cs.length));
   }
   /** 相手のクロスギア（クロスされているものも、されていないものも） */
-  const oppGears = () => { const s = bt.state, opp = s.order.find((u) => u !== bt.net.uid); return s.players[opp].battle.flatMap((b) => [...(card(b.id).type === 'クロスギア' ? [b] : []), ...(b.gears || [])]).map((g) => ({ k: g.k, id: g.id, uid: opp, zone: 'battle', label: 'クロスギア' })); };
+  // 聖騎士ウラヌス：相手は、このクリーチャーにクロスしてあるクロスギアを選べない
+  const URANUS = /^相手がバトルゾーンにあるクロスギアを1枚選ぶ時、このクリーチャーにクロスしてあるクロスギアを選ぶことはできない/;
+  const oppGears = () => { const s = bt.state, opp = s.order.find((u) => u !== bt.net.uid); return s.players[opp].battle.flatMap((b) => [...(card(b.id).type === 'クロスギア' ? [b] : []), ...(card(b.id).text.some((t) => URANUS.test(t)) ? [] : b.gears || [])]).map((g) => ({ k: g.k, id: g.id, uid: opp, zone: 'battle', label: 'クロスギア' })); };
   const srcOf = (src) => { const f = src && src.k && DMBattle.find(bt.state, src.k); return f ? { src: f.card.id } : {}; };
   const myCreatures = () => bt.state.players[bt.net.uid].battle.filter((c) => R.isCreature(card(c.id)));
   const allCreatures = () => bt.state.order.flatMap((u) => bt.state.players[u].battle.filter((c) => R.isCreature(card(c.id))));
@@ -6624,6 +6719,7 @@ body.duel .app > p.note{display:none}
     const lines = DMEffects.classifyCard(c).lines.map((l) => {
       if (l.kind !== 'ability' || !l.conditional) return l;
       if (isAutoReplace(l.text)) return null; // 盤面の処理で自動的に置き換わる
+      if (specialOf(l.text)) return l; // 条件も含めて専用の処理で扱う
       const sc = splitCond(l.text);
       if (!sc) return l;
       const v = R.cond(bt.state, sc.cond, owner, srcCard && srcCard.zone === 'battle' ? srcCard.card : null);
@@ -6930,6 +7026,11 @@ body.duel .app > p.note{display:none}
   /** ブロックする（粛清者アイザク：バトルの後でアンタップする自分のクリーチャーを1体選んでもよい） */
   async function blockWith(b) {
     const a = { t: 'block', k: b.k };
+    // デジロン：手札の進化ではないブロッカーをタップして置き、かわりにバトルさせてもよい
+    if (card(b.id).text.some((t) => /^このクリーチャーがブロックした時、進化クリーチャーではない、「ブロッカー」を持つクリーチャーを1体、自分の手札からバトルゾーンにタップして置いてもよい/.test(t))) {
+      const me = bt.net.uid, cs = bt.state.players[me].hand.filter((x) => R.isCreature(card(x.id)) && !card(x.id).type.includes('進化') && card(x.id).text.some((t) => /^(?:(?:光|水|闇|火|自然|ドラゴン)・?)*ブロッカー/.test(t))).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+      if (cs.length) { const ks = await askPick(`「${card(b.id).name}」：かわりにバトルさせる手札のブロッカーを選んでください（選ばなくてもよい）`, cs, 0, 1); if (ks && ks.length) a.swap = ks[0]; }
+    }
     if (card(b.id).text.some((t) => /^このクリーチャーがブロックする時、バトルゾーンにある自分のクリーチャーを1体選んでもよい。このクリーチャーのバトルの後、選んだクリーチャーをアンタップする/.test(t))) {
       const me = bt.net.uid, cs = bt.state.players[me].battle.filter((c) => R.isCreature(card(c.id))).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'battle', label: '自分' }));
       const ks = await askPick(`「${card(b.id).name}」：バトルの後でアンタップするクリーチャーを選んでください（選ばなくてもよい）`, cs, 0, 1);

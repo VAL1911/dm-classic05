@@ -103,10 +103,13 @@
     const info = s.infoOf(c.id);
     if (!info) return [];
     const own = info.text.map((t) => ({ t, src: c }));
-    if (!isSurvivor(info)) return own;
+    // シータ・トゥレイト：自分のクリーチャーはすべて、種族にサバイバーを追加する
+    const theta = battleCards(s, uid).some((o) => has(s.infoOf(o.id), /^自分のクリーチャーはすべて、種族にサバイバーを追加する/));
+    const surv = (i) => isSurvivor(i) || (theta && !!i && i.type.includes('クリーチャー'));
+    if (!surv(info)) return own;
     const shared = [];
     for (const o of battleCards(s, uid)) {
-      if (o.k === c.k || !isSurvivor(s.infoOf(o.id))) continue;
+      if (o.k === c.k || !surv(s.infoOf(o.id))) continue;
       for (const t of s.infoOf(o.id).text) if (/^SV\s*[−\-ー]/.test(t) && !own.some((x) => x.t === t) && !shared.some((x) => x.t === t)) shared.push({ t, src: o });
     }
     return own.concat(shared);
@@ -1269,14 +1272,40 @@
       if (lb) {
         lb.tapped = true; pd.blocker = lb.k; pd.stage = 'resolve';
         s.log.push({ by: pd.def, text: `${dp.name} の「${s.nameOf(lb.id)}」は可能であればブロックするので、ブロックした`, attack: true });
+        akashicCheck(s, pd);
         return;
       }
       canBlock = [];
     }
     pd.stage = canBlock.length ? 'block' : 'resolve';
+    if (!canBlock.length) akashicCheck(s, pd);
     if (!canBlock.length) {
       s.log.push({ by: pd.by, text: ub === true ? '（このクリーチャーはブロックされない）' : `（${dp.name} はブロックできるクリーチャーがいません）` });
       if (!t) unblockedToPlayer(s, pd, aid);
+    }
+  }
+  /**
+   * 電磁無頼アカシック・サード：バトルする時、山札の上からクリーチャーが出るまで表向きにし、このターン、そのクリーチャーになる
+   * （パワーを、表向きにしたクリーチャーのパワーにする。能力は写さない）。表向きにしたカードはすべて墓地へ
+   */
+  function akashicCheck(s, pd) {
+    if (pd.akashic || pd.stage !== 'resolve') return;
+    const other = pd.blocker || (pd.target !== 'player' ? pd.target : null);
+    if (!other) return;
+    pd.akashic = true;
+    for (const k of [pd.k, other]) {
+      const d = find(s, k);
+      if (!d || d.zone !== 'battle' || !has(s.infoOf(d.card.id), /^このクリーチャーがバトルする時、自分の山札の上から、クリーチャーが出るまでカードを表向きにする/)) continue;
+      const pl = s.players[d.p], shown = [];
+      let got = null;
+      while (pl.deck.length) { const x = pl.deck.shift(); shown.push(x); const xi = s.infoOf(x.id); if (xi && xi.type.includes('クリーチャー')) { got = x; break; } }
+      pl.grave.push(...shown.map(fresh));
+      if (got) {
+        const base = rules.power(s, d.card), np = parseInt(s.infoOf(got.id).power || '0', 10) || 0;
+        const t = d.card.tmp && d.card.tmp.turn === s.turn ? d.card.tmp : (d.card.tmp = { turn: s.turn, power: 0, atk: 0, kws: [], notes: [] });
+        t.power += np - base; t.notes.push(`「${s.nameOf(got.id)}」になっている`);
+      }
+      s.log.push({ by: d.p, text: `「${s.nameOf(d.card.id)}」：山札の上から${shown.length}枚を表向きにした（${shown.map((x) => '「' + s.nameOf(x.id) + '」').join('')}）` + (got ? `。このターン「${s.nameOf(got.id)}」になる（パワー${s.infoOf(got.id).power}）` : '。クリーチャーは出なかった') + '。表向きにしたカードはすべて墓地へ', attack: true });
     }
   }
   function unblockedToPlayer(s, pd, aid) {
@@ -1474,7 +1503,7 @@
         p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
-        p.hand.push(p.deck.shift());
+        p.hand.push(p.deck.shift()); s.drawCount = { [a.by]: 1 };
         log(`${p.name} がEXターンを開始（「${src}」）→ ターン${s.turn}（${p.name}）：アンタップ・ドロー`, { ex: true });
         if (EX_TURN_CARDS[src]) log(EX_TURN_CARDS[src], { warn: true });
         return true;
@@ -1491,7 +1520,7 @@
           s.winner = a.by;
           log(`${p.name} がターン終了 → ターン${s.turn}（${np.name}）：${np.name} の山札が切れました → ${p.name} の勝ち`); return true;
         }
-        np.hand.push(np.deck.shift());
+        np.hand.push(np.deck.shift()); s.drawCount = { [s.active]: 1 };
         log(`${p.name} がターン終了 → ターン${s.turn}（${np.name}）：アンタップ・ドロー`); return true;
       }
       case 'force': {
@@ -1514,6 +1543,7 @@
         const n = Math.max(1, Math.min(10, a.n | 0 || 1));
         let i = 0;
         for (; i < n && p.deck.length; i++) p.hand.push(p.deck.shift());
+        (s.drawCount ||= {})[a.by] = ((s.drawCount || {})[a.by] || 0) + i; // ギガブランド：このターンに引いた枚数
         log(`${p.name} が${i}枚ドロー` + (i < n ? '（山札がありません）' : '')); return i > 0;
       }
       case 'untapAll':
@@ -1544,9 +1574,19 @@
         if (opt.cost === 'gear' && !o.snap.gears.some((g) => g.k === a.cost)) return warn('墓地に置くクロスギアを選んでください');
         const pair = opt.cost === 'manaPair' ? manaPair(s, o.uid) : null;
         if (opt.cost === 'manaPair' && !pair) { s.offers.splice(i, 1); return warn('マナゾーンにファイアー・バードとアース・ドラゴンがそろっていません'); }
-        if (opt.type === 'saver') {
+        if (opt.type === 'saver' || opt.type === 'saverGear') {
           const sv = find(s, opt.by);
           if (!sv || sv.zone !== 'battle' || sv.parent) { s.offers.splice(i, 1); return warn('セイバーのクリーチャーがいません'); }
+        }
+        if (opt.type === 'saverGear') {
+          // クロスギアを元に戻す（クロスしていたクリーチャーがいればそこへ）。かわりにセイバーを破壊
+          s.offers.splice(i, 1);
+          pl.grave = pl.grave.filter((x) => x.k !== o.k);
+          const host = o.gearHost && find(s, o.gearHost);
+          if (host && host.zone === 'battle' && !host.parent) host.card.gears.push({ ...o.snap }); else pl.battle.push({ ...o.snap });
+          const sv = find(s, opt.by), svName = name(sv.card.id), note = sendToGrave(s, sv, true, a.id);
+          log(`${pl.name}：セイバー「${svName}」をかわりに破壊して、「${name(o.snap.id)}」はバトルゾーンに残る${note}`);
+          return true;
         }
         s.offers.splice(i, 1);
         const nm = name(o.snap.id);
@@ -1832,6 +1872,8 @@
           const x = fresh(c);
           const atkF = pd.k ? find(s, pd.k) : null;
           const ev = { cid: c.id, kind: 'S・トリガー', trig: atkF ? `「${name(atkF.card.id)}」のブレイク` : 'シールドのブレイク' };
+          // ポコルル：シールドをブレイクしたこのクリーチャーは、相手がS・トリガーを使ったらアンタップ（してもよい。しない理由はほぼないので自動）
+          if (atkF && atkF.zone === 'battle' && atkF.card.tapped && has(s.infoOf(atkF.card.id), /^このクリーチャーがシールドをブレイクし、相手が「S・トリガー」を使った場合、このクリーチャーをアンタップしてもよい/)) { atkF.card.tapped = false; s.log.push({ by: pd.by, text: `「${name(atkF.card.id)}」は相手がS・トリガーを使ったのでアンタップ` }); }
           if (rules.isCreature(info)) (s.summonThisTurn ||= {})[a.by] = true; else if (info && info.type === '呪文') { (s.castThisTurn ||= {})[a.by] = true; (s.castCount ||= {})[a.by] = ((s.castCount || {})[a.by] || 0) + 1; }
           if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true, ev }); }
           else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true, ev }); }
@@ -1896,16 +1938,28 @@
       case 'block': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'block' || pd.def !== a.by) return false;
-        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); return true; }
+        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd); return true; }
         if (f.p !== a.by || f.zone !== 'battle' || f.parent || c.tapped) return warn('そのクリーチャーではブロックできません');
         c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
         // ブロックされた時、相手のシールドを1枚ブレイクする（ガイアクロウ・ワスプ・カーボナイト・ビートル・爆転の化身・獣達の挽歌）
         const bb = blockedBreak(s, pd);
+        // デジロン：手札の進化ではないブロッカーをタップして置き、このクリーチャーは手札へ。置いたクリーチャーがかわりにバトルする
+        if (a.swap && has(s.infoOf(c.id), /^このクリーチャーがブロックした時、進化クリーチャーではない、「ブロッカー」を持つクリーチャーを1体、自分の手札からバトルゾーンにタップして置いてもよい/)) {
+          const hc = p.hand.find((x) => x.k === a.swap), hi = hc && s.infoOf(hc.id);
+          if (hc && hi && hi.type.includes('クリーチャー') && !hi.type.includes('進化') && rules.blocker(s, hc)) {
+            p.hand.splice(p.hand.indexOf(hc), 1);
+            const nx = fresh(hc); nx.tapped = true; nx.entered = s.turn; p.battle.push(nx); recordEvent(s, a.id, { t: 'enter', k: nx.k, uid: a.by });
+            f.list.splice(f.idx, 1); for (const g of c.gears) p.battle.push(fresh(g)); p.hand.push(fresh(c), ...c.under.map(fresh));
+            pd.blocker = nx.k;
+            s.log.push({ by: a.by, text: `「${cn}」の効果で、手札の「${name(nx.id)}」をタップして置き、「${cn}」は手札へ（かわりに「${name(nx.id)}」がバトルする）`, attack: true });
+          }
+        }
         // 粛清者アイザク：ブロックする時に選んだ自分のクリーチャーを、バトルの後でアンタップする
         if (a.untapAfter && has(s.infoOf(c.id), /^このクリーチャーがブロックする時、バトルゾーンにある自分のクリーチャーを1体選んでもよい。このクリーチャーのバトルの後、選んだクリーチャーをアンタップする/)) {
           const u = find(s, a.untapAfter); if (u && u.zone === 'battle' && u.p === a.by && !u.parent) pd.untapAfter = u.card.k;
         }
         log(`${p.name} が${cn}でブロック`, { attack: true });
+        akashicCheck(s, pd);
         if (bb && s.players[pd.def].shield.length) {
           const sh = s.players[pd.def].shield, r = mulberry32((s.seed ^ strHash(a.id + ':bb')) >>> 0);
           s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイク）`, attack: true });
@@ -2050,6 +2104,11 @@
         }
         if (f.zone === 'battle' && !f.parent && to !== 'battle') recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p }); // バトルゾーンを離れた
         if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) { offerReplace(s, c, f.p, a.id); gearAfter(s, c, f.p, a.id); }
+        // 神器の守護者リーン・セウス（セイバー：クロスギア）：自分のクロスギアがバトルゾーンから墓地に置かれる時、かわりにこのクリーチャーを破壊してもよい
+        if (to === 'grave' && f.zone === 'battle' && (s.infoOf(c.id) || {}).type === 'クロスギア') {
+          const sv = s.players[f.p].battle.find((b) => has(s.infoOf(b.id), /^セイバー\s*[:：]\s*クロスギア/));
+          if (sv) s.offers.push({ id: `${a.id}:${c.k}`, k: c.k, uid: f.p, snap: { ...fresh(c), tapped: !!c.tapped }, gearHost: f.parent ? f.parent.k : null, opts: [{ type: 'saverGear', by: sv.k, label: `セイバー：かわりに「${name(sv.id)}」を破壊する` }], turn: s.turn });
+        }
         if (repl && repl.stay) { log(`「${cn}」は「${repl.by}」の効果で墓地に置かれず、バトルゾーンにとどまる`); return true; }
         if (to === f.zone && !f.parent && to !== 'deck') return false;
         const dest = s.players[f.p]; // カードは持ち主のゾーンへ
