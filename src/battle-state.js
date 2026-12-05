@@ -823,7 +823,7 @@
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
-    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero,
+    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid),
     /** attacker がプレイヤー target を攻撃できないようにする効果（調和と繁栄の罠）。あれば理由の文 */
     protectedFrom: (s, attacker, target) => {
       const ai = s.infoOf(attacker.id);
@@ -940,6 +940,28 @@
     // 不死身の果実（破壊される時）・ライフ・チャージャー（バトルゾーンから墓地に置かれる時）：このターン、かわりにマナゾーンへ
     const pf = (s.playerFx || []).find((x) => x.uid === uid && x.until >= s.turn && (x.kind === 'graveToMana' || (destroy && x.kind === 'destroyToMana')));
     if (pf && (s.infoOf(c.id) || { type: '' }).type.includes('クリーチャー')) return { to: 'mana', shuffle: false, by: pf.src ? s.nameOf(pf.src) : 'このターンの効果' };
+    const ci = s.infoOf(c.id);
+    if (destroy && ci && ci.type.includes('クリーチャー')) {
+      const mine = s.players[uid].battle;
+      // サイレント・マジシャン：自分の「サイレントスキル」を持つクリーチャーが破壊される時、かわりに手札へ
+      const mg = hasSilentSkill(s, c.id) && mine.find((b) => has(s.infoOf(b.id), /^自分の「サイレントスキル」を持つクリーチャーが破壊される時、墓地に置くかわりに自分の手札に戻す/));
+      if (mg) return { to: 'hand', shuffle: false, by: s.nameOf(mg.id) };
+      // 五連の精霊オファニス：5文明そろっていれば、自分のクリーチャーは破壊される時、かわりに手札へ
+      const of = mine.find((b) => has(s.infoOf(b.id), /^自分のクリーチャーが破壊される時、バトルゾーンに5文明すべてのカードが揃っていれば、そのクリーチャーを墓地に置くかわりに自分の手札に戻す/));
+      if (of && fiveCivs(s)) return { to: 'hand', shuffle: false, by: s.nameOf(of.id) };
+      for (const t of ci.text) {
+        let m;
+        // 双光の使徒カリュート：同じ名前のクリーチャーが他にいれば、かわりに手札へ
+        if ((m = t.match(/^このクリーチャーが破壊された時、バトルゾーンに《(.+?)》が他に1体でもあれば、このクリーチャーを墓地に置くかわりに自分の手札に戻す/))
+          && s.order.some((u) => s.players[u].battle.some((b) => b.k !== c.k && s.nameOf(b.id) === m[1]))) return { to: 'hand', shuffle: false, by: ci.name };
+        // 竜舞の化身：マナにドラゴンのクリーチャーがあれば、かわりにマナへ。その後、マナのドラゴンを1体手札へ（画面で選ぶ）
+        if (/^このクリーチャーが破壊される時、自分のマナゾーンに種族にドラゴンとあるクリーチャーが1体でもあれば、このクリーチャーを墓地に置くかわりに自分のマナゾーンに置く/.test(t)
+          && s.players[uid].mana.some((x) => { const xi = s.infoOf(x.id); return xi && xi.type.includes('クリーチャー') && xi.races.some((r) => r.includes('ドラゴン')); }))
+          return { to: 'mana', shuffle: false, by: ci.name, after: '種族にドラゴンとあるクリーチャーを1体、自分のマナゾーンから手札に戻す' };
+      }
+    }
+    // 生命と霊力の変換：このターン、自分の墓地に置かれるカードはかわりにタップしてマナへ
+    if (anyGraveToMana(s, uid, c.k)) return { to: 'mana', shuffle: false, by: '生命と霊力の変換', tapped: true };
     const srcs = [[c, /^このクリーチャーが(破壊される|バトルゾーンから自分の墓地に置かれる)(?:時|とき)、墓地に置くかわりに(.+)$/], ...c.gears.map((g) => [g, /^これをクロスしたクリーチャーが(破壊される)(?:時|とき)、墓地に置くかわりに(.+)$/])];
     for (const [src, re] of srcs) {
       const info = s.infoOf(src.id);
@@ -986,11 +1008,20 @@
         out.push({ type: 'toHand', label: 'かわりに手札を1枚墓地に置き、このクリーチャーを手札に戻す', cost: 'hand' });
       } else if ((m = body.match(/^このクリーチャーが破壊される時、種族に(.+?)とあるカードを1枚、自分の手札から捨ててもよい。そうした場合、このクリーチャーは墓地に置かれるかわりにバトルゾーンにとどまる/))) {
         out.push({ type: 'stay', label: `手札の${m[1]}を1枚捨てて、バトルゾーンにとどまる`, cost: 'hand', race: m[1] });
+      } else if (/^このクリーチャーが破壊される時、ファイアー・バード1体とアース・ドラゴン1体を自分のマナゾーンから自分の墓地に置いてもよい。そうした場合、このクリーチャーは墓地に置かれるかわりにバトルゾーンにとどまる/.test(body) && manaPair(s, uid)) {
+        // 緑神龍ソウルガルダス：マナのファイアー・バードとアース・ドラゴンを1体ずつ墓地へ（どれを置くかは自動で選ぶ）
+        out.push({ type: 'stay', label: 'マナのファイアー・バードとアース・ドラゴンを1体ずつ墓地に置いて、バトルゾーンにとどまる', cost: 'manaPair' });
       } else if (/^このクリーチャーが破壊される時、かわりに、このクリーチャーにクロスしてあるクロスギアを1枚墓地に置いてもよい/.test(body) && c.gears.length) {
         out.push({ type: 'stay', label: 'クロスしてあるクロスギアを1枚墓地に置いて、バトルゾーンにとどまる', cost: 'gear' });
       }
     }
     return out;
+  }
+  /** マナゾーンのファイアー・バードとアース・ドラゴン（クリーチャー）を1枚ずつ。なければ null */
+  function manaPair(s, uid) {
+    const isR = (x, r) => { const xi = s.infoOf(x.id); return xi && xi.type.includes('クリーチャー') && xi.races.includes(r); };
+    const m = s.players[uid].mana, fb = m.find((x) => isR(x, 'ファイアー・バード')), ed = m.find((x) => x !== fb && isR(x, 'アース・ドラゴン'));
+    return fb && ed ? [fb, ed] : null;
   }
   /** 破壊した後に、持ち主が選べる置き換えがあれば申し出を残す（snap：破壊する前のクリーチャー） */
   function offerReplace(s, snap, uid, aid) {
@@ -1035,6 +1066,29 @@
   }
   /** 停滞の影タイム・トリッパー：相手はカードをマナゾーンに置く時、タップして置く */
   const manaEntersTapped = (s, uid) => s.order.some((u) => u !== uid && s.players[u].battle.some((b) => has(s.infoOf(b.id), /^相手はカードをマナゾーンに置く時、タップして置く/)));
+  /** バトルゾーンに5文明すべてのカードがそろっているか（クロスギア・進化元も数える） */
+  const fiveCivs = (s) => {
+    const civs = new Set(s.order.flatMap((u) => s.players[u].battle).flatMap((c) => [c, ...c.gears, ...c.under]).flatMap((c) => (s.infoOf(c.id) || { civ: [] }).civ));
+    return ['光', '水', '闇', '火', '自然'].every((v) => civs.has(v));
+  };
+  /** 生命と霊力の変換：このターン、このカード以外のカードが自分の墓地に置かれる時、かわりにタップしてマナゾーンへ */
+  const anyGraveToMana = (s, uid, k) => (s.playerFx || []).find((x) => x.uid === uid && x.until >= s.turn && x.kind === 'anyGraveToMana' && x.srcK !== k);
+  /**
+   * 手札から墓地に置く（捨てる）時の置き換え。置いた先の名前を返す。
+   * 相手のターン中に捨てられるとバトルゾーンに出るクリーチャー（飛雲の求道者ダバ・トーレ・緑神龍アーク・デラセルナ・宣凶師ビンゴレ・無頼聖者サンフィスト）
+   */
+  function handToGrave(s, uid, c, aid) {
+    const pl = s.players[uid], info = s.infoOf(c.id), x = fresh(c);
+    if (info && info.type.includes('クリーチャー') && s.active !== uid
+      && has(info, /^(?:相手のターンに、このクリーチャーが自分の手札から自分の墓地に置かれるとき|相手のターン中、このクリーチャーが自分の手札から捨てられる時)、墓地に置くかわりにバトルゾーンに(?:置く|出す|出してもよい)/)) {
+      x.entered = s.turn; if (entersTapped(s, c.id, uid)) x.tapped = true;
+      pl.battle.push(x); recordEvent(s, aid, { t: 'enter', k: x.k, uid });
+      s.log.push({ by: uid, text: `「${s.nameOf(c.id)}」は相手のターン中に捨てられたので、墓地に置くかわりにバトルゾーンに出た` });
+      return 'battle';
+    }
+    if (anyGraveToMana(s, uid, c.k)) { x.tapped = true; pl.mana.push(x); return 'mana'; }
+    pl.grave.push(x); return 'grave';
+  }
   /** G・ゼロの条件。満たしていれば true、満たしていなければ false、読み取れなければ null */
   function gZero(s, info, uid) {
     const t = info && info.text.map((x) => x.match(/^G・ゼロ\s*[−\-ー:：]\s*(.+?)、このクリーチャーをコストを支払わずに召喚してもよい/)).find(Boolean);
@@ -1042,10 +1096,7 @@
     const cond = t[1], all = s.order.flatMap((u) => s.players[u].battle.map((c) => [c, u]));
     const creatures = all.filter(([c]) => (s.infoOf(c.id) || { type: '' }).type.includes('クリーチャー'));
     let m;
-    if (/^バトルゾーンに5文明すべてのカードがそろっていれば$/.test(cond)) {
-      const civs = new Set(all.flatMap(([c]) => [c, ...c.gears, ...c.under]).flatMap((c) => (s.infoOf(c.id) || { civ: [] }).civ));
-      return ['光', '水', '闇', '火', '自然'].every((v) => civs.has(v));
-    }
+    if (/^バトルゾーンに5文明すべてのカードがそろっていれば$/.test(cond)) return fiveCivs(s);
     if ((m = cond.match(/^([0-9]+)枚以上手札を持つプレイヤーがいれば$/))) return s.order.some((u) => s.players[u].hand.length >= +m[1]);
     if ((m = cond.match(/^(自分|相手)の墓地にクリーチャーが([0-9]+)体以上あれば$/))) {
       const u = m[1] === '自分' ? uid : s.order.find((x) => x !== uid);
@@ -1061,17 +1112,19 @@
     return null;
   }
   /** バトルゾーンのクリーチャーを墓地へ（破壊）。置き換えがあればそちらへ。ログ用の文を返す */
-  function sendToGrave(s, d, destroy, seedId) {
+  function sendToGrave(s, d, destroy, seedId, force) {
     const owner = s.players[d.p], c = d.card;
-    const r = destroyReplace(s, c, d.p, destroy);
+    const r = force || destroyReplace(s, c, d.p, destroy);
     if (r && r.stay) return `（「${r.by}」の効果で墓地に置かれずバトルゾーンにとどまる）`;
     if (destroy && !r) offerReplace(s, c, d.p, seedId);
+    if (r && r.after) recordEvent(s, seedId, { t: 'after', uid: d.p, id: c.id, k: c.k, text: r.after });
     recordEvent(s, seedId, { t: 'leave', k: c.k, id: c.id, uid: d.p });
     d.list.splice(d.idx, 1);
     const moving = [fresh(c), ...(soulSplit(s, c) ? [] : c.under.map(fresh))];
     if (soulSplit(s, c)) splitUnder(owner, c);
     for (const g of c.gears) owner.battle.push(fresh(g));
     const to = r ? r.to : 'grave';
+    if (to === 'mana' && r && r.tapped) for (const x of moving) x.tapped = true;
     if (to === 'deck') owner.deck.push(...moving); else owner[to].push(...moving);
     if (r && r.shuffle) owner.deck = shuffled(owner.deck, (s.seed ^ strHash(String(seedId) + c.k)) >>> 0);
     return r ? `（「${r.by}」の効果で墓地に置くかわりに${{ hand: '手札に戻した', mana: 'マナゾーンに置いた', shield: 'シールドに加えた', deck: '山札に戻してシャッフル' }[to]}）` : '';
@@ -1082,8 +1135,29 @@
   const recordEvent = (s, aid, ev) => { if (aid) (s.events[aid] ||= []).push(ev); };
 
   /** シールドをブレイクして手札へ。S・トリガーがあれば攻撃された側に確認する段階へ */
+  /**
+   * シールドがブレイクされる時の「かわりに」（守る側が選ぶ）。[{ type, by(k), label }]
+   *   光封樹：かわりにこのクリーチャーを破壊／光器ナスターシャ：かわりにこのクリーチャーを墓地へ／聖天使グライス・メジキューラ：手札を2枚捨てて守る
+   */
+  function guardOptions(s, uid) {
+    const pl = s.players[uid], out = [];
+    for (const b of pl.battle) {
+      const bi = s.infoOf(b.id);
+      if (!bi || !bi.type.includes('クリーチャー')) continue;
+      if (has(bi, /^自分のシールドが1枚ブレイクされる時、かわりにこのクリーチャーを破壊してもよい/)) out.push({ type: 'destroySelf', by: b.k, label: `かわりに「${bi.name}」を破壊する` });
+      if (has(bi, /^このクリーチャーがバトルゾーンにある間、自分のシールドが1枚ブレイクされるとき、かわりにこのクリーチャーを自分の墓地に置いてもよい/)) out.push({ type: 'graveSelf', by: b.k, label: `かわりに「${bi.name}」を墓地に置く` });
+      if (has(bi, /^自分のシールドがブレイクされる時、自分の手札を2枚捨ててもよい。そうした場合、そのシールドはブレイクされない/) && pl.hand.length >= 2) out.push({ type: 'discard2', by: b.k, label: `手札を2枚捨てて守る（「${bi.name}」）` });
+    }
+    return out;
+  }
   function breakShields(s, pd, ks, aid) {
     const ap = s.players[pd.by], dp = s.players[pd.def];
+    // 守る側が「かわりに」を使えるなら、先に選んでもらう（stage 'guard'。答えると guard 操作でここに戻る）
+    if (!pd.guarded && ks.some((k) => dp.shield.some((x) => x.k === k)) && guardOptions(s, pd.def).length) {
+      s.pending = { ...pd, stage: 'guard', guard: { ks: ks.filter((k) => dp.shield.some((x) => x.k === k)), prev: pd.stage || null } };
+      s.log.push({ by: pd.def, text: `${dp.name} はシールドを守るか選んでいます`, attack: true });
+      return;
+    }
     // 「シールドをブレイクする時、相手はそのシールドを手札に加えるかわりに墓地に置く」（ボルメテウス・ホワイト・ドラゴンなど）
     const atk = find(s, pd.k);
     const toGrave = !!atk && has(s.infoOf(atk.card.id), /^このクリーチャーがシールドをブレイクする時、相手はそのシールドを手札に加えるかわりに(?:自身の)?墓地に置く/);
@@ -1235,8 +1309,9 @@
     switch (a.t) {
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
-        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'noSTrigger'].includes(a.kind) || !s.players[a.target]) return false;
-        const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)) };
+        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger'].includes(a.kind) || !s.players[a.target]) return false;
+        const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)), srcK: a.srcK ? String(a.srcK).slice(0, 20) : null };
+        if (x.kind === 'anyGraveToMana') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、このカード以外のカードが自分の墓地に置かれる時、かわりにタップしてマナゾーンに置く`); return true; }
         if (x.kind === 'noSTrigger') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、誰も「S・トリガー」を使えない`); return true; }
         if (x.kind === 'destroyToMana' || x.kind === 'graveToMana') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーが${x.kind === 'destroyToMana' ? '破壊される' : 'バトルゾーンから墓地に置かれる'}時、墓地のかわりにマナゾーンに置く`); return true; }
         if (x.kind === 'discount') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、次に召喚するクリーチャー1体のコストを${x.n}少なくする`); return true; }
@@ -1387,6 +1462,8 @@
           if (!costCard || (opt.race && !(ci && ci.races.some((r) => r.includes(opt.race))))) return warn('コストにするカードを選んでください');
         }
         if (opt.cost === 'gear' && !o.snap.gears.some((g) => g.k === a.cost)) return warn('墓地に置くクロスギアを選んでください');
+        const pair = opt.cost === 'manaPair' ? manaPair(s, o.uid) : null;
+        if (opt.cost === 'manaPair' && !pair) { s.offers.splice(i, 1); return warn('マナゾーンにファイアー・バードとアース・ドラゴンがそろっていません'); }
         if (opt.type === 'saver') {
           const sv = find(s, opt.by);
           if (!sv || sv.zone !== 'battle' || sv.parent) { s.offers.splice(i, 1); return warn('セイバーのクリーチャーがいません'); }
@@ -1402,6 +1479,7 @@
         } else restoreSnap(s, o);
         let costNote = '';
         if (costCard) { pl.hand = pl.hand.filter((x) => x.k !== costCard.k); pl.grave.push(fresh(costCard)); costNote = `（手札の「${name(costCard.id)}」を墓地に置いた）`; }
+        if (pair) { pl.mana = pl.mana.filter((x) => !pair.includes(x)); pl.grave.push(...pair.map(fresh)); costNote = `（マナの${pair.map((x) => '「' + name(x.id) + '」').join('')}を墓地に置いた）`; }
         if (opt.cost === 'gear') {
           const host = find(s, o.k).card, gi = host.gears.findIndex((g) => g.k === a.cost);
           const [g] = host.gears.splice(gi, 1); pl.grave.push(fresh(g)); costNote = `（クロスギア「${name(g.id)}」を墓地に置いた）`;
@@ -1447,7 +1525,7 @@
         for (const u of [a.by, ...s.order.filter((x) => x !== a.by)]) {
           const pl = s.players[u], out = pl.hand.filter((c) => (s.infoOf(c.id) || {}).cost === n);
           notes.push(`${pl.name}の手札：${pl.hand.map((c) => '「' + name(c.id) + '」').join('') || 'なし'} → ${out.length}枚捨てる`);
-          pl.hand = pl.hand.filter((c) => !out.includes(c)); pl.grave.push(...out.map(fresh));
+          pl.hand = pl.hand.filter((c) => !out.includes(c)); for (const c of out) handToGrave(s, u, c, a.id);
           if (out.length) recordEvent(s, a.id, { t: 'discard', uid: u, n: out.length });
         }
         log(`${p.name}：数字「${n}」を選んだ。${notes.join('／')}`); return true;
@@ -1459,6 +1537,36 @@
         p.deck = shuffled([...p.deck, ...p.shield.splice(0).map(fresh)], (s.seed ^ strHash(a.id)) >>> 0);
         p.shield.push(...p.deck.splice(0, m).map(fresh));
         log(`${p.name} がシールド${m}枚を山札に入れてシャッフルし、山札の上から${m}枚をシールドに置き直した`); return true;
+      }
+      case 'guard': {
+        // シールドがブレイクされる時の「かわりに」。uses：[{ by, shield, cost:[手札のk,k] }]（使わなければ空）
+        const pd = s.pending;
+        if (!pd || pd.stage !== 'guard' || pd.def !== a.by) return false;
+        const dp = s.players[pd.def], opts = guardOptions(s, pd.def), saved = [], notes = [], usedBy = new Set();
+        for (const u of Array.isArray(a.uses) ? a.uses.slice(0, 10) : []) {
+          const o = opts.find((x) => x.by === u.by && (!u.type || x.type === u.type));
+          if (!o || !pd.guard.ks.includes(u.shield) || saved.includes(u.shield)) continue;
+          const g = find(s, o.by);
+          if (o.type !== 'discard2' && (usedBy.has(o.by) || !g || g.zone !== 'battle')) continue;
+          if (o.type === 'discard2') {
+            const cs = (Array.isArray(u.cost) ? u.cost : []).map((k) => dp.hand.find((x) => x.k === k)).filter(Boolean);
+            if (cs.length !== 2 || cs[0] === cs[1]) continue;
+            for (const c of cs) { dp.hand.splice(dp.hand.indexOf(c), 1); handToGrave(s, pd.def, c, a.id); }
+            recordEvent(s, a.id, { t: 'discard', uid: pd.def, n: 2 });
+            notes.push(`手札の${cs.map((c) => '「' + name(c.id) + '」').join('')}を捨てて`);
+          } else {
+            const nm = name(g.card.id);
+            const note = sendToGrave(s, g, o.type === 'destroySelf', a.id);
+            notes.push(`「${nm}」を${o.type === 'destroySelf' ? '破壊して' : '墓地に置いて'}${note}`);
+          }
+          usedBy.add(o.by); saved.push(u.shield);
+        }
+        log(saved.length ? `${dp.name}：${notes.join('、')}、シールドを${saved.length}枚守った` : `${dp.name}：シールドを守らない`, { attack: true });
+        const rest = pd.guard.ks.filter((k) => !saved.includes(k));
+        const back = { ...pd, stage: pd.guard.prev, guarded: true }; delete back.guard;
+        if (!back.stage) delete back.stage;
+        breakShields(s, back, rest, a.id);
+        return true;
       }
       case 'attackGo': {
         const pd = s.pending;
@@ -1475,7 +1583,17 @@
         if (!pd || pd.stage !== 'resolve' || pd.by !== a.by) return false;
         const dp = s.players[pd.def];
         const destroyed = [];
-        for (const k of Array.isArray(a.destroy) ? a.destroy : []) {
+        // 剛勇傀儡ガシガシ：バトルに負ける時、墓地に置くかわりに、バトルしている2体を持ち主のマナゾーンへ
+        const fighters = [pd.k, pd.blocker || (pd.target !== 'player' ? pd.target : null)].filter(Boolean);
+        const dl = Array.isArray(a.destroy) ? a.destroy : [];
+        const gk = fighters.find((k) => dl.includes(k) && (() => { const f = find(s, k); return f && f.zone === 'battle' && has(s.infoOf(f.card.id), /^このクリーチャーがバトルに負ける時、このクリーチャーを墓地に置くかわりに、そのバトルをしているクリーチャーを2体とも持ち主のマナゾーンに置く/); })());
+        if (gk) {
+          const by = name(find(s, gk).card.id), moved = [];
+          for (const k of fighters) { const d = find(s, k); if (d && d.zone === 'battle' && !d.parent) { moved.push(`${s.players[d.p].name}の「${name(d.card.id)}」`); sendToGrave(s, d, false, a.id, { to: 'mana', shuffle: false, by }); } }
+          log(`バトルの結果：「${by}」の効果で、${moved.join('と')}を墓地に置くかわりに持ち主のマナゾーンへ`);
+        }
+        for (const k of dl) {
+          if (gk && fighters.includes(k)) continue;
           const d = find(s, k);
           if (!d || d.zone !== 'battle' || d.parent) continue;
           const owner = s.players[d.p], nm = name(d.card.id);
@@ -1535,7 +1653,7 @@
         if (!ZONES.includes(to) || to === from || !p[from].length) return false;
         const moved = p[from].splice(0);
         if (from === 'hand' && to === 'grave') recordEvent(s, a.id, { t: 'discard', uid: a.by, n: moved.length });
-        for (const c of moved) { const x = fresh(c); if (to === 'deck') { if (a.pos === 'bottom') p.deck.push(x); else p.deck.unshift(x); } else { if (to === 'mana') x.tapped = isMulti(s, x.id); p[to].push(x); } }
+        for (const c of moved) { if (from === 'hand' && to === 'grave') { handToGrave(s, a.by, c, a.id); continue; } const x = fresh(c); if (to === 'deck') { if (a.pos === 'bottom') p.deck.push(x); else p.deck.unshift(x); } else { if (to === 'mana') x.tapped = isMulti(s, x.id); p[to].push(x); } }
         const shown = PUBLIC[from] || PUBLIC[to];
         log(`${p.name} が${ZONE_NAME[from]}のカード${moved.length}枚をすべて${to === 'deck' ? (a.pos === 'bottom' ? '山札の下' : '山札の上') : ZONE_NAME[to]}へ` + (shown ? `：${moved.map((c) => '「' + name(c.id) + '」').join('')}` : '')); return true;
       }
@@ -1546,14 +1664,15 @@
         const r = mulberry32((s.seed ^ strHash(a.id)) >>> 0), got = [];
         for (let i = 0; i < n && tp.hand.length; i++) got.push(tp.hand.splice(Math.floor(r() * tp.hand.length), 1)[0]);
         if (!got.length) return warn(`${tp.name} の手札がありません`);
-        tp.grave.push(...got.map(fresh)); recordEvent(s, a.id, { t: 'discard', uid: a.target, n: got.length });
+        for (const c of got) handToGrave(s, a.target, c, a.id); recordEvent(s, a.id, { t: 'discard', uid: a.target, n: got.length });
         log(`${p.name} が${tp === p ? '自分' : tp.name}の手札を見ないで${got.length}枚選び、捨てさせた：${got.map((c) => '「' + name(c.id) + '」').join('')}`); return true;
       }
       case 'discardAll': {
         const tp = s.players[a.target] || p;
         if (!tp.hand.length) return false;
         const got = tp.hand.splice(0);
-        tp.grave.push(...got.map(fresh)); recordEvent(s, a.id, { t: 'discard', uid: s.players[a.target] ? a.target : a.by, n: got.length });
+        const tu = s.players[a.target] ? a.target : a.by;
+        for (const c of got) handToGrave(s, tu, c, a.id); recordEvent(s, a.id, { t: 'discard', uid: tu, n: got.length });
         log(`${p.name} が${tp === p ? '自分の' : tp.name + 'の'}手札をすべて捨て${tp === p ? 'た' : 'させた'}（${got.length}枚）：${got.map((c) => '「' + name(c.id) + '」').join('')}`); return true;
       }
       case 'handToDeck': {
@@ -1613,8 +1732,9 @@
       }
       case 'discard': {
         if (f.zone !== 'hand' && f.zone !== 'deck') return false;
-        f.list.splice(f.idx, 1); s.players[f.p].grave.push(fresh(c));
-        if (f.zone === 'hand') recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 });
+        f.list.splice(f.idx, 1);
+        if (f.zone === 'hand') { handToGrave(s, f.p, c, a.id); recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 }); }
+        else if (anyGraveToMana(s, f.p, c.k)) { const x = fresh(c); x.tapped = true; s.players[f.p].mana.push(x); } else s.players[f.p].grave.push(fresh(c));
         const self = f.p === a.by;
         log(f.zone === 'hand' ? `${p.name} が${whose(f.p)}手札の${cn}を${self ? '捨てた' : '捨てさせた'}` : `${p.name} が${whose(f.p)}山札の${cn}を墓地に${self ? '置いた' : '置かせた'}`); return true;
       }
@@ -1759,7 +1879,22 @@
         // チャージャー：唱えた呪文は墓地のかわりにマナゾーンへ
         const charger = a.as === 'cast' && a.to === 'grave' && has(s.infoOf(c.id), /^チャージャー/);
         const to = charger ? 'mana' : repl ? (repl.stay ? 'battle' : repl.to) : a.to; // stay：ミハイルでバトルゾーンにとどまる
-        if (f.zone === 'hand' && !f.parent && to === 'grave' && a.as !== 'cast') recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 }); // 手札を捨てた
+        if (f.zone === 'hand' && !f.parent && to === 'grave' && a.as !== 'cast') {
+          // 手札を捨てた（相手のターン中に捨てられるとバトルゾーンに出るクリーチャー・生命と霊力の変換の置き換えもここで）
+          f.list.splice(f.idx, 1);
+          const where = handToGrave(s, f.p, c, a.id);
+          recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 });
+          log(`${p.name} が${whose(f.p)}手札の${cn}を${where === 'grave' ? '墓地へ' : where === 'mana' ? '墓地のかわりにマナゾーンへ（生命と霊力の変換）' : '捨てた'}`); return true;
+        }
+        // 神魂の守護者シュノーク・ラー：相手によってマナゾーンのカードが墓地に置かれる時、マナゾーンに戻す（戻さない理由はほぼないので自動）
+        if (f.zone === 'mana' && to === 'grave' && (a.by !== f.p || a.byOpp) && s.players[f.p].battle.some((b) => has(s.infoOf(b.id), /^このクリーチャーがバトルゾーンにある間、相手によって自分のマナゾーンのカードが自分の墓地に置かれるとき、そのカードをマナゾーンに戻してもよい|^このクリーチャーがバトルゾーンにある間、相手によって自分のマナゾーンのカードが自分の墓地に置かれるとき、そのカードを自分のマナゾーンに戻してもよい/))) {
+          log(`${p.name} が${whose(f.p)}マナの${cn}を墓地に置こうとしたが、「神魂の守護者シュノーク・ラー」の効果でマナゾーンに戻した`); return true;
+        }
+        // 生命と霊力の変換：このターン、自分の墓地に置かれるカード（このカード以外）はかわりにタップしてマナゾーンへ
+        if (to === 'grave' && !repl && !charger && !(f.zone === 'battle' && !f.parent) && anyGraveToMana(s, f.p, c.k)) {
+          f.list.splice(f.idx, 1); const x = fresh(c); x.tapped = true; s.players[f.p].mana.push(x);
+          log(`${p.name} が${cn}を墓地のかわりにマナゾーンへ（生命と霊力の変換）`); return true;
+        }
         if (f.zone === 'battle' && !f.parent && to !== 'battle') recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p }); // バトルゾーンを離れた
         if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) offerReplace(s, c, f.p, a.id);
         if (repl && repl.stay) { log(`「${cn}」は「${repl.by}」の効果で墓地に置かれず、バトルゾーンにとどまる`); return true; }
@@ -1777,7 +1912,7 @@
         }
         for (const x of moving) {
           if (to === 'deck') { if (a.pos === 'bottom') dest.deck.push(x); else dest.deck.unshift(x); }
-          else { x.tapped = to === 'mana' && (!!a.tapped || isMulti(s, x.id) || manaEntersTapped(s, f.p)); if (to === 'battle') { x.entered = s.turn; if (x === moving[0] && entersTapped(s, x.id, f.p)) x.tapped = true; } dest[to].push(x); }
+          else { x.tapped = to === 'mana' && (!!a.tapped || !!(repl && repl.tapped) || isMulti(s, x.id) || manaEntersTapped(s, f.p)); if (to === 'battle') { x.entered = s.turn; if (x === moving[0] && entersTapped(s, x.id, f.p)) x.tapped = true; } dest[to].push(x); }
         }
         const from = f.parent ? (f.sub === 'under' ? '進化元' : 'クロスギア') : ZONE_NAME[f.zone];
         const shown = PUBLIC[f.zone] || PUBLIC[to] || f.parent;

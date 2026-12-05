@@ -202,7 +202,7 @@ function serve() {
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
 
     // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
-    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 2, 'DM-15-028': 1, 'DM-14-065': 3, 'DM-04-034': 3, 'DM-01-060': 3, 'DM-04-030': 3, 'DM-08-031': 3, 'DM-07-045': 4, 'DM-06-087': 3, 'DM-12-017': 3, 'DM-13-012': 4, 'DM-08-023': 4 };
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 1, 'DM-07-012': 1, 'DM-15-028': 1, 'DM-14-065': 3, 'DM-04-034': 3, 'DM-01-060': 3, 'DM-04-030': 3, 'DM-08-031': 3, 'DM-07-045': 4, 'DM-06-087': 3, 'DM-12-017': 3, 'DM-13-012': 4, 'DM-08-023': 4 };
     for (const pg of [A, B]) {
       await pg.evaluate((cards) => {
         const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
@@ -333,6 +333,18 @@ function serve() {
       await P2.click('#modal button.btn.primary:has-text("閉じる")');
     }
     await P2.waitForTimeout(300);
+    // 光封樹も出しておく（シールドがブレイクされる時に守るか聞かれる。山札か手札にあれば）
+    let guardReady = false;
+    if (stxReady) {
+      if (await P2.locator('.side.me .hand-zone .bcard:has-text("光封樹")').count()) { await fetchCard(P2, '光封樹', 'battle'); guardReady = true; }
+      else {
+        await menu(P2, '.side.me .pile >> nth=0', '山札をすべて見る');
+        const row = P2.locator('.pile-list .deck-row:has-text("光封樹")');
+        if (await row.count()) { await row.first().click(); await P2.waitForSelector('#bmenu'); await P2.click('#bmenu button:has-text("バトルへ")'); await P2.waitForTimeout(150); guardReady = true; }
+        await P2.click('#modal button.btn.primary:has-text("閉じる")'); await P2.waitForTimeout(300);
+      }
+      while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
+    }
     if (stxReady) {
     await P2.click('button:has-text("ターン終了")'); await P2.waitForTimeout(300);
     if (await P2.isVisible('#modal.on')) { await P2.click('#modal button.btn.primary'); await P2.waitForTimeout(300); }
@@ -342,6 +354,11 @@ function serve() {
     await atkO.click(); await O2.waitForSelector('#bmenu'); await O2.click('#bmenu button:has-text("攻撃する")'); await O2.waitForTimeout(150);
     await O2.locator('.side.opp .shield-zone .bcard').last().click(); await O2.click('.pick-bar button.btn.primary'); await O2.waitForTimeout(500);
     if (await P2.isVisible('.pending-panel button:has-text("ブロックしない")')) { await P2.click('.pending-panel button:has-text("ブロックしない")'); await O2.waitForTimeout(400); }
+    if (guardReady) {
+      await P2.waitForSelector('.pending-panel:has-text("シールドを守れます")');
+      check((await P2.textContent('.pending-panel')).includes('光封樹') && (await O2.textContent('body')).includes('シールドを守るか選んでいます'), '割り込み：シールドがブレイクされる前に、光封樹で守るか聞かれる（相手には待ちの表示）');
+      await P2.click('.pending-panel button:has-text("守らない")'); await O2.waitForTimeout(400);
+    }
     await P2.waitForSelector('.pending-panel button:has-text("使う")'); await P2.click('.pending-panel button:has-text("使う") >> nth=0'); await P2.waitForTimeout(800);
     if (!(await P2.isVisible('#modal .pay-item'))) { await P2.click('.effect-panel button:has-text("実行")'); await P2.waitForTimeout(300); }
     await P2.waitForSelector('#modal .pay-item');

@@ -1022,3 +1022,61 @@ test('チャージャー：唱えた呪文は墓地ではなくマナゾーン�
   s = r.add(r.P, 'move', { k: c.k, to: 'grave', as: 'cast' });
   assert.ok(s.players[r.P].grave.some((x) => x.k === c.k), 'チャージャーでない呪文は墓地へ');
 });
+
+// ---------- 割り込み・置き換え（光封樹・サイレント・マジシャン・ダバ・トーレ など） ----------
+const RPX = ['サイレント・マジシャン', 'トリック・クラッカー', '双光の使徒カリュート', '飛雲の求道者ダバ・トーレ', '光封樹', '剛勇傀儡ガシガシ', 'ボルシャック・ドラゴン', '神魂の守護者シュノーク・ラー', '生命と霊力の変換', '青銅の鎧'];
+const zoneOf = (s, k) => B.find(s, k).zone;
+test('置き換え：サイレント・マジシャンがいれば、自分のSS持ちは破壊される時に手札へ', () => {
+  const r = stRoom(RPX); r.put(r.P, 'サイレント・マジシャン'); const ss = r.put(r.P, 'トリック・クラッカー'), no = r.put(r.P, '青銅の鎧');
+  r.add(r.P, 'move', { k: ss, to: 'grave', as: 'destroy' }); r.add(r.P, 'move', { k: no, to: 'grave', as: 'destroy' });
+  assert.strictEqual(zoneOf(r.S(), ss), 'hand'); assert.strictEqual(zoneOf(r.S(), no), 'grave');
+});
+test('置き換え：双光の使徒カリュートは、もう1体いれば破壊される時に手札へ', () => {
+  const r = stRoom(RPX); const a = r.put(r.P, '双光の使徒カリュート');
+  r.add(r.P, 'move', { k: a, to: 'grave', as: 'destroy' }); assert.strictEqual(zoneOf(r.S(), a), 'grave', '1体だけなら墓地');
+  const b = r.put(r.P, '双光の使徒カリュート'), c = r.put(r.P, '双光の使徒カリュート');
+  r.add(r.P, 'move', { k: b, to: 'grave', as: 'destroy' }); assert.strictEqual(zoneOf(r.S(), b), 'hand'); assert.strictEqual(zoneOf(r.S(), c), 'battle');
+});
+test('置き換え：飛雲の求道者ダバ・トーレは、相手のターン中に捨てられるとバトルゾーンへ（自分のターンなら墓地）', () => {
+  const r = stRoom(RPX);
+  const pick = (u) => [...r.S().players[u].deck, ...r.S().players[u].hand].find((x) => byId[x.id].name === '飛雲の求道者ダバ・トーレ').k;
+  const k = pick(r.O); r.add(r.O, 'move', { k, to: 'hand' });
+  r.add(r.P, 'discard', { k }); assert.strictEqual(zoneOf(r.S(), k), 'battle', '相手（P）のターンに捨てさせられた');
+  const k2 = pick(r.P); r.add(r.P, 'move', { k: k2, to: 'hand' }); r.add(r.P, 'move', { k: k2, to: 'grave' });
+  assert.strictEqual(zoneOf(r.S(), k2), 'grave', '自分のターンに捨てたら墓地');
+});
+test('置き換え：生命と霊力の変換のターンは、自分の墓地に置かれるカードがタップしてマナへ（唱えた呪文自身は墓地）', () => {
+  const r = stRoom(RPX);
+  const sp = [...r.S().players[r.P].deck, ...r.S().players[r.P].hand].find((x) => byId[x.id].name === '生命と霊力の変換').k;
+  r.add(r.P, 'move', { k: sp, to: 'hand' }); r.add(r.P, 'move', { k: sp, to: 'grave', as: 'cast' });
+  r.add(r.P, 'playerFx', { kind: 'anyGraveToMana', target: r.P, until: r.S().turn, srcK: sp });
+  const c = r.put(r.P, '青銅の鎧'); r.add(r.P, 'move', { k: c, to: 'grave', as: 'destroy' });
+  const h = r.S().players[r.P].hand[0].k; r.add(r.P, 'move', { k: h, to: 'grave' });
+  const s = r.S(); assert.strictEqual(zoneOf(s, sp), 'grave');
+  for (const k of [c, h]) { assert.strictEqual(zoneOf(s, k), 'mana'); assert.ok(B.find(s, k).card.tapped); }
+});
+test('置き換え：神魂の守護者シュノーク・ラーがいれば、相手にマナを墓地に置かれてもマナに残る', () => {
+  const r = stRoom(RPX); r.put(r.O, '神魂の守護者シュノーク・ラー');
+  const m = r.S().players[r.O].hand[0].k; r.add(r.O, 'move', { k: m, to: 'mana' });
+  r.add(r.P, 'move', { k: m, to: 'grave' }); assert.strictEqual(zoneOf(r.S(), m), 'mana');
+  r.add(r.O, 'move', { k: m, to: 'grave', byOpp: true }); assert.strictEqual(zoneOf(r.S(), m), 'mana', '相手の効果で自分が選んで置く時も');
+  r.add(r.O, 'move', { k: m, to: 'grave' }); assert.strictEqual(zoneOf(r.S(), m), 'grave', '自分で置くなら墓地');
+});
+test('割り込み：光封樹がいれば、シールドがブレイクされる時にかわりに破壊して守れる', () => {
+  const r = stRoom(RPX); const atk = r.put(r.P, 'ボルシャック・ドラゴン'); const tree = r.put(r.O, '光封樹');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  const sh = r.S().players[r.O].shield.map((x) => x.k);
+  let s = r.add(r.P, 'attack', { k: atk, target: 'player', breaks: sh.slice(0, 2) });
+  assert.strictEqual(s.pending && s.pending.stage, 'guard', 'ブレイクの前に守るか選ぶ段階');
+  s = r.add(r.O, 'guard', { uses: [{ by: tree, type: 'destroySelf', shield: sh[0] }] });
+  assert.strictEqual(zoneOf(s, tree), 'grave'); assert.strictEqual(zoneOf(s, sh[0]), 'shield', '守ったシールドは残る');
+  assert.strictEqual(zoneOf(s, sh[1]), 'hand', 'もう1枚はブレイクされる');
+});
+test('置き換え：剛勇傀儡ガシガシがバトルに負ける時、バトルした2体を持ち主のマナへ', () => {
+  const r = stRoom(RPX); const atk = r.put(r.P, 'ボルシャック・ドラゴン'); const g = r.put(r.O, '剛勇傀儡ガシガシ');
+  r.add(r.P, 'end'); r.add(r.O, 'tap', { k: g, v: true }); r.add(r.O, 'end');
+  let s = r.add(r.P, 'attack', { k: atk, target: g });
+  assert.strictEqual(s.pending.stage, 'resolve');
+  s = r.add(r.P, 'resolve', { destroy: [g] });
+  assert.strictEqual(zoneOf(s, g), 'mana'); assert.strictEqual(zoneOf(s, atk), 'mana');
+});

@@ -1519,6 +1519,35 @@
           h('div.row', { style: 'gap:6px;margin:6px 0' }, dp.shield.map((x, i) => h('button.shield-pick', { class: d.ks.includes(x.k) ? 'on' : '', onclick: () => { d.ks = d.ks.includes(x.k) ? d.ks.filter((k) => k !== x.k) : [...d.ks, x.k]; render(); } }, i + 1))),
           h('button.btn.primary', { disabled: !d.ks.length, onclick: () => { bt.breakDraft = null; send({ t: 'resolve', breaks: d.ks }); } }, `${d.ks.length}枚ブレイクする`)];
       }
+    } else if (pd.stage === 'guard') {
+      // シールドがブレイクされる時の「かわりに」（光封樹・光器ナスターシャ・聖天使グライス・メジキューラ）
+      if (me === pd.def) {
+        const dp = s.players[me], opts = R.guardOptions(s, me);
+        const d = bt.guardDraft && bt.guardDraft.key === pd.k + ':' + pd.guard.ks.join(',') ? bt.guardDraft : (bt.guardDraft = { key: pd.k + ':' + pd.guard.ks.join(','), uses: [] });
+        const free = () => pd.guard.ks.filter((k) => !d.uses.some((u) => u.shield === k));
+        const posOf = (k) => dp.shield.findIndex((x) => x.k === k) + 1;
+        const use = async (o) => {
+          const sh = free()[0]; if (!sh) return;
+          const u = { by: o.by, type: o.type, shield: sh };
+          if (o.type === 'discard2') {
+            const used = d.uses.flatMap((x) => x.cost || []);
+            const cs = dp.hand.filter((x) => !used.includes(x.k)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+            if (cs.length < 2) { toast('捨てる手札が2枚ありません'); return; }
+            const ks = await askPick('捨てる手札を2枚選んでください（シールドを1枚守る）', cs, 2, 2); if (!ks) return;
+            u.cost = ks;
+          }
+          d.uses.push(u); render();
+        };
+        body = [h('div', null, `シールドが${pd.guard.ks.length}枚ブレイクされます。かわりの処理でシールドを守れます（1つで1枚）。`),
+          h('div.trigger-list', null, opts.map((o) => {
+            const used = o.type !== 'discard2' && d.uses.some((u) => u.by === o.by);
+            return h('div.deck-row', null, h('span', { style: 'flex:1' }, o.label), used ? h('span.note', null, '使う') : h('button.btn', { disabled: !free().length, onclick: () => use(o) }, '使う'));
+          })),
+          d.uses.length ? h('div.note', null, `守るシールド：${d.uses.map((u) => posOf(u.shield) + '番目').join('・')}`) : null,
+          h('div.row', { style: 'gap:6px;margin-top:6px' },
+            d.uses.length ? h('button.btn', { onclick: () => { d.uses = []; render(); } }, '選び直す') : null,
+            h('button.btn.primary', { onclick: () => { bt.guardDraft = null; send({ t: 'guard', uses: d.uses.map((u) => (u.cost ? u : { by: u.by, type: u.type, shield: u.shield })) }); } }, d.uses.length ? `${d.uses.length}枚守って進む` : '守らない'))];
+      } else body = [h('div', null, `${s.players[pd.def].name} がシールドを守るか選んでいます…`)];
     } else if (pd.stage === 'trigger') {
       if (me === pd.def) {
         body = [h('div', null, 'ブレイクされたシールドに S・トリガーがあります。使いますか？'),
@@ -1721,6 +1750,7 @@
     }
     // ブルー・メルキス：ブレイクしたシールドのS・トリガー呪文を、攻撃した側が唱える
     for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'stealCast' && ev.by === bt.net.uid) addHint(ev.id, 'spell', ev.by, ev.k);
+    for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'after' && ev.uid === bt.net.uid) queueSpecial(ev.id, ev.k, ev.text, {}); // 置き換えの「その後」
     // 山札から出たクリーチャー（転生プログラム）の「バトルゾーンに出た時」
     for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'enter') { addHint(idOf(ev.k), 'enter', ev.uid, ev.k); otherEnterHints(ev.k); }
     // バトルゾーンを離れた時
@@ -2013,7 +2043,7 @@
     ].filter(([, el]) => el);
     if (!parts.length) { bt.dockSig = null; return null; }
     // 自分が操作するものがあるか（相手の操作を待っているだけなら、小さくしたまま出す）
-    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger') && pd.def === me) || ((pd.stage === 'resolve' || pd.stage === 'attackFx') && pd.by === me)))
+    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger' || pd.stage === 'guard') && pd.def === me) || ((pd.stage === 'resolve' || pd.stage === 'attackFx') && pd.by === me)))
       || (bt.effQueue || []).length > 0 || (bt.hints || []).length > 0 || !!(s.ssPending && s.ssPending.uid === me);
     const sig = JSON.stringify([pd && [pd.stage, pd.k, pd.blocker, (pd.broken || []).length], (bt.effQueue || []).map((x) => x.id + ':' + x.step), (bt.hints || []).map((x) => x.id), s.ssPending && s.ssPending.uid, myTurnToAct]);
     if (sig !== bt.dockSig) { bt.dockSig = sig; bt.dockMin = !myTurnToAct; }
@@ -2288,7 +2318,7 @@
     return { mine, asks };
   }
   const ASK_ZONE = { discard: 'hand', destroy: 'battle', toGrave: 'battle', toMana: 'battle', bounce: 'battle', manaToGrave: 'mana', manaToHand: 'mana', shieldToGrave: 'shield', putFromHand: 'hand', keepMana: 'mana' };
-  const ASK_DO = { discard: (k) => mv(k, 'grave'), destroy: (k) => mv(k, 'grave', { as: 'destroy' }), toGrave: (k) => mv(k, 'grave'), toMana: (k) => mv(k, 'mana'), bounce: (k) => mv(k, 'hand'), manaToGrave: (k) => mv(k, 'grave'), manaToHand: (k) => mv(k, 'hand'), shieldToGrave: (k) => mv(k, 'grave'), putFromHand: (k) => mv(k, 'battle') };
+  const ASK_DO = { discard: (k) => mv(k, 'grave'), destroy: (k) => mv(k, 'grave', { as: 'destroy' }), toGrave: (k) => mv(k, 'grave'), toMana: (k) => mv(k, 'mana'), bounce: (k) => mv(k, 'hand'), manaToGrave: (k) => mv(k, 'grave', { byOpp: true }), manaToHand: (k) => mv(k, 'hand'), shieldToGrave: (k) => mv(k, 'grave'), putFromHand: (k) => mv(k, 'battle') };
   /** 自分のカードから、条件に合う候補 */
   function askCands(uid, kind, f = {}) {
     const z = ASK_ZONE[kind];
@@ -2341,8 +2371,16 @@
       if (x.kind === 'keepMana') {
         const keep = cs.length <= n ? cs.map((c) => c.k) : await askPick(`${who}：${x.text}（残す${n}枚を選ぶ）`, cs, n, n);
         if (!keep) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; }
-        for (const c of cs.filter((y) => !keep.includes(y.k))) { mv(c.k, 'grave'); await sleep(50); }
+        for (const c of cs.filter((y) => !keep.includes(y.k))) { mv(c.k, 'grave', { byOpp: true }); await sleep(50); }
         done.add(x.id); send({ t: 'answerAsk', sid: x.id, n: keep.length }); return;
+      }
+      // 円舞の使徒ラストル：相手のターン中に手札を捨てる時、かわりにこのクリーチャーを破壊すれば捨てなくてよい
+      if (x.kind === 'discard' && s.active !== me) {
+        const ra = s.players[me].battle.find((b) => card(b.id).text.some((t) => /^相手のターン中、自分の手札を捨てる時、その手札のかわりにこのクリーチャーを破壊すれば1枚も捨てなくてよい/.test(t)));
+        if (ra && await askChoice(`${who}：手札を${n}枚捨てます。かわりに「${card(ra.id).name}」を破壊して、1枚も捨てないようにしますか？`, [['no', '手札を捨てる'], ['yes', `「${card(ra.id).name}」を破壊する`, true]]) === 'yes') {
+          mv(ra.k, 'grave', { as: 'destroy' }); await sleep(60);
+          done.add(x.id); send({ t: 'answerAsk', sid: x.id, n: 0 }); send({ t: 'chat', text: `「${card(ra.id).name}」を破壊したので、手札を捨てない` }); return;
+        }
       }
       const min = x.f.upTo ? 0 : n;
       const ks = !x.f.upTo && cs.length <= n && x.kind !== 'discard' ? cs.map((c) => c.k) : await askPick(`${who}：${x.text}（${x.f.upTo ? `${n}枚まで。選ばなくてもよい` : `${n}枚`}）`, cs, min, n);
@@ -2601,6 +2639,13 @@
       const ks = await askPick('出してクロスするクロスギアを選んでください（しなくてもよい）', cs, 0, 1); if (!ks) return false; if (!ks.length) return;
       mv(ks[0], 'battle'); await sleep(150);
       if (src.k) send({ t: 'cross', k: ks[0], onto: src.k }); }],
+    [/^種族にドラゴンとあるクリーチャーを1体、自分のマナゾーンから手札に戻す$/, 'マナゾーンのドラゴンのクリーチャーを1体、手札に戻す', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].mana.filter((x) => R.isCreature(card(x.id)) && card(x.id).races.some((r) => r.includes('ドラゴン'))).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
+      if (!cs.length) { toast('マナゾーンにドラゴンのクリーチャーがいません'); return; }
+      const ks = await askPick('手札に戻すドラゴンのクリーチャーを1体選んでください', cs, 1, 1); if (!ks) return false;
+      mv(ks[0], 'hand'); }],
+    [/^このターン、このカード以外のカードが自分の墓地に置かれる時、そのカードを墓地に置くかわりにタップして自分のマナゾーンに置く/, 'このターン、このカード以外で自分の墓地に置かれるカードは、かわりにタップしてマナゾーンへ', (src) => {
+      send({ t: 'playerFx', kind: 'anyGraveToMana', target: bt.net.uid, until: bt.state.turn, ...srcOf(src), ...(src.k ? { srcK: src.k } : {}) }); }],
     [/^S・トリガーX$/, 'S・トリガーX：自分のクリーチャー1体にクロス', async (src) => {
       const me = bt.net.uid, f = src.k && DMBattle.find(bt.state, src.k);
       if (!f || f.zone !== 'battle' || f.parent) return;
@@ -3623,6 +3668,7 @@
     let t = null;
     if (pd && pd.stage === 'attackFx' && pd.by !== me) t = `${s.players[pd.by].name} が攻撃する時の効果を処理しています…`;
     else if (pd && pd.stage === 'block' && pd.def !== me) t = `${s.players[pd.def].name} がブロックするか選んでいます…`;
+    else if (pd && pd.stage === 'guard' && pd.def !== me) t = `${s.players[pd.def].name} がシールドを守るか選んでいます…`;
     else if (pd && pd.stage === 'trigger' && pd.def !== me) t = `${s.players[pd.def].name} が S・トリガーを使うか選んでいます…`;
     else if (pd && pd.stage === 'resolve' && pd.by !== me) t = `${s.players[pd.by].name} がブレイクするシールドを選んでいます…`;
     else if (s.ssPending && s.ssPending.uid && s.ssPending.uid !== me) t = '相手がサイレントスキルを使うか選んでいます…';
