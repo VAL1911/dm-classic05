@@ -186,9 +186,10 @@ function serve() {
     check(slot >= 1 || !need, 'ブレイクしたシールドは、砕け終わるまで場所を空けておく（残りがすぐ並び直さない）');
     check(await mvN(P, 'atk') >= 1 && await mvN(O, 'atk') >= 1 && await mvN(O, 'aim') >= need && await mvN(O, 'crack') >= need && !(await mvN(P, 'dash')), '攻撃が当たると、対象の縁が光り、攻撃したカードがタップして前後し、シールドが砕ける（対象へ飛ぶ動きはない）');
     // 1手戻す・投了・再戦
-    check(!(await P.isVisible('button:has-text("ドロー")')), 'ドロー・1手戻すは「手動操作」の欄にしまってある');
+    check(!(await P.isVisible('button:has-text("1手戻す")')), '1手戻すは「手動操作」の欄にしまってある');
+    await menu(P, '.side.me .pile >> nth=0', '1枚ドロー'); await P.waitForTimeout(200);
     await P.click('.manual-toggle'); await P.waitForTimeout(100);
-    await P.click('button:has-text("ドロー")'); await P.waitForTimeout(200);
+    check(!(await P.isVisible('.manual-box button:has-text("ドロー")')) && await P.isVisible('.manual-switch:has-text("手動モード")'), '「手動操作」の欄にドローはなく、手動モードの切り替えがある');
     const hand = await P.textContent('.side.me .hand-zone .zone-label');
     await P.click('button:has-text("1手戻す")'); await P.waitForTimeout(200);
     check(await P.textContent('.side.me .hand-zone .zone-label') !== hand, '1手戻すでドローを取り消せる');
@@ -231,6 +232,12 @@ function serve() {
     // 手札にあればコストを支払わずに召喚、なければ山札から出す
     const putOut = async (nm) => { await fetchCard(P2, nm, 'battle'); await P2.waitForTimeout(100); };
     await putOut('予言者ジェス');
+    // カード詳細：キーワード能力を押すと説明が出る
+    await P2.click('.side.me .battle-zone .bcard:has-text("予言者ジェス")'); await P2.waitForTimeout(150); await P2.keyboard.press('Escape'); await P2.mouse.click(5, 5);
+    if (await P2.isVisible('.cd-text .kw-link:has-text("ブロッカー")')) {
+      await P2.click('.cd-text .kw-link:has-text("ブロッカー")'); await P2.waitForTimeout(100);
+      check((await P2.textContent('.kw-help')).includes('かわりに攻撃を受けられる'), 'カード詳細でキーワード能力（ブロッカー）を押すと、その説明が出る');
+    } else check(false, 'カード詳細のキーワード能力が押せる形で出ている');
     await putOut('独神兵ローンスピナー');
     while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
     await putOut('スリーアイズ・ドラゴンフライ');

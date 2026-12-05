@@ -551,3 +551,8 @@ body.duel .app > p.note{display:none}
 .bcard .morph-on{font-size:10px;padding:0 4px;border-radius:4px;background:#5b3a8c;color:#f0e0ff}
 /* 手動操作の切り替え */
 .manual-switch{display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;padding:2px 0}
+/* キーワード能力の説明 */
+.cd-text .kw-link{all:unset;cursor:pointer;color:var(--accent,#f2b544);border-bottom:1px dotted currentColor}
+.cd-text .kw-link:hover,.cd-text .kw-link.on{color:#fff;background:rgba(242,181,68,.25);border-radius:3px}
+.kw-help{margin:8px 0;padding:8px 10px;border-left:3px solid var(--accent,#f2b544);background:rgba(242,181,68,.08);border-radius:4px;font-size:12px;line-height:1.6}
+.kw-help b{display:block;margin-bottom:2px}

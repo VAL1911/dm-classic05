@@ -1194,7 +1194,7 @@
     e.stopPropagation();
     // 手動操作がオフで消えた項目のあとに残る区切り線を整理し、何も残らなければメニューを出さない
     items = items.filter(Boolean).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
-    if (!items.some((it) => it !== '-')) { if (!manualOn() && !title) toast('手動操作はオフです（「ターン終了」の下の「手動操作」で切り替えられます）'); return; }
+    if (!items.some((it) => it !== '-')) { if (!manualOn() && !title) toast('手動モードがオフです（「ターン終了」の下の「手動操作」で切り替えられます）'); return; }
     closeMenu();
     const m = h('div.menu', { id: 'bmenu', onclick: (ev) => ev.stopPropagation() },
       title ? h('div.menu-title', null, title) : null,
@@ -4011,11 +4011,60 @@
     if (f.card.gears && f.card.gears.length) parts.push('クロス中：' + f.card.gears.map((g) => card(g.id).name).join('・'));
     return parts.join('・');
   }
+  // ---------- キーワード能力の説明（右の欄のカード詳細で、キーワードを押すと出す） ----------
+  const KW_CIVS = '(?:(?:光|水|闇|火|自然)・?)';
+  const KW_HELP = [
+    [/^S・トリガーX$/, 'S・トリガーX', 'クロスギアの能力。シールドからブレイクされて手札に加わる時、コストを支払わずにすぐジェネレートし、自分のクリーチャー1体にクロスできる（自分のクリーチャーがいればクロスまで行う）。'],
+    [/^S・トリガー$/, 'S・トリガー', 'このカードがシールドからブレイクされて手札に加わる時、コストを支払わずにすぐ使える（クリーチャーなら召喚、呪文なら唱える）。'],
+    [/^W・ブレイカー$/, 'W・ブレイカー', 'シールドを攻撃した時、シールドを2枚ブレイクする。'],
+    [/^T・ブレイカー$/, 'T・ブレイカー', 'シールドを攻撃した時、シールドを3枚ブレイクする。'],
+    [/^クルー・ブレイカー$/, 'クルー・ブレイカー', 'シールドを攻撃した時、「：」の後に書かれたもの（種族など）が自分のバトルゾーンに他にいる数だけ、ブレイクするシールドが増える。'],
+    [new RegExp('^' + KW_CIVS + '+ブロッカー$|^ドラゴン・ブロッカー$'), '文明・種族つきのブロッカー', '書かれた文明（または種族）のクリーチャーの攻撃だけをブロックできるブロッカー。'],
+    [/^ブロッカー$/, 'ブロッカー', '相手のクリーチャーが攻撃してきた時、このクリーチャーをタップして、かわりに攻撃を受けられる（ブロック）。ブロックすると、攻撃してきたクリーチャーとバトルする。'],
+    [/^スピードアタッカー$/, 'スピードアタッカー', 'バトルゾーンに出たターンでも攻撃できる（召喚酔いしない）。'],
+    [/^パワーアタッカー/, 'パワーアタッカー', '攻撃している間だけ、パワーが「+」の後の数だけ大きくなる。'],
+    [new RegExp('^' + KW_CIVS + '+スレイヤー$'), '文明つきのスレイヤー', '書かれた文明のクリーチャーとバトルした時、バトルの後で相手のクリーチャーを破壊する。'],
+    [/^スレイヤー$/, 'スレイヤー', 'このクリーチャーがバトルした時、勝ち負けに関係なく、バトルの後で相手のクリーチャーを破壊する。'],
+    [/^(?:光|水|闇|火|自然)ステルス$/, 'ステルス', '相手のマナゾーンに書かれた文明のカードが1枚でもあれば、このクリーチャーはブロックされない。'],
+    [/^セイバー$/, 'セイバー', '「：」の後に書かれたもの（種族など）を持つ自分のクリーチャーが破壊される時、かわりにこのクリーチャーを破壊してもよい。'],
+    [/^G・ゼロ$/, 'G・ゼロ', '書かれた条件を満たしていれば、コストを支払わずに召喚できる。'],
+    [/^シンパシー$/, 'シンパシー', '「：」の後に書かれたもの（種族など）が自分のバトルゾーンにいる数だけ、このクリーチャーを召喚するコストが少なくなる。ただし、コストは1より少なくはならない。'],
+    [/^チャージャー$/, 'チャージャー', 'この呪文を唱えた後、墓地に置くかわりにマナゾーンに置く。'],
+    [/^(?:サイレントスキル|SS)$/, 'サイレントスキル（SS）', '自分のターンのはじめに、タップされているこのクリーチャーをアンタップしないことにすると、かわりに「SS−」の能力を使える（タップしたまま）。'],
+    [/^TT$/, 'タップ・トリガー（TT）', '攻撃するかわりに、このクリーチャーをタップして「TT−」の能力を使える。召喚酔いの間は使えない。'],
+    [/^(?:サバイバー|SV)$/, 'サバイバー（SV）', 'サバイバーは、自分のバトルゾーンにいる他のサバイバーの「SV−」の能力もすべて持つ。'],
+    [/^(?:ウェーブストライカー|WS)$/, 'ウェーブストライカー（WS）', '自分のバトルゾーンにウェーブストライカーが3体以上（このクリーチャーも数える）いる時、「WS−」の能力が働く。'],
+    [/^(?:メタモーフ|MM)$/, 'メタモーフ（MM）', '自分のマナゾーンにカードが7枚以上ある時、「MM−」の能力が働く。'],
+    [/^(?:アクセル|AC)$/, 'アクセル（AC）', 'このクリーチャーにクロスギアがクロスされている時、「AC−」の能力が働く。'],
+    [/^(?:ターボラッシュ|TR)$/, 'ターボラッシュ（TR）', 'このターンに自分の他のクリーチャーがシールドをブレイクしていれば、このターンの間「TR−」の能力が働く。'],
+    [/^進化V?$/, '進化', '「進化−」に書かれたクリーチャーの上に重ねて出す（下のカードは進化元になる）。進化クリーチャーは出たターンでも攻撃できる。'],
+  ];
+  const KW_SCAN = new RegExp('(S・トリガーX|S・トリガー|W・ブレイカー|T・ブレイカー|クルー・ブレイカー|' + KW_CIVS + '*(?:ドラゴン・)?ブロッカー|スピードアタッカー|パワーアタッカー(?:\\+\\d+)?|' + KW_CIVS + '*スレイヤー|(?:光|水|闇|火|自然)ステルス|セイバー|G・ゼロ|シンパシー|チャージャー|サイレントスキル|ウェーブストライカー|メタモーフ|アクセル|ターボラッシュ|サバイバー|^(?:SS|TT|SV|WS|MM|AC|TR)(?=[−－―-])|^進化V?(?=[−－―：:-]))', 'g');
+  const kwHelpOf = (w) => KW_HELP.find(([re]) => re.test(w));
+  /** 能力の文の中のキーワード能力を、押すと説明が出るボタンにする（《カード名》の中は対象外） */
+  function kwText(t, cid) {
+    const out = [];
+    for (const seg of t.split(/(《[^》]*》)/)) {
+      if (/^《/.test(seg)) { out.push(seg); continue; }
+      let last = 0;
+      for (const m of seg.matchAll(KW_SCAN)) {
+        const hp = kwHelpOf(m[0]); if (!hp) continue;
+        out.push(seg.slice(last, m.index));
+        const on = bt.kwHelp && bt.kwHelp.cid === cid && bt.kwHelp.w === m[0];
+        out.push(h('button.kw-link', { class: on ? 'on' : '', title: 'キーワード能力の説明を表示', onclick: (e) => { e.stopPropagation(); bt.kwHelp = on ? null : { cid, w: m[0] }; render(); } }, m[0]));
+        last = m.index + m[0].length;
+      }
+      out.push(seg.slice(last));
+    }
+    return out;
+  }
   function cardDetail(x, where) {
+    const open = bt.kwHelp && bt.kwHelp.cid === x.id ? kwHelpOf(bt.kwHelp.w) : null;
     return h('div.cd', { style: civStyle(x) },
       h('div.cd-head', null, h('span.cost', null, x.cost), h('div', null, h('b', null, x.name), x.ruby ? h('div.cd-ruby', null, x.ruby) : null)),
       h('div.cd-chips', null, [x.civ.join('/'), x.type, ...(x.races || []), x.power ? 'パワー ' + x.power : null].filter(Boolean).map((t) => h('span.chip', null, t))),
-      h('div.cd-text', null, x.text.length ? x.text.map((t) => h('p', null, t)) : h('p.note', null, '（能力なし）')),
+      h('div.cd-text', null, x.text.length ? x.text.map((t) => h('p', null, kwText(t, x.id))) : h('p.note', null, '（能力なし）')),
+      open ? h('div.kw-help', null, h('b', null, open[1]), h('div', null, open[2])) : null,
       where ? h('div.note.cd-where', null, where) : null);
   }
   /** 対戦中の右の欄：上＝カード詳細／直前の発動のタブ、下＝ログとチャット */
@@ -4142,14 +4191,13 @@
         onclick: () => endTurnFlow('extraTurn', () => askConfirm(`このターンを終えて、EXターン（追加ターン）を始めます。\n自分のカードをすべてアンタップして1枚ドローします（「${s.exReady.name}」）。`, 'EXターン開始')),
         title: `「${s.exReady.name}」の効果で、このターンの後に自分のターンを追加します`,
       }, 'EXターン開始') : null,
-      // ドロー・全アンタップ・1手戻すは、押し間違えないよう「手動操作」の欄にしまう（投了は ☰ メニュー）
+      // 手動モードの切り替え・全アンタップ・1手戻すは、押し間違えないよう「手動操作」の欄にしまう（投了は ☰ メニュー）
       h('div.manual-box', null,
-        h('button.manual-toggle', { onclick: () => { bt.manualOpen = !bt.manualOpen; render(); }, 'aria-expanded': bt.manualOpen ? 'true' : 'false' }, (bt.manualOpen ? '▾' : '▸') + ' 手動操作' + (manualOn() ? '（オン）' : '')),
+        h('button.manual-toggle', { onclick: () => { bt.manualOpen = !bt.manualOpen; render(); }, 'aria-expanded': bt.manualOpen ? 'true' : 'false' }, (bt.manualOpen ? '▾' : '▸') + ' 手動操作' + (manualOn() ? '（手動モード）' : '')),
         bt.manualOpen ? [
-          h('label.manual-switch', { title: 'カードを好きな場所へ動かす・タップ／アンタップ・山札や手札の操作などを、カードのメニューに出します（この端末だけ）' },
-            h('input', { type: 'checkbox', checked: manualOn(), onchange: (ev) => { localStorage.setItem('dm-manual-ops', ev.target.checked ? 'on' : 'off'); toast(ev.target.checked ? 'カードのメニューに手動操作を出します' : '手動操作を隠しました'); render(); } }),
-            ' カードのメニューに手動操作を出す'),
-          h('button.btn', { onclick: () => send({ t: 'draw', n: 1 }), disabled: !!s.winner }, 'ドロー'),
+          h('label.manual-switch', { title: '手動モード：カードのメニューに、カードを好きな場所へ動かす・タップ／アンタップ・一時効果・山札や手札の操作などを出します。\n効果は自動で処理されるので、普段はオフのままで大丈夫です。効果がうまく動かないなど、困った時に使ってください（この端末だけの設定）' },
+            h('input', { type: 'checkbox', checked: manualOn(), onchange: (ev) => { localStorage.setItem('dm-manual-ops', ev.target.checked ? 'on' : 'off'); toast(ev.target.checked ? '手動モード：カードのメニューに手動操作を出します' : '手動モードをオフにしました'); render(); } }),
+            ' 手動モード'),
           h('button.btn', { onclick: () => send({ t: 'untapAll' }), disabled: !!s.winner }, '全アンタップ'),
           h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
         ] : null)) : null;
