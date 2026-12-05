@@ -4660,6 +4660,8 @@ body.duel .app > p.note{display:none}
     if (a.t === 'move' && a.as === 'cast') addHint(idOf(a.k), 'spell', a.by, a.k);
     else if ((a.t === 'move' && a.to === 'battle') || a.t === 'evolve') { addHint(idOf(a.k), 'enter', ownerOf(a.k), a.k); otherEnterHints(a.k); }
     if (a.t === 'trigger' && a.use) { const id = idOf(a.k); if (id) { addHint(id, card(id).type === '呪文' ? 'spell' : 'enter', a.by, a.k); if (card(id).type !== '呪文') otherEnterHints(a.k); } }
+    // S・トリガーX：ジェネレートしたクロスギアを、自分のクリーチャーがいれば1体にクロスする（公式Q&Aではクリーチャーがいるならクロスは強制）
+    if (a.t === 'trigger' && a.use && a.by === bt.net.uid) { const id = idOf(a.k); if (id && card(id).type === 'クロスギア' && card(id).text.some((t) => /^S・トリガーX/.test(t))) queueSpecial(id, a.k, 'S・トリガーX', {}); }
     if (a.t === 'attack') {
       bt.lastAttack = { k: a.k, by: a.by, target: a.target };
       const hintsBefore = (bt.hints || []).map((x) => x.id).join();
@@ -5588,6 +5590,13 @@ body.duel .app > p.note{display:none}
       const ks = await askPick('出してクロスするクロスギアを選んでください（しなくてもよい）', cs, 0, 1); if (!ks) return false; if (!ks.length) return;
       mv(ks[0], 'battle'); await sleep(150);
       if (src.k) send({ t: 'cross', k: ks[0], onto: src.k }); }],
+    [/^S・トリガーX$/, 'S・トリガーX：自分のクリーチャー1体にクロス', async (src) => {
+      const me = bt.net.uid, f = src.k && DMBattle.find(bt.state, src.k);
+      if (!f || f.zone !== 'battle' || f.parent) return;
+      if (!bt.state.players[me].battle.some((c) => R.isCreature(card(c.id)))) { toast('自分のクリーチャーがいないので、ジェネレートだけで終わります'); return; }
+      const ks = await pickCreatures(`「${card(f.card.id).name}」をクロスするクリーチャーを選んでください（S・トリガーX）`, (c, u) => u === me, 1, 1);
+      if (!ks) return false;
+      if (ks.length) send({ t: 'cross', k: src.k, onto: ks[0] }); }],
     // ---- 一部だけ自動だったもの ----
     [/^このクリーチャーがバトルゾーンに出たとき、自分の手札を山札に戻してシャッフルし、その枚数と同じ枚数のカードを引く/, '手札を山札に戻してシャッフルし、同じ枚数引く', async () => {
       const hand = bt.state.players[bt.net.uid].hand.slice();

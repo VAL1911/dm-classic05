@@ -202,7 +202,7 @@ function serve() {
     check(await P.evaluate((c) => localStorage.getItem('dm-room/' + c) === null, code), '部屋を閉じると記録が消える');
 
     // ---- 攻撃する時の効果（スリーアイズ・ドラゴンフライ）：ブロックの前に処理する ----
-    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 3, 'DM-14-065': 3, 'DM-04-034': 3, 'DM-01-060': 3, 'DM-04-030': 3, 'DM-08-031': 3, 'DM-07-045': 4, 'DM-06-087': 3, 'DM-12-017': 3, 'DM-13-012': 4, 'DM-08-023': 4 };
+    const FX_DECK = { 'DM-04-039': 4, 'DM-01-116': 2, 'DM-15-028': 1, 'DM-14-065': 3, 'DM-04-034': 3, 'DM-01-060': 3, 'DM-04-030': 3, 'DM-08-031': 3, 'DM-07-045': 4, 'DM-06-087': 3, 'DM-12-017': 3, 'DM-13-012': 4, 'DM-08-023': 4 };
     for (const pg of [A, B]) {
       await pg.evaluate((cards) => {
         const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1'));
@@ -320,6 +320,36 @@ function serve() {
     while (await O2.isVisible('#modal.on')) { const b = O2.locator('#modal button:has-text("使わない"), #modal button:has-text("やめる")'); if (!(await b.count())) break; await b.first().click(); await O2.waitForTimeout(200); }
     await P2.waitForTimeout(600);
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '相手が選んだ後も2人の盤面が一致');
+    // ---- S・トリガーX（クイック・ディフェンス）：ブレイクされたら、ジェネレートして自分のクリーチャー1体にクロスする ----
+    while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
+    // クイック・ディフェンスを自分のシールドの最後に置く（山札か手札から。山札はシャッフルされているので場所はその時しだい）
+    let stxReady = true;
+    if (await P2.locator('.side.me .hand-zone .bcard:has-text("クイック・ディフェンス")').count()) {
+      await menu(P2, '.side.me .hand-zone .bcard:has-text("クイック・ディフェンス") >> nth=0', 'シールドに加える');
+    } else {
+      await menu(P2, '.side.me .pile >> nth=0', '山札をすべて見る');
+      const row = P2.locator('.pile-list .deck-row:has-text("クイック・ディフェンス")');
+      if (await row.count()) { await row.first().click(); await P2.waitForSelector('#bmenu'); await P2.click('#bmenu button:has-text("シールドへ")'); await P2.waitForTimeout(150); } else stxReady = false;
+      await P2.click('#modal button.btn.primary:has-text("閉じる")');
+    }
+    await P2.waitForTimeout(300);
+    if (stxReady) {
+    await P2.click('button:has-text("ターン終了")'); await P2.waitForTimeout(300);
+    if (await P2.isVisible('#modal.on')) { await P2.click('#modal button.btn.primary'); await P2.waitForTimeout(300); }
+    while (await O2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await O2.click('.effect-panel button:has-text("この効果を使わない")'); await O2.waitForTimeout(150); }
+    // 攻撃できるクリーチャー（アステリアは相手プレイヤーを攻撃できない）。前のターンにガミラタールの効果で出したものを使う
+    const atkO = O2.locator('.side.me .battle-zone .bcard:not(.tapped):not(:has-text("アステリア"))').first();
+    await atkO.click(); await O2.waitForSelector('#bmenu'); await O2.click('#bmenu button:has-text("攻撃する")'); await O2.waitForTimeout(150);
+    await O2.locator('.side.opp .shield-zone .bcard').last().click(); await O2.click('.pick-bar button.btn.primary'); await O2.waitForTimeout(500);
+    if (await P2.isVisible('.pending-panel button:has-text("ブロックしない")')) { await P2.click('.pending-panel button:has-text("ブロックしない")'); await O2.waitForTimeout(400); }
+    await P2.waitForSelector('.pending-panel button:has-text("使う")'); await P2.click('.pending-panel button:has-text("使う") >> nth=0'); await P2.waitForTimeout(800);
+    if (!(await P2.isVisible('#modal .pay-item'))) { await P2.click('.effect-panel button:has-text("実行")'); await P2.waitForTimeout(300); }
+    await P2.waitForSelector('#modal .pay-item');
+    check((await P2.textContent('#modal')).includes('S・トリガーX'), 'S・トリガーX：ジェネレートした後、クロスする自分のクリーチャーを選ぶ画面が出る');
+    await P2.click('#modal .pay-item >> nth=0'); await P2.click('#modal button:has-text("決定")'); await P2.waitForTimeout(600);
+    check(await P2.locator('.side.me .battle-zone .xgroup[title*="クイック・ディフェンス"]').count() === 1, 'S・トリガーX：ジェネレートしたクロスギアが、選んだクリーチャーにクロスされる');
+    check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'S・トリガーXの後も2人の盤面が一致');
+    } else console.log('（S・トリガーXの確認は、クイック・ディフェンスが最初からシールドかマナにあったので省略）');
   } catch (e) {
     console.error(e); failures++;
     if (process.env.FAILSHOT) for (const [i, pg] of ctx.pages().entries()) await pg.screenshot({ path: `${process.env.FAILSHOT}-${i}.png` }).catch(() => {});
