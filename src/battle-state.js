@@ -1135,6 +1135,16 @@
     if (r && r.shuffle) owner.deck = shuffled(owner.deck, (s.seed ^ strHash(String(seedId) + c.k)) >>> 0);
     return r ? `（「${r.by}」の効果で墓地に置くかわりに${{ hand: '手札に戻した', mana: 'マナゾーンに置いた', shield: 'シールドに加えた', deck: '山札に戻してシャッフル' }[to]}）` : '';
   }
+  /** ブロックされた時にシールドを1枚ブレイクする能力があれば、その名前 */
+  function blockedBreak(s, pd) {
+    const atk = find(s, pd.k);
+    if (!atk) return null;
+    const info = s.infoOf(atk.card.id);
+    if (has(info, /^このクリーチャーがブロックされるとき、相手のシールドが1枚でもあれば、そのうちの1枚をブレイクする/)) return info.name;
+    if (pd.target === 'player' && info && info.text.some((t) => /^TR\s*[−\-ー]\s*このクリーチャーが相手プレイヤーを攻撃してブロックされたとき、相手のシールドが1枚でもあれば/.test(t)) && prefixActive(s, 'TR', pd.by, atk.card)) return info.name;
+    const fx = (s.playerFx || []).find((x) => x.uid === pd.by && x.until >= s.turn && x.kind === 'blockedBreak' && (!x.civ || info.civ.includes(x.civ)) && (!x.n || pd.target === 'player'));
+    return fx ? (fx.src ? s.nameOf(fx.src) : 'このターンの効果') : null;
+  }
   /** このターンにシールドをブレイクしたクリーチャー（ターボラッシュの判定用。ターンが変わると消す） */
   const noteBreak = (s, pd) => { const b = (s.brokeThisTurn ||= {}); (b[pd.by] ||= []).push(pd.k); };
   /** 盤面の出来事を、きっかけになった操作IDごとに記録する（画面側で能力の自動処理に使う） */
@@ -1196,7 +1206,9 @@
       return;
     }
     if (broken.length) {
-      s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク`, attack: true });
+      // 宣凶師ルベルス：自分のクリーチャーがブレイクしたシールドを、相手は見せる
+      const show = !!atk && ap.battle.some((b) => has(s.infoOf(b.id), /^自分のクリーチャーがブレイクしたシールドを、相手は見せる/));
+      s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク` + (show ? `（宣凶師ルベルスの効果で見せる：${broken.map((k) => '「' + s.nameOf(dp.hand.find((x) => x.k === k).id) + '」').join('')}）` : ''), attack: true });
       recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
       noteBreak(s, pd);
     }
@@ -1325,8 +1337,9 @@
     switch (a.t) {
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
-        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure'].includes(a.kind) || !s.players[a.target]) return false;
+        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure', 'blockedBreak'].includes(a.kind) || !s.players[a.target]) return false;
         const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)), srcK: a.srcK ? String(a.srcK).slice(0, 20) : null };
+        if (x.kind === 'blockedBreak') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分の${x.civ ? x.civ + 'の' : ''}クリーチャーが${x.n ? '相手プレイヤーを' : ''}攻撃してブロックされた時、相手のシールドを1枚ブレイクする`); return true; }
         if (x.kind === 'blockerDies') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルに勝っても墓地に置かれる`); return true; }
         if (x.kind === 'lure') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーが攻撃する時、相手のブロッカーを1体選んで、そのクリーチャーにだけブロックさせられる`); return true; }
         if (x.kind === 'anyGraveToMana') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、このカード以外のカードが自分の墓地に置かれる時、かわりにタップしてマナゾーンに置く`); return true; }
@@ -1824,11 +1837,19 @@
         if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); return true; }
         if (f.p !== a.by || f.zone !== 'battle' || f.parent || c.tapped) return warn('そのクリーチャーではブロックできません');
         c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
+        // ブロックされた時、相手のシールドを1枚ブレイクする（ガイアクロウ・ワスプ・カーボナイト・ビートル・爆転の化身・獣達の挽歌）
+        const bb = blockedBreak(s, pd);
         // 粛清者アイザク：ブロックする時に選んだ自分のクリーチャーを、バトルの後でアンタップする
         if (a.untapAfter && has(s.infoOf(c.id), /^このクリーチャーがブロックする時、バトルゾーンにある自分のクリーチャーを1体選んでもよい。このクリーチャーのバトルの後、選んだクリーチャーをアンタップする/)) {
           const u = find(s, a.untapAfter); if (u && u.zone === 'battle' && u.p === a.by && !u.parent) pd.untapAfter = u.card.k;
         }
-        log(`${p.name} が${cn}でブロック`, { attack: true }); return true;
+        log(`${p.name} が${cn}でブロック`, { attack: true });
+        if (bb && s.players[pd.def].shield.length) {
+          const sh = s.players[pd.def].shield, r = mulberry32((s.seed ^ strHash(a.id + ':bb')) >>> 0);
+          s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイク）`, attack: true });
+          breakShields(s, { by: pd.by, def: pd.def, k: pd.k, target: 'player', stage: 'break', broken: [], extra: true, resume: pd }, [sh[Math.floor(r() * sh.length)].k], a.id);
+        }
+        return true;
       }
       case 'evolve': {
         if (f.zone !== 'hand' || f.p !== a.by) return false;
@@ -1843,6 +1864,12 @@
         (s.summonThisTurn ||= {})[a.by] = true;
         t.list.splice(t.idx, 1, x);
         log(`${p.name} が${cn}を「${name(t.card.id)}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: '進化', trig: `「${name(t.card.id)}」から進化` } }); return true;
+      }
+      case 'shieldUp': {
+        // シールドを表向きにする（処罰の精霊ウラルス・アクア・マスター）。シールドゾーンにある間は表向きのまま
+        if (f.zone !== 'shield' || c.up) return false;
+        c.up = true;
+        log(`${p.name} が${whose(f.p)}シールドを1枚表向きにした：${cn}`); return true;
       }
       case 'cross': {
         if (f.zone !== 'battle' || f.p !== a.by) return false;

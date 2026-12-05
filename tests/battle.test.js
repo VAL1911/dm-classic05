@@ -1116,3 +1116,27 @@ test('粛清者アイザク：ブロックする時に選んだ自分のクリ�
   const s = r.add(r.P, 'resolve', { destroy: [bl] });
   assert.ok(!r.card(mate).tapped);
 });
+
+// ---------- シールドを表向きにする・ブロックされた時のブレイク ----------
+const SHL = ['処罰の精霊ウラルス', 'ガイアクロウ・ワスプ', '宣凶師ルベルス', '粛清者アイザク', 'ボルシャック・ドラゴン', '青銅の鎧', '汽車男', 'アクア・ソルジャー', 'クリスタル・ランサー', 'ホーリー・スパーク'];
+test('表向きのシールド：表向きにしたシールドは、シールドゾーンを離れると元に戻る', () => {
+  const r = stRoom(SHL); const sh = r.S().players[r.P].shield[0].k;
+  let s = r.add(r.P, 'shieldUp', { k: sh }); assert.ok(B.find(s, sh).card.up);
+  s = r.add(r.P, 'move', { k: sh, to: 'hand' }); s = r.add(r.P, 'move', { k: sh, to: 'shield' });
+  assert.ok(!B.find(s, sh).card.up);
+});
+test('ブロックされた時のブレイク：ガイアクロウ・ワスプがブロックされると、相手のシールドを1枚ブレイク', () => {
+  const r = stRoom(SHL); const atk = r.put(r.P, 'ガイアクロウ・ワスプ'); const bl = r.put(r.O, '粛清者アイザク');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  const n0 = r.S().players[r.O].shield.length;
+  r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [r.S().players[r.O].shield[0].k] });
+  let s = r.add(r.O, 'block', { k: bl });
+  if (s.pending && s.pending.stage === 'trigger') for (const k of s.pending.broken.slice()) s = r.add(r.O, 'trigger', { k, use: false });
+  assert.strictEqual(s.players[r.O].shield.length, n0 - 1); assert.strictEqual(s.pending && s.pending.stage, 'resolve', 'その後バトルへ');
+});
+test('宣凶師ルベルス：自分のクリーチャーがブレイクしたシールドを、相手は見せる（ログに名前が出る）', () => {
+  const r = stRoom(SHL); r.put(r.P, '宣凶師ルベルス'); const atk = r.put(r.P, 'ボルシャック・ドラゴン');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  const sh = r.S().players[r.O].shield[0]; const s = r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [sh.k] });
+  assert.ok(s.log.some((l) => l.text.includes('見せる') && l.text.includes(byId[sh.id].name)));
+});

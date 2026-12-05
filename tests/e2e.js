@@ -357,6 +357,8 @@ function serve() {
       await O2.keyboard.press('Escape'); console.log('（S・トリガーXと光封樹の確認は、相手に攻撃できるクリーチャーがいなかったので省略）');
     } else {
     await O2.click('.pick-bar button.btn.primary'); await O2.waitForTimeout(500);
+    // 攻撃したクリーチャーに攻撃する時の効果があれば使わない（どのクリーチャーで攻撃するかは山札のシャッフルしだい）
+    while (await O2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await O2.click('.effect-panel button:has-text("この効果を使わない")'); await O2.waitForTimeout(400); }
     if (await P2.isVisible('.pending-panel button:has-text("ブロックしない")')) { await P2.click('.pending-panel button:has-text("ブロックしない")'); await O2.waitForTimeout(400); }
     if (guardReady) {
       await P2.waitForSelector('.pending-panel:has-text("シールドを守れます")');

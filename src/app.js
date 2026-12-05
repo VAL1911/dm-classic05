@@ -1684,6 +1684,18 @@
   function queueSpecial(cardId, srcK, text, ctx) {
     bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId, srcK, timing: 'event', line: { kind: 'ability', text, timing: 'event', effects: [{ type: 'special', ctx }], optional: false }, step: 0, asked: false }];
   }
+  /** 手札を n 枚までシールドに加え、同じ枚数のシールドを手札に加える（S・トリガーは使えない。シールドからの移動なので確認は出ない） */
+  async function handShieldSwap(src, n) {
+    const me = bt.net.uid, hand = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+    if (!hand.length) { toast('手札がありません'); return; }
+    const ks = await askPick(`シールドに加える手札を選んでください（${n}枚まで。加えなくてもよい）`, hand, 0, Math.min(n, hand.length)); if (!ks) return false;
+    if (!ks.length) return;
+    for (const k of ks) { mv(k, 'shield'); await sleep(60); }
+    await sleep(200);
+    const sh = bt.state.players[me].shield.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'shield', label: 'シールド' }));
+    const back = await askPick(`手札に加えるシールドを${ks.length}枚選んでください（S・トリガーは使えない）`, sh, Math.min(ks.length, sh.length), Math.min(ks.length, sh.length)) || sh.slice(0, ks.length).map((x) => x.k);
+    for (const k of back) { mv(k, 'hand'); await sleep(60); }
+  }
   /** 攻撃中に、相手のブロッカーを1体選んで「可能であればブロックする」にする（選ばなくてもよい） */
   async function pickLure(src, untappedOnly) {
     const s = bt.state, pd = s.pending, me = bt.net.uid;
@@ -2676,6 +2688,29 @@
       send({ t: 'playerFx', kind: 'lure', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
     [/^このターン、自分のクリーチャーをブロックした相手クリーチャーはすべて、バトルに勝っても持ち主の墓地に置かれる/, 'このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルの後で墓地へ', (src) => {
       send({ t: 'playerFx', kind: 'blockerDies', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
+    // ---- シールドを表向きにする・手札と入れ替える ----
+    [/^自分の手札を1枚(?:選び)?、裏向きにして自分のシールドに加える/, '自分の手札を1枚、裏向きにしてシールドに加える', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+      if (!cs.length) { toast('手札がありません'); return; }
+      const ks = await askPick('シールドに加える手札を1枚選んでください', cs, 1, 1); if (!ks) return false;
+      mv(ks[0], 'shield'); }],
+    [/^このクリーチャーをバトルゾーンに出した時、自分の手札を2枚まで、裏向きにして自分のシールドに加える。その後、同じ枚数の自分のシールドを選び、自分の手札に加える/, '手札を2枚までシールドに加え、同じ枚数のシールドを手札に加える（S・トリガーは使えない）', (src) => handShieldSwap(src, 2)],
+    [/^(?:SS\s*[−\-ー]\s*)?自分の手札を1枚選び、裏向きにして自分のシールドに加えてもよい。そうした場合、自分のシールドを1枚選び、自分の手札に加える/, '手札を1枚シールドに加えてもよい。そうしたら、シールドを1枚手札に加える（S・トリガーは使えない）', (src) => handShieldSwap(src, 1)],
+    [/^(?:TT\s*[−\-ー]\s*)?バトルゾーンにある自分のクリーチャーを1体選び、裏向きにして自分のシールドに加える/, '自分のクリーチャーを1体、裏向きにしてシールドに加える', async () => {
+      const ks = await pickCreatures('シールドに加える自分のクリーチャーを選んでください', (c, u) => u === bt.net.uid, 1, 1); if (!ks) return false;
+      if (ks.length) mv(ks[0], 'shield'); }],
+    [/^このクリーチャーがバトルゾーンに出た時、バトルゾーンにある自分のクリーチャー1体につきシールドを1つ選び、表向きにしてもよい/, '自分のクリーチャー1体につきシールドを1つ表向きにしてもよい', async () => {
+      const me = bt.net.uid, st = bt.state, n = st.players[me].battle.filter((c) => R.isCreature(card(c.id))).length;
+      const cs = st.players[me].shield.filter((x) => !x.up).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'shield', label: 'シールド' }));
+      if (!cs.length || !n) return;
+      const ks = await askPick(`表向きにするシールドを選んでください（${Math.min(n, cs.length)}つまで。しなくてもよい）`, cs, 0, Math.min(n, cs.length)); if (!ks) return false;
+      for (const k of ks) { send({ t: 'shieldUp', k }); await sleep(60); } }],
+    [/^(?:TT\s*[−\-ー]\s*)?このターン、バトルゾーンにある自分の自然のクリーチャーが相手を攻撃してブロックされたとき、相手のシールドが1枚でもあれば、そのうち1枚をブレイクする/, 'このターン、自分の自然のクリーチャーがブロックされたら相手のシールドを1枚ブレイク', (src) => {
+      send({ t: 'playerFx', kind: 'blockedBreak', target: bt.net.uid, until: bt.state.turn, civ: '自然', ...srcOf(src) }); }],
+    [/^このターンの終わりまで、バトルゾーンにある自分のクリーチャーすべてのパワーは\+4000され、「このクリーチャーが相手プレイヤーを攻撃してブロックされた時、相手のシールドを1枚ブレイクする」を得る/, '自分のクリーチャーすべてのパワー+4000。相手プレイヤーを攻撃してブロックされたら、相手のシールドを1枚ブレイク', (src) => {
+      const mine = bt.state.players[bt.net.uid].battle.filter((c) => R.isCreature(card(c.id)));
+      if (mine.length) send({ t: 'buff', k: mine[0].k, more: mine.slice(1).map((c) => c.k), power: 4000, ...srcOf(src) });
+      send({ t: 'playerFx', kind: 'blockedBreak', target: bt.net.uid, until: bt.state.turn, n: 1, ...srcOf(src) }); }],
     [/^S・トリガーX$/, 'S・トリガーX：自分のクリーチャー1体にクロス', async (src) => {
       const me = bt.net.uid, f = src.k && DMBattle.find(bt.state, src.k);
       if (!f || f.zone !== 'battle' || f.parent) return;
@@ -3651,6 +3686,7 @@
         i = p.shield.indexOf(c);
         const ai = !mine && pick && pick.kind === 'attack' ? attackInfo() : null;
         const selectable = ai && ai.canPlayer;
+        if (c.up) return bcard(c, { cls: 'shield-up' + (selectable ? (pick.shields.includes(c.k) ? ' target chosen' : ' target') : ''), onclick: spect ? null : (e) => (selectable ? toggleShield(c.k) : pick ? null : menuShield(e, c, mine)) }); // 表向きのシールド
         return bcard(c, { back: true, label: i + 1, added: duel, peek,
           cls: selectable ? (pick.shields.includes(c.k) ? 'target chosen' : 'target') : '',
           onclick: spect ? null : (e) => (selectable ? toggleShield(c.k) : pick ? null : menuShield(e, c, mine)) });
