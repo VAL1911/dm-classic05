@@ -45,6 +45,17 @@ function serve() {
     check(await A.locator('.card').count() > 0, '1パック開封でカードが出る');
     await A.click('#tabs button:has-text("所持リスト")');
     check(await A.locator('.cards .card').count() >= 47, '所持リストに開封分とパック以外が並ぶ');
+    {
+      await A.locator('.filters input[type=search]').fill('ブロッカー'); await A.waitForTimeout(400);
+      const t = A.locator('.cards .card').first();
+      await t.hover(); await A.waitForTimeout(100);
+      check(await A.isVisible('#tip.on'), '所持リストでもカードにマウスを乗せると詳細が出る');
+      await t.click(); await A.waitForTimeout(100);
+      await A.click('#modal .kw-link >> nth=0'); await A.waitForTimeout(100);
+      check(await A.isVisible('#modal .kw-help'), '所持リストのカード詳細でキーワード能力を押すと説明が出る');
+      await A.click('#modal button:has-text("閉じる")');
+      await A.locator('.filters input[type=search]').fill(''); await A.waitForTimeout(400);
+    }
     await A.click('#tabs button:has-text("デッキ")');
     check(await A.locator('.deck-item .chip.starter').count() === 3, '構築済みデッキ3つ（DMC-05〜07）が最初から入っている');
     await A.click('.deck-item:has-text("DMC-07") button:has-text("削除")'); await A.click('#modal button:has-text("削除する")'); await A.reload(); await A.click('#tabs button:has-text("デッキ")');

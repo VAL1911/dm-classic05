@@ -3478,8 +3478,11 @@ body.duel .app > p.note{display:none}
       h('div.pow', null, h('b', null, c.power ? c.power : ''), opts.count != null ? h('span.count', null, '×' + opts.count) : null),
     );
   }
-  function showCard(c) {
+  let modalKw = null; // カード詳細の窓で開いているキーワード能力の説明
+  function showCard(c, kw = null) {
+    modalKw = kw;
     const m = $('#modal');
+    const open = modalKw ? kwHelpOf(modalKw.w) : null;
     const box = h('div.box', { style: civStyle(c), onclick: (e) => e.stopPropagation() },
       h('div.row', null, h('span.rar', { class: c.rarity }, RAR_NAME[c.rarity]), h('span.note', null, c.id + '　' + setLabel(c))),
       h('h2', null, c.name), c.ruby ? h('div.card-ruby', null, c.ruby) : null,
@@ -3496,7 +3499,8 @@ body.duel .app > p.note{display:none}
         h('dt', null, '所持'), h('dd', null, groupCount(c) + '枚' + (isExtra(c) ? '（最初から所持）' : printsOf(c).length > 1 ? '（全収録弾の合計）' : '')),
       ),
       h('div.label', null, '効果'),
-      h('div.text', null, c.text.length ? c.text.map((t) => h('p', null, t)) : h('p.note', null, '（能力なし）')),
+      h('div.text.cd-text', null, c.text.length ? c.text.map((t) => h('p', null, kwText(t, c.id, modalKw, (v) => showCard(c, v)))) : h('p.note', null, '（能力なし）')),
+      open ? h('div.kw-help', null, h('b', null, open[1]), h('div', null, open[2])) : null,
       h('div.row', { style: 'margin-top:14px;justify-content:flex-end' }, h('button.btn', { onclick: closeModal }, '閉じる')),
     );
     m.replaceChildren(box); m.classList.add('on');
@@ -3731,7 +3735,7 @@ body.duel .app > p.note{display:none}
     return [filters, h('div.panel', null,
       h('div.row', { style: 'justify-content:space-between;margin-bottom:12px' },
         h('span', null, `${list.length}件表示`), h('span.note', null, `所持 ${ownedKinds}/${ORIGINALS.length}種・合計${ownedTotal}枚（再録は1種として数えます）`)),
-      list.length ? h('div.cards', null, list.map((c) => cardTile(c, { dim: true, count: groupCount(c) })))
+      list.length ? h('div.cards', null, list.map((c) => cardTile(c, { dim: true, count: groupCount(c), tip: true })))
         : h('div.empty', null, data.stats.cards ? '条件に合うカードはありません' : 'まだカードがありません。「開封」タブでパックを開けてみましょう'))];
   }
 
@@ -7433,7 +7437,7 @@ body.duel .app > p.note{display:none}
   const KW_SCAN = new RegExp('(S・トリガーX|S・トリガー|W・ブレイカー|T・ブレイカー|クルー・ブレイカー|' + KW_CIVS + '*(?:ドラゴン・)?ブロッカー|スピードアタッカー|パワーアタッカー(?:\\+\\d+)?|' + KW_CIVS + '*スレイヤー|(?:光|水|闇|火|自然)ステルス|セイバー|G・ゼロ|シンパシー|チャージャー|サイレントスキル|ウェーブストライカー|メタモーフ|アクセル|ターボラッシュ|サバイバー|^(?:SS|TT|SV|WS|MM|AC|TR)(?=[−－―-])|^進化V?(?=[−－―：:-]))', 'g');
   const kwHelpOf = (w) => KW_HELP.find(([re]) => re.test(w));
   /** 能力の文の中のキーワード能力を、押すと説明が出るボタンにする（《カード名》の中は対象外） */
-  function kwText(t, cid) {
+  function kwText(t, cid, sel = bt.kwHelp, pick = (v) => { bt.kwHelp = v; render(); }) {
     const out = [];
     for (const seg of t.split(/(《[^》]*》)/)) {
       if (/^《/.test(seg)) { out.push(seg); continue; }
@@ -7441,8 +7445,8 @@ body.duel .app > p.note{display:none}
       for (const m of seg.matchAll(KW_SCAN)) {
         const hp = kwHelpOf(m[0]); if (!hp) continue;
         out.push(seg.slice(last, m.index));
-        const on = bt.kwHelp && bt.kwHelp.cid === cid && bt.kwHelp.w === m[0];
-        out.push(h('button.kw-link', { class: on ? 'on' : '', title: 'キーワード能力の説明を表示', onclick: (e) => { e.stopPropagation(); bt.kwHelp = on ? null : { cid, w: m[0] }; render(); } }, m[0]));
+        const on = sel && sel.cid === cid && sel.w === m[0];
+        out.push(h('button.kw-link', { class: on ? 'on' : '', title: 'キーワード能力の説明を表示', onclick: (e) => { e.stopPropagation(); pick(on ? null : { cid, w: m[0] }); } }, m[0]));
         last = m.index + m[0].length;
       }
       out.push(seg.slice(last));
