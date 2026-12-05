@@ -207,14 +207,47 @@
   ];
   /** 接頭つきの行（SV−…）はそのキーワードの能力名の行がなくても、接頭の種類のキーワードを持つ */
   const PREFIX_KEY = { SS: 'ss', TT: 'tt', SV: 'sv', WS: 'ws', MM: 'mm', AC: 'ac', TR: 'tr' };
+  /**
+   * クリーチャー自身が条件つきで得るキーワード（「…の時、このクリーチャーは「W・ブレイカー」を得る」）。
+   * 主語が「このクリーチャー（は／に／の）」で、間に「他の」「すべて」「選」がないものだけ。他のカードに与えるもの・クロスギア・呪文は数えない
+   */
+  const SELF_GAIN = /このクリーチャー(?:は|に|の)((?:(?!他の|すべて|選)[^。])*?)を(?:得る|得、|得て|与える)/g;
+  function selfGained(t) {
+    const out = [];
+    for (const m of t.matchAll(SELF_GAIN)) for (const q of m[1].matchAll(/[「｢]([^」｣]+)[」｣]/g)) for (const k of KEYWORDS) if (k.re.test(q[1])) out.push(k.key);
+    return out;
+  }
+  /**
+   * 自分を含む仲間全体に与えるキーワード（「自分の火のクリーチャーはすべて「W・ブレイカー」を得る」「自分のゴーストはすべて…」）。
+   * 対象の文明・種族に自分自身が入る時だけ数える（相手の・他の・〜以外 は数えない）
+   */
+  const GROUP_GAIN = /([^。]*?)(?:は|の)?すべて(?:の[^「｢。]*?)?(?:は|され、)?((?:[「｢][^」｣]+[」｣]と?)+)を(?:得る|得、|得て)/g;
+  function groupGained(card, t) {
+    const out = [];
+    for (const m of t.matchAll(GROUP_GAIN)) {
+      const subj = m[1].replace(/^.*?(?:時|間|ば|ら|−|－)、?/, '');
+      if (/相手の|他の|以外|選/.test(subj)) continue;
+      const g = /(?:自分の)?((?:(?:光|水|闇|火|自然)(?:と|または)?)*)(クリーチャー|[ァ-ヶー・]+(?:と[ァ-ヶー・]+)*)$/.exec(subj.replace(/^バトルゾーンにある/, '').trim());
+      if (!g) continue;
+      const civs = g[1] ? g[1].split(/と|または/).filter(Boolean) : [];
+      if (civs.length && !civs.some((c) => (card.civ || []).includes(c))) continue;
+      if (g[2] !== 'クリーチャー' && !g[2].split('と').some((r) => (card.races || []).includes(r))) continue;
+      for (const q of m[2].matchAll(/[「｢]([^」｣]+)[」｣]/g)) for (const k of KEYWORDS) if (k.re.test(q[1])) out.push(k.key);
+    }
+    return out;
+  }
   /** カードが持つキーワード能力の key の配列 */
   function keywordsOf(card) {
     const got = new Set();
+    const creature = /クリーチャー/.test(card.type || '');
     for (const t of card.text || []) {
       for (const k of KEYWORDS) if (k.re.test(t)) got.add(k.key);
       const m = /^(WS|MM|AC|TR|SS|SV|TT)[−－―-]/.exec(t);
       if (m) got.add(PREFIX_KEY[m[1]]);
+      if (creature) for (const k of [...selfGained(t), ...groupGained(card, t)]) got.add(k);
     }
+    // サバイバー：種族がサバイバーなら、それ自体が能力（他のサバイバーと SV 能力を共有する）
+    if (creature && (card.races || []).includes('サバイバー')) got.add('sv');
     return KEYWORDS.filter((k) => got.has(k.key)).map((k) => k.key);
   }
 

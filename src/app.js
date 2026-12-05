@@ -312,13 +312,8 @@
   const kwCache = new Map();
   /** カードのキーワード能力（判定は DMEffects.keywordsOf。カードごとに1回だけ計算） */
   const kwOf = (c) => { let r = kwCache.get(c.id); if (!r) { r = DMEffects.keywordsOf(c); kwCache.set(c.id, r); } return r; };
-  /** プルダウンの選択肢。後ろの数は、そのキーワードを持つカードの種類数（同名カードは1つと数える） */
-  const KW_OPTIONS = (() => {
-    const names = {};
-    for (const k of DMEffects.KEYWORDS) names[k.key] = new Set();
-    for (const c of CARDS.cards) for (const k of kwOf(c)) names[k].add(c.name);
-    return [['', 'すべて'], ...DMEffects.KEYWORDS.map((k) => [k.key, `${k.label}（${names[k.key].size}）`])];
-  })();
+  /** プルダウンの選択肢（件数は絞り込んだ後の一覧の表示件数で分かるので出さない） */
+  const KW_OPTIONS = [['', 'すべて'], ...DMEffects.KEYWORDS.map((k) => [k.key, k.label])];
 
   // ---------- 所持リスト ----------
   function renderCollection() {

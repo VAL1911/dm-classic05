@@ -63,10 +63,10 @@ function serve() {
     await A.fill('.deck-edit input[type=search]', 'ルビー・グラス'); await A.waitForTimeout(400);
     check((await A.textContent('.deck-edit .cards')).includes('紅玉草'), 'カード名の読み（ルビ）でも検索できる');
     await A.fill('.deck-edit input[type=search]', ''); await A.waitForTimeout(400);
-    const kwSel = A.locator('.deck-edit .filters select').filter({ has: A.locator('option:has-text("チャージャー（15）")') });
-    check(await kwSel.count() === 1 && await kwSel.locator('option').first().textContent() === 'すべて', 'デッキ作成画面にキーワード能力のプルダウンがあり、チャージャーは15種と出る');
+    const kwSel = A.locator('.deck-edit .filters select').filter({ has: A.locator('option:text-is("チャージャー")') });
+    check(await kwSel.count() === 1 && await kwSel.locator('option').first().textContent() === 'すべて', 'デッキ作成画面にキーワード能力のプルダウンがある（選択肢に件数は出さない）');
     const allN = await A.locator('.deck-edit .cards .card').count();
-    await kwSel.selectOption({ label: 'チャージャー（15）' }); await A.waitForTimeout(300);
+    await kwSel.selectOption({ label: 'チャージャー' }); await A.waitForTimeout(300);
     const kwTxt = await A.textContent('.deck-edit .cards');
     check(await A.locator('.deck-edit .cards .card').count() === 15 && !kwTxt.includes('アクア・チャージャー') && allN > 15, 'キーワード能力を選ぶと、そのキーワードを持つカードだけに絞られる');
     await kwSel.selectOption(''); await A.waitForTimeout(300);
