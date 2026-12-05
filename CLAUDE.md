@@ -1,0 +1,53 @@
+# CLAUDE.md — dm-classic05 の作業の約束ごと
+
+デュエル・マスターズ クラシック05 のパック開封・所持リスト・デッキ構築・オンライン友人対戦（Firebase）の Web アプリ。
+GitHub Pages で公開（リポジトリ val1911/dm-classic05）。対戦相手は身内なので、強い不正防止は要らない。
+
+## 返答・やり取り
+
+- **返答は日本語で書く**（英語は読めない）。コミットメッセージも日本語。
+- 見た目の**動き（アニメーション）を変えるときは、push する前に動きを確かめられるモックで合意してから実装する**。
+  ユーザーが「モックなしで進めてよい」と言った場合と、レイアウトがほぼ今のままの小さな UI 調整はこの限りではない。
+- 指示が具体的なら確認せずに進める。高くつく・取り返しがつかない作業であいまいな点があるときだけ先に聞く。
+- 判断に迷うカード（キーワードの区分など）は一覧にしてユーザーに判断を聞く。
+- 「1手戻す」の相手承認制は作らない（VC で話しながら遊ぶ前提）。
+
+## ファイルの構成
+
+- `src/battle-state.js`：対戦の盤面。**操作（action）の記録を最初から再生して盤面を作る**（決定的。乱数は seed から）。
+  ルールの判定は `rules` にまとめて書き出している（power・breakers・battleKills・gZero・prefixActive など）。
+- `src/app.js`：画面のすべて。効果の自動処理（`hintsFromAction` → `effQueue` → `runStep`、`SPECIALS` 表、相手に選ばせる `ask`）、
+  演出（`fxOnAction` の帯、`mvRun` のカードの動き）、描画。
+- `src/net.js`：通信（Firebase とテスト用のローカル）。`src/storage.js`：ブラウザ内の保存。
+- `src/app.css`、`src/index.template.html` → `tools/build-html.js` で **`dist/index.html` と `index.html` に1ファイルへまとめる**。
+- `data/cards.json`：カードのデータ（能力の文の行 `text`、ルビ）。キーワード能力のフラグはなく、能力の文の行から読み取る。
+- `docs/automation-status.md`：効果の自動処理の状況（`node tools/automation-audit.js` で作り直す）。
+- キーワード能力の区分は dmwiki も参照する：https://dmwiki.net/%E3%82%AD%E3%83%BC%E3%83%AF%E3%83%BC%E3%83%89%E8%83%BD%E5%8A%9B
+
+## 手順（変更したら毎回）
+
+1. `node tools/build-html.js`（src を変えたら必ず。index.html と dist/index.html も一緒にコミットする）
+2. `node --test tests/*.test.js`（単体テスト。すべて通ること）
+3. 自動テスト（約4〜5分）。最後に「すべての確認が通りました」と出ること。**揺らぎがあるので2回通す**。
+   ```
+   CHROME_PATH=/usr/bin/google-chrome NODE_PATH=$(npm root -g) timeout 300 node tests/e2e.js
+   ```
+   失敗時の画面は `FAILSHOT=/tmp/fail` をつけると撮れる。
+4. 効果の自動処理を変えたら `node tools/automation-audit.js` で docs を作り直す。
+5. コミットして `git -c push.negotiate=true push`。
+
+## はまりどころ
+
+- **Firebase は `undefined` を書き込めない**。操作に `undefined` の項目を入れない（`pay` は `withPay(a, pay)` を使う、
+  条件で付ける項目は値があるときだけ足す）。テスト用のローカル通信も `undefined` を拒否するので、自動テストで気づける。
+- カードを持たない操作（attackGo など）は、`applyAction` の最初の switch（カードなし）に書く。カードの switch は `a.k` が要る。
+- 相手に選ばせる確認・置き換えの確認は、答えた直後に盤面が更新されるまで二重に聞かないよう `bt.askDone` / `bt.offerDone` で防いでいる。
+- 盤面は操作のたびに全部描き直す。動く演出は `#mv-layer` に複製を置いて動かし、本物は `mvHide` で着くまで隠す。
+  CSS のアニメーションは描き直しで最初からやり直さないよう、経過時間を負の `animation-delay` で渡している。
+- 能力の文の読み取りは正規表現。新しく処理を足したら、同じ書き方の別のカードにも効いてしまわないか確かめる。
+- 「自動になっている」と答える前に、**実際に処理しているコードがあるかを確かめる**（以前、文の中の説明文用の処理をキーワードの処理と取り違えたことがある）。
+
+## モデルの使い分けの目安
+
+- Opus：ルールの処理（攻撃・効果・ターン進行・置き換え・ask）に手が入る作業、原因の分からない不具合。
+- Sonnet：見た目・配置・文言の調整、フィルターなど範囲のはっきりした画面の機能、原因が画面側の不具合。
