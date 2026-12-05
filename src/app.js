@@ -1371,10 +1371,11 @@
   function attackHasFx(k, target) {
     const s = bt.state, f = DMBattle.find(s, k);
     if (!f) return false;
+    if (lureFx(s, f.p)) return true;
     return [f.card, ...(f.card.gears || [])].some((bc) => DMEffects.classifyCard(card(bc.id)).lines.some((l) => {
       if (l.kind !== 'ability' || l.timing !== 'attack') return false;
       const m = l.text.match(ATTACK_FX);
-      if (!m || /攻撃の後|ブロックされない/.test(l.text)) return false;
+      if (!m || (/攻撃の後|ブロックされない/.test(l.text) && !LURE_LINE.test(l.text))) return false;
       if (/相手プレイヤーを/.test(m[1]) && target !== 'player') return false;
       if (/クリーチャーを/.test(m[1]) && target === 'player') return false;
       if (['WS', 'MM', 'AC', 'TR'].includes(l.prefix) && !R.prefixActive(s, l.prefix, f.card)) return false;
@@ -1480,7 +1481,7 @@
         const must = all.filter((b) => R.mustBlock(s, b));
         const blockers = must.length ? must : all;
         body = [h('div', null, must.length ? '「可能であればブロックする」クリーチャーがいるので、ブロックしなければなりません。' : 'ブロックしますか？'),
-          h('div.row', { style: 'gap:6px;margin-top:6px' }, blockers.map((b) => h('button.btn', { 'data-cid': b.id, onclick: () => send({ t: 'block', k: b.k }) }, `「${card(b.id).name}」でブロック（${R.power(s, b)}）`)),
+          h('div.row', { style: 'gap:6px;margin-top:6px' }, blockers.map((b) => h('button.btn', { 'data-cid': b.id, onclick: () => blockWith(b) }, `「${card(b.id).name}」でブロック（${R.power(s, b)}）`)),
             must.length ? null : h('button.btn.primary', { onclick: () => send({ t: 'block', k: null }) }, 'ブロックしない'))];
       } else body = h('div.note', null, `${dp.name} がブロックするか選んでいます…`);
     } else if (pd.stage === 'resolve') {
@@ -1683,6 +1684,16 @@
   function queueSpecial(cardId, srcK, text, ctx) {
     bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId, srcK, timing: 'event', line: { kind: 'ability', text, timing: 'event', effects: [{ type: 'special', ctx }], optional: false }, step: 0, asked: false }];
   }
+  /** 攻撃中に、相手のブロッカーを1体選んで「可能であればブロックする」にする（選ばなくてもよい） */
+  async function pickLure(src, untappedOnly) {
+    const s = bt.state, pd = s.pending, me = bt.net.uid;
+    if (!pd || pd.by !== me) { toast('攻撃の途中ではないので使えません'); return; }
+    const opp = pd.def, cs = s.players[opp].battle.filter((c) => R.isCreature(card(c.id)) && R.blocker(s, c) && (!untappedOnly || !c.tapped)).map((c) => ({ k: c.k, id: c.id, uid: opp, zone: 'battle', label: '相手' }));
+    if (!cs.length) { toast('相手にブロッカーがいません'); return; }
+    const ks = await askPick('ブロックさせる相手のブロッカーを選んでください（選ばなくてもよい）', cs, 0, 1);
+    if (!ks) return false;
+    if (ks.length) send({ t: 'setLure', lure: ks[0] });
+  }
   /** 相手の山札を見て、n 枚まで墓地に置く。その後、相手に山札をシャッフルしてもらう */
   async function oppDeckToGrave(src, n) {
     const opp = oppOf(), cs = bt.state.players[opp].deck.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'deck', label: '相手の山札', open: true }));
@@ -1700,6 +1711,7 @@
     if (a.t === 'move' && a.as === 'cast') addHint(idOf(a.k), 'spell', a.by, a.k);
     else if ((a.t === 'move' && a.to === 'battle') || a.t === 'evolve') { addHint(idOf(a.k), 'enter', ownerOf(a.k), a.k); otherEnterHints(a.k); }
     if (a.t === 'trigger' && a.use) { const id = idOf(a.k); if (id) { addHint(id, card(id).type === '呪文' ? 'spell' : 'enter', a.by, a.k); if (card(id).type !== '呪文') otherEnterHints(a.k); } }
+    if (a.t === 'attack' && a.by === bt.net.uid && lureFx(bt.state, a.by)) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, MC_TEXT, {}); }
     // S・トリガーX：ジェネレートしたクロスギアを、自分のクリーチャーがいれば1体にクロスする（公式Q&Aではクリーチャーがいるならクロスは強制）
     if (a.t === 'trigger' && a.use && a.by === bt.net.uid) { const id = idOf(a.k); if (id && card(id).type === 'クロスギア' && card(id).text.some((t) => /^S・トリガーX/.test(t))) queueSpecial(id, a.k, 'S・トリガーX', {}); }
     if (a.t === 'attack') {
@@ -1800,6 +1812,11 @@
 
   /** 自分のターン中、「ターンの終わりに」の能力を持つカードがあれば、ターン終了ボタンの近くに注意を出す */
   // ---------- ターンの終わりの処理 ----------
+  /** 「可能であればブロックさせる」相手のブロッカーを選ぶ能力（大勇者「猛虎の怒り」） */
+  const LURE_LINE = /^このクリーチャーが攻撃するとき、相手の「ブロッカー」を持つクリーチャーを1体選んでもよい/;
+  const MC_TEXT = 'マインド・キャプチャーの効果：相手のアンタップされている「ブロッカー」を持つクリーチャーを1体選んでもよい（そのクリーチャーだけがブロックできる）';
+  /** マインド・キャプチャーの効果がこのターン自分にかかっているか */
+  const lureFx = (s, uid) => (s.playerFx || []).some((x) => x.uid === uid && x.until >= s.turn && x.kind === 'lure');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const inBattle = (k) => { const f = k && DMBattle.find(bt.state, k); return f && f.zone === 'battle' && !f.parent ? f.card : null; };
   /**
@@ -1980,6 +1997,13 @@
     const draws = [], after = [];
     for (const u of s.order) for (const c of s.players[u].battle) {
       const mine = u === me;
+      // ポゼスト・マフラー（相手のカード）：相手のターンのはじめに、自分の攻撃できるクリーチャーを1体選ぶ。そのクリーチャーは可能であれば攻撃する
+      if (!mine && has(c, /^相手のターンのはじめに、相手はバトルゾーンにある自分自身の攻撃できるクリーチャーを1体選ぶ。そのクリーチャーは、可能であればそのターン攻撃する/)) add(c, { desc: '攻撃できる自分のクリーチャーを1体選ぶ（そのクリーチャーは、可能であればこのターン攻撃する）', run: async () => {
+        const st = bt.state, cs = st.players[me].battle.filter((b) => R.isCreature(card(b.id)) && !b.tapped && !R.sick(st, b) && !R.cantAttack(st, b)).map((b) => ({ k: b.k, id: b.id, uid: me, zone: 'battle', label: '自分' }));
+        if (!cs.length) { toast('攻撃できるクリーチャーがいません'); return; }
+        const ks = cs.length === 1 ? [cs[0].k] : await askPick(`相手の「${card(c.id).name}」の効果：このターン可能であれば攻撃するクリーチャーを1体選んでください`, cs, 1, 1);
+        if (ks && ks.length) send({ t: 'force', k: ks[0], turn: st.turn, src: c.id });
+      } });
       if (mine && drew && has(c, /自分のターンのはじめにカードを1枚引くとき、もう1枚余分に引いてもよい|^自分のターンに1枚目のカードを引く時、もう1枚余分に引いてもよい/)) draws.push([c, { desc: 'カードをもう1枚余分に引く', optional: true, run: async () => send({ t: 'draw' }) }]);
       if (mine && drew && has(c, /^自分のターンのはじめにカードを1枚引く時、バトルゾーンにある自分の一番パワーの大きいクリーチャーが相手のどのクリーチャーよりも大きければ/)) {
         const mx = (u2) => Math.max(-1, ...s.players[u2].battle.filter((b) => card(b.id).type !== 'クロスギア').map((b) => R.power(s, b)));
@@ -2646,6 +2670,12 @@
       mv(ks[0], 'hand'); }],
     [/^このターン、このカード以外のカードが自分の墓地に置かれる時、そのカードを墓地に置くかわりにタップして自分のマナゾーンに置く/, 'このターン、このカード以外で自分の墓地に置かれるカードは、かわりにタップしてマナゾーンへ', (src) => {
       send({ t: 'playerFx', kind: 'anyGraveToMana', target: bt.net.uid, until: bt.state.turn, ...srcOf(src), ...(src.k ? { srcK: src.k } : {}) }); }],
+    [LURE_LINE, '相手のブロッカーを1体選んでもよい（そのクリーチャーだけがブロックでき、可能であればブロックする）', (src) => pickLure(src, false)],
+    [new RegExp('^' + MC_TEXT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'), '相手のアンタップのブロッカーを1体選んでもよい（マインド・キャプチャー）', (src) => pickLure(src, true)],
+    [/^このターン、自分のクリーチャーが攻撃する時、相手のアンタップされている「ブロッカー」を持つクリーチャーを1体選んでもよい/, 'このターン、攻撃する時に相手のブロッカーを1体選んでブロックさせられる', (src) => {
+      send({ t: 'playerFx', kind: 'lure', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
+    [/^このターン、自分のクリーチャーをブロックした相手クリーチャーはすべて、バトルに勝っても持ち主の墓地に置かれる/, 'このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルの後で墓地へ', (src) => {
+      send({ t: 'playerFx', kind: 'blockerDies', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
     [/^S・トリガーX$/, 'S・トリガーX：自分のクリーチャー1体にクロス', async (src) => {
       const me = bt.net.uid, f = src.k && DMBattle.find(bt.state, src.k);
       if (!f || f.zone !== 'battle' || f.parent) return;
@@ -3440,6 +3470,39 @@
     ]);
   }
 
+  /** ブロックする（粛清者アイザク：バトルの後でアンタップする自分のクリーチャーを1体選んでもよい） */
+  async function blockWith(b) {
+    const a = { t: 'block', k: b.k };
+    if (card(b.id).text.some((t) => /^このクリーチャーがブロックする時、バトルゾーンにある自分のクリーチャーを1体選んでもよい。このクリーチャーのバトルの後、選んだクリーチャーをアンタップする/.test(t))) {
+      const me = bt.net.uid, cs = bt.state.players[me].battle.filter((c) => R.isCreature(card(c.id))).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'battle', label: '自分' }));
+      const ks = await askPick(`「${card(b.id).name}」：バトルの後でアンタップするクリーチャーを選んでください（選ばなくてもよい）`, cs, 0, 1);
+      if (ks && ks.length) a.untapAfter = ks[0];
+    }
+    send(a);
+  }
+  /**
+   * 攻撃のコスト（憤怒の猛将ダイダロス：自分の他のクリーチャーを1体墓地へ／金剛の超人：手札を1枚捨てる）。払えなければ false
+   */
+  async function attackCost(k) {
+    const s = bt.state, me = bt.net.uid, f = DMBattle.find(s, k);
+    if (!f) return true;
+    const txt = card(f.card.id).text;
+    if (txt.some((t) => /^バトルゾーンにある、自分の他のクリーチャー1体を自分の墓地に置かなければ、このクリーチャーは攻撃することができない/.test(t))) {
+      const cs = s.players[me].battle.filter((c) => c.k !== k && R.isCreature(card(c.id))).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'battle', label: '自分' }));
+      if (!cs.length) { toast('墓地に置く自分の他のクリーチャーがいないので、攻撃できません'); return false; }
+      const ks = await askPick(`「${card(f.card.id).name}」で攻撃するには、自分の他のクリーチャーを1体墓地に置きます`, cs, 1, 1);
+      if (!ks || !ks.length) return false;
+      mv(ks[0], 'grave'); await sleep(80);
+    }
+    if (txt.some((t) => /^攻撃のたびに手札を1枚捨てなければ、このクリーチャーは攻撃することができない/.test(t))) {
+      const cs = s.players[me].hand.map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'hand', label: '手札' }));
+      if (!cs.length) { toast('捨てる手札がないので、攻撃できません'); return false; }
+      const ks = await askPick(`「${card(f.card.id).name}」で攻撃するには、手札を1枚捨てます`, cs, 1, 1);
+      if (!ks || !ks.length) return false;
+      mv(ks[0], 'grave'); await sleep(80);
+    }
+    return true;
+  }
   /** 対象を選ぶモード中にカードを押したとき */
   function pickTarget(target) {
     const p = bt.pick; bt.pick = null;
@@ -3447,7 +3510,7 @@
         const a = { t: 'attack', k: p.k, target };
         if (target === 'player' && p.shields) a.breaks = p.shields;
         if (attackHasFx(p.k, target)) a.hold = true; // 攻撃する時の効果を、ブロックの前に処理する
-        send(a);
+        attackCost(p.k).then((ok) => { if (ok) send(a); });
       }
     else if (p.kind === 'evolve') payThen(p.k, '進化させる', (pay) => send(withPay({ t: 'evolve', k: p.k, onto: target }, pay)));
     else if (p.kind === 'cross') payThen(p.k, 'クロスする', (pay) => send(withPay({ t: 'cross', k: p.k, onto: target }, pay)), target);

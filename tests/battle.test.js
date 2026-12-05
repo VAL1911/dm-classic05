@@ -1080,3 +1080,39 @@ test('置き換え：剛勇傀儡ガシガシがバトルに負ける時、バ�
   s = r.add(r.P, 'resolve', { destroy: [g] });
   assert.strictEqual(zoneOf(s, g), 'mana'); assert.strictEqual(zoneOf(s, atk), 'mana');
 });
+
+// ---------- ブロックや攻撃の条件 ----------
+const BLK = ['キング・トラファルガー', '粛清者アイザク', '大勇者「猛虎の怒り」', 'ブラック・スレイヤー', 'ボルシャック・ドラゴン', '青銅の鎧', '汽車男', 'アクア・ソルジャー', 'クリスタル・ランサー', 'ホーリー・スパーク'];
+test('ブロッカーを得る：キング・トラファルガーは、相手がそのターンに召喚か呪文を唱えていればブロッカー', () => {
+  const r = stRoom(BLK); const kt = r.put(r.O, 'キング・トラファルガー');
+  assert.ok(!SR.blocker(r.S(), r.card(kt)));
+  const c = [...r.S().players[r.P].deck, ...r.S().players[r.P].hand].find((x) => byId[x.id].name === '青銅の鎧').k;
+  r.add(r.P, 'move', { k: c, to: 'hand' }); r.add(r.P, 'move', { k: c, to: 'battle', as: 'summon' });
+  assert.ok(SR.blocker(r.S(), r.card(kt)), '相手（P）が召喚したターン');
+  r.add(r.P, 'end'); assert.ok(!SR.blocker(r.S(), r.card(kt)), 'ターンが変わると消える');
+});
+test('可能であればブロックする：選んだブロッカーが自動でブロックし、他はブロックできない', () => {
+  const r = stRoom(BLK); const atk = r.put(r.P, 'ボルシャック・ドラゴン'); const b1 = r.put(r.O, '粛清者アイザク'), b2 = r.put(r.O, '粛清者アイザク');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  let s = r.add(r.P, 'attack', { k: atk, target: 'player', hold: true, breaks: [r.S().players[r.O].shield[0].k] });
+  assert.strictEqual(s.pending.stage, 'attackFx');
+  s = r.add(r.P, 'setLure', { lure: b2 }); s = r.add(r.P, 'attackGo');
+  assert.strictEqual(s.pending.stage, 'resolve'); assert.strictEqual(s.pending.blocker, b2); assert.ok(r.card(b2).tapped); assert.ok(!r.card(b1).tapped);
+});
+test('ブラック・スレイヤー：ブロックした相手クリーチャーは、バトルに勝っても墓地へ', () => {
+  const r = stRoom(BLK); const atk = r.put(r.P, '青銅の鎧'); const bl = r.put(r.O, '粛清者アイザク');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  r.add(r.P, 'playerFx', { kind: 'blockerDies', target: r.P, until: r.S().turn });
+  r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [r.S().players[r.O].shield[0].k] });
+  r.add(r.O, 'block', { k: bl });
+  const s = r.add(r.P, 'resolve', { destroy: [atk] });
+  assert.strictEqual(zoneOf(s, bl), 'grave'); assert.strictEqual(zoneOf(s, atk), 'grave');
+});
+test('粛清者アイザク：ブロックする時に選んだ自分のクリーチャーを、バトルの後でアンタップ', () => {
+  const r = stRoom(BLK); const atk = r.put(r.P, 'ボルシャック・ドラゴン'); const bl = r.put(r.O, '粛清者アイザク'), mate = r.put(r.O, '青銅の鎧');
+  r.add(r.P, 'end'); r.add(r.O, 'tap', { k: mate, v: true }); r.add(r.O, 'end');
+  r.add(r.P, 'attack', { k: atk, target: 'player', breaks: [r.S().players[r.O].shield[0].k] });
+  r.add(r.O, 'block', { k: bl, untapAfter: mate });
+  const s = r.add(r.P, 'resolve', { destroy: [bl] });
+  assert.ok(!r.card(mate).tapped);
+});

@@ -695,9 +695,15 @@
   /** プレイヤーにかかっている効果（kind で絞る） */
   const playerFxOf = (s, uid, kind) => (s.playerFx || []).filter((x) => x.uid === uid && x.kind === kind && s.turn <= x.until);
 
+  /** キング・トラファルガー・デコ・クラスター・アクア・ライダー：相手がこのターンにクリーチャーを召喚するか呪文を唱えていれば「ブロッカー」 */
+  function oppActedBlocker(s, c) {
+    if (!has(s.infoOf(c.id), /^相手がクリーチャーを召喚するか呪文を唱えた場合、そのターンが終わるまで、このクリーチャーは「ブロッカー」を得る/)) return false;
+    const owner = ownerOf(s, c.k);
+    return s.order.some((u) => u !== owner && ((s.castThisTurn || {})[u] || (s.summonThisTurn || {})[u]));
+  }
   const rules = {
     speedAttacker: (info) => has(info, kw('スピードアタッカー')),
-    blocker: (s, c) => has(s.infoOf(c.id), kw('ブロッカー')) || gearInfos(s, c).some((g) => has(g, /「ブロッカー」を得る/)) || staticKeyword(s, c, 'ブロッカー'),
+    blocker: (s, c) => has(s.infoOf(c.id), kw('ブロッカー')) || gearInfos(s, c).some((g) => has(g, /「ブロッカー」を得る/)) || staticKeyword(s, c, 'ブロッカー') || oppActedBlocker(s, c),
     slayer: (s, c) => has(s.infoOf(c.id), kw('スレイヤー')) || staticKeyword(s, c, 'スレイヤー'),
     /** 攻撃できないか（条件つき・ほかのカードの効果も） */
     cantAttack: (s, c) => {
@@ -1208,7 +1214,17 @@
     const t = pd.target !== 'player' ? find(s, pd.target) : null;
     if (pd.target !== 'player' && (!t || t.zone !== 'battle')) { pd.stage = 'resolve'; return; }
     const ub = rules.unblockable(s, atk.card, t ? t.card : 'player');
-    const canBlock = dp.battle.filter((b) => canBlock_(s, atk.card, b, t ? t.card : 'player'));
+    let canBlock = dp.battle.filter((b) => canBlock_(s, atk.card, b, t ? t.card : 'player'));
+    // 大勇者「猛虎の怒り」・マインド・キャプチャー：選んだブロッカーは可能であればブロックし、他のクリーチャーにはブロックされない
+    if (pd.lure) {
+      const lb = canBlock.find((b) => b.k === pd.lure);
+      if (lb) {
+        lb.tapped = true; pd.blocker = lb.k; pd.stage = 'resolve';
+        s.log.push({ by: pd.def, text: `${dp.name} の「${s.nameOf(lb.id)}」は可能であればブロックするので、ブロックした`, attack: true });
+        return;
+      }
+      canBlock = [];
+    }
     pd.stage = canBlock.length ? 'block' : 'resolve';
     if (!canBlock.length) {
       s.log.push({ by: pd.by, text: ub === true ? '（このクリーチャーはブロックされない）' : `（${dp.name} はブロックできるクリーチャーがいません）` });
@@ -1309,8 +1325,10 @@
     switch (a.t) {
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
-        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger'].includes(a.kind) || !s.players[a.target]) return false;
+        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure'].includes(a.kind) || !s.players[a.target]) return false;
         const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)), srcK: a.srcK ? String(a.srcK).slice(0, 20) : null };
+        if (x.kind === 'blockerDies') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルに勝っても墓地に置かれる`); return true; }
+        if (x.kind === 'lure') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーが攻撃する時、相手のブロッカーを1体選んで、そのクリーチャーにだけブロックさせられる`); return true; }
         if (x.kind === 'anyGraveToMana') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、このカード以外のカードが自分の墓地に置かれる時、かわりにタップしてマナゾーンに置く`); return true; }
         if (x.kind === 'noSTrigger') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、誰も「S・トリガー」を使えない`); return true; }
         if (x.kind === 'destroyToMana' || x.kind === 'graveToMana') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーが${x.kind === 'destroyToMana' ? '破壊される' : 'バトルゾーンから墓地に置かれる'}時、墓地のかわりにマナゾーンに置く`); return true; }
@@ -1391,7 +1409,7 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得るカードがバトルゾーンにありません');
         const src = s.exReady.name;
-        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
+        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift());
@@ -1402,7 +1420,7 @@
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         s.offers = []; // 答えていない「かわりに〜してもよい」は、ターンが終わったら使わなかったことにする
-        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
+        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
@@ -1421,7 +1439,7 @@
           const d = find(s, a.k);
           if (!d || d.zone !== 'battle' || d.parent) return false;
           (s.forced ||= []).push({ k: a.k, turn });
-          log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${s.players[d.p].name}の「${name(d.card.id)}」は次のターン、可能であれば攻撃する`);
+          log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${s.players[d.p].name}の「${name(d.card.id)}」は${turn === s.turn ? 'このターン' : '次のターン'}、可能であれば攻撃する`);
           return true;
         }
         const tp = s.players[a.target];
@@ -1538,6 +1556,17 @@
         p.shield.push(...p.deck.splice(0, m).map(fresh));
         log(`${p.name} がシールド${m}枚を山札に入れてシャッフルし、山札の上から${m}枚をシールドに置き直した`); return true;
       }
+      case 'setLure': {
+        // 攻撃する時に選ぶ「可能であればブロックする」相手のブロッカー（大勇者「猛虎の怒り」・マインド・キャプチャー）
+        const pd = s.pending;
+        if (!pd || pd.by !== a.by || !['attackFx', 'block'].includes(pd.stage)) return false;
+        const d = find(s, a.lure);
+        if (!d || d.zone !== 'battle' || d.parent || d.p !== pd.def || !rules.blocker(s, d.card)) return warn('ブロッカーを選んでください');
+        pd.lure = d.card.k;
+        if (pd.stage === 'block') toBlockStage(s, pd, a.id);
+        log(`${p.name}：${s.players[d.p].name}の「${name(d.card.id)}」は可能であればこのクリーチャーの攻撃をブロックし、他のクリーチャーにはブロックされない`, { attack: true });
+        return true;
+      }
       case 'guard': {
         // シールドがブレイクされる時の「かわりに」。uses：[{ by, shield, cost:[手札のk,k] }]（使わなければ空）
         const pd = s.pending;
@@ -1600,7 +1629,13 @@
           const note = sendToGrave(s, d, true, a.id);
           destroyed.push(`${owner.name}の「${nm}」${note}`);
         }
+        // ブラック・スレイヤー：このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルに勝っても墓地へ
+        if (pd.blocker && (s.playerFx || []).some((x) => x.uid === pd.by && x.until >= s.turn && x.kind === 'blockerDies')) {
+          const bd = find(s, pd.blocker);
+          if (bd && bd.zone === 'battle' && !bd.parent) { const nm = name(bd.card.id); const note = sendToGrave(s, bd, false, a.id); destroyed.push(`${dp.name}の「${nm}」（ブラック・スレイヤーの効果で墓地へ）${note}`); }
+        }
         if (destroyed.length) log(`バトルの結果：${destroyed.join('、')}を破壊`);
+        if (pd.untapAfter) { const u = find(s, pd.untapAfter); if (u && u.zone === 'battle' && u.card.tapped) { u.card.tapped = false; log(`「粛清者アイザク」の効果で「${name(u.card.id)}」をアンタップ`); } }
         else if (pd.target !== 'player' || pd.blocker) log('バトルの結果：どちらも破壊されない');
         // バトルの後の効果
         if (pd.target !== 'player' || pd.blocker) {
@@ -1723,6 +1758,7 @@
           const x = fresh(c);
           const atkF = pd.k ? find(s, pd.k) : null;
           const ev = { cid: c.id, kind: 'S・トリガー', trig: atkF ? `「${name(atkF.card.id)}」のブレイク` : 'シールドのブレイク' };
+          if (rules.isCreature(info)) (s.summonThisTurn ||= {})[a.by] = true; else if (info && info.type === '呪文') (s.castThisTurn ||= {})[a.by] = true;
           if (rules.isCreature(info)) { x.entered = s.turn; p.battle.push(x); log(`${p.name} が S・トリガーで${cn}を召喚`, { attack: true, ev }); }
           else if (info && info.type === 'クロスギア') { p.battle.push(x); log(`${p.name} が S・トリガーで${cn}をジェネレート`, { attack: true, ev }); }
           else { p.grave.push(x); log(`${p.name} が S・トリガーで呪文${cn}を唱えた（効果は手動で処理）`, { attack: true, ev }); }
@@ -1788,6 +1824,10 @@
         if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); return true; }
         if (f.p !== a.by || f.zone !== 'battle' || f.parent || c.tapped) return warn('そのクリーチャーではブロックできません');
         c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
+        // 粛清者アイザク：ブロックする時に選んだ自分のクリーチャーを、バトルの後でアンタップする
+        if (a.untapAfter && has(s.infoOf(c.id), /^このクリーチャーがブロックする時、バトルゾーンにある自分のクリーチャーを1体選んでもよい。このクリーチャーのバトルの後、選んだクリーチャーをアンタップする/)) {
+          const u = find(s, a.untapAfter); if (u && u.zone === 'battle' && u.p === a.by && !u.parent) pd.untapAfter = u.card.k;
+        }
         log(`${p.name} が${cn}でブロック`, { attack: true }); return true;
       }
       case 'evolve': {
@@ -1800,6 +1840,7 @@
         const x = fresh(c);
         x.under = [fresh(t.card), ...t.card.under.map(fresh)];
         x.gears = t.card.gears; x.tapped = t.card.tapped || entersTapped(s, x.id, a.by); x.entered = s.turn; x.evo = true;
+        (s.summonThisTurn ||= {})[a.by] = true;
         t.list.splice(t.idx, 1, x);
         log(`${p.name} が${cn}を「${name(t.card.id)}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: '進化', trig: `「${name(t.card.id)}」から進化` } }); return true;
       }
@@ -1874,6 +1915,7 @@
         if (!ZONES.includes(a.to)) return false;
         if (a.as === 'summon' || a.as === 'cast') { const why = playLock(s, s.infoOf(c.id), a.by, a.as); if (why) return warn(why); }
         if (a.as === 'cast') (s.castThisTurn ||= {})[a.by] = true;
+        if (a.as === 'summon') (s.summonThisTurn ||= {})[a.by] = true;
         // バトルゾーンから墓地へ：「墓地に置くかわりに〜」の置き換え
         const repl = a.to === 'grave' && f.zone === 'battle' && !f.parent && !a.noReplace ? destroyReplace(s, c, f.p, a.as === 'destroy') : null;
         // チャージャー：唱えた呪文は墓地のかわりにマナゾーンへ

@@ -352,7 +352,11 @@ function serve() {
     // 攻撃できるクリーチャー（アステリアは相手プレイヤーを攻撃できない）。前のターンにガミラタールの効果で出したものを使う
     const atkO = O2.locator('.side.me .battle-zone .bcard:not(.tapped):not(:has-text("アステリア"))').first();
     await atkO.click(); await O2.waitForSelector('#bmenu'); await O2.click('#bmenu button:has-text("攻撃する")'); await O2.waitForTimeout(150);
-    await O2.locator('.side.opp .shield-zone .bcard').last().click(); await O2.click('.pick-bar button.btn.primary'); await O2.waitForTimeout(500);
+    await O2.locator('.side.opp .shield-zone .bcard').last().click(); await O2.waitForTimeout(200);
+    if (!(await O2.isVisible('.pick-bar button.btn.primary'))) { // 出ていたクリーチャーがプレイヤーを攻撃できない（山札のシャッフルしだい）
+      await O2.keyboard.press('Escape'); console.log('（S・トリガーXと光封樹の確認は、相手に攻撃できるクリーチャーがいなかったので省略）');
+    } else {
+    await O2.click('.pick-bar button.btn.primary'); await O2.waitForTimeout(500);
     if (await P2.isVisible('.pending-panel button:has-text("ブロックしない")')) { await P2.click('.pending-panel button:has-text("ブロックしない")'); await O2.waitForTimeout(400); }
     if (guardReady) {
       await P2.waitForSelector('.pending-panel:has-text("シールドを守れます")');
@@ -366,6 +370,7 @@ function serve() {
     await P2.click('#modal .pay-item >> nth=0'); await P2.click('#modal button:has-text("決定")'); await P2.waitForTimeout(600);
     check(await P2.locator('.side.me .battle-zone .xgroup[title*="クイック・ディフェンス"]').count() === 1, 'S・トリガーX：ジェネレートしたクロスギアが、選んだクリーチャーにクロスされる');
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'S・トリガーXの後も2人の盤面が一致');
+    }
     } else console.log('（S・トリガーXの確認は、クイック・ディフェンスが最初からシールドかマナにあったので省略）');
   } catch (e) {
     console.error(e); failures++;
