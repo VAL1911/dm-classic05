@@ -549,3 +549,5 @@ body.duel .app > p.note{display:none}
 .bcard.shield-up{outline:2px dashed #8fd3ff;outline-offset:1px}
 /* 変身中（電磁無頼アカシック・サード） */
 .bcard .morph-on{font-size:10px;padding:0 4px;border-radius:4px;background:#5b3a8c;color:#f0e0ff}
+/* 手動操作の切り替え */
+.manual-switch{display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;padding:2px 0}

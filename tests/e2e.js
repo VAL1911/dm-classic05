@@ -33,7 +33,8 @@ function serve() {
   const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 1100 }, acceptDownloads: true });
   const errors = [];
-  const page = async () => { const p = await ctx.newPage(); p.on('pageerror', (e) => errors.push(e.message)); return p; };
+  // 手動操作（カードを好きな場所へ動かすメニュー）は初期はオフ。テストでは使うので、まだ決めていなければオンにしておく
+  const page = async () => { const p = await ctx.newPage(); p.on('pageerror', (e) => errors.push(e.message)); await p.addInitScript(() => { if (localStorage.getItem('dm-manual-ops') === null) localStorage.setItem('dm-manual-ops', 'on'); }); return p; };
   try {
     // ---- 開封・所持・デッキ・レシピ ----
     const A = await page();
@@ -130,6 +131,16 @@ function serve() {
       await pg.click('#modal button.btn.primary:has-text("閉じる")'); await pg.waitForTimeout(300);
     };
     const mvN = (pg, k) => pg.evaluate((x) => (window.__mv || {})[x] || 0, k);
+    // 手動操作をオフにすると、カードのメニューから手動の項目が消える（切り替えは「手動操作」の欄）
+    await P.click('.manual-toggle'); await P.uncheck('.manual-switch input'); await P.waitForTimeout(100);
+    await P.click('.side.me .hand-zone .bcard >> nth=0'); await P.waitForSelector('#bmenu');
+    const offMenu = await P.textContent('#bmenu');
+    check(!offMenu.includes('墓地に捨てる') && !offMenu.includes('山札の上に戻す') && offMenu.includes('マナチャージ'), '手動操作がオフなら、手札のメニューは召喚・マナチャージなどだけになる');
+    await P.keyboard.press('Escape'); await P.mouse.click(5, 5);
+    await P.check('.manual-switch input'); await P.click('.manual-toggle'); await P.waitForTimeout(100);
+    await P.click('.side.me .hand-zone .bcard >> nth=0'); await P.waitForSelector('#bmenu');
+    check((await P.textContent('#bmenu')).includes('墓地に捨てる'), '手動操作をオンに戻すと、手動の項目がまた出る');
+    await P.keyboard.press('Escape'); await P.mouse.click(5, 5);
     // 召喚（コストを支払わずに）→ 次のターンに攻撃してシールドを選ぶ
     await menu(P, '.side.me .pile >> nth=0', '山札をすべて見る');
     check(await P.locator('.pile-list .deck-row button').count() === 0, '山札の一覧には操作ボタンを並べない（カードを押して選ぶ）');

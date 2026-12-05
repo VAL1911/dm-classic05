@@ -1183,8 +1183,18 @@
   const flashStyle = (bc) => (flashAge(bc) < FLASH_MS ? `animation-delay:-${flashAge(bc)}ms` : '');
 
   // クリックで出す操作メニュー
+  /**
+   * 手動操作（カードを好きな場所へ動かす・タップ／アンタップ・山札や手札の操作など）を出すか。端末ごとに覚える。初期はオフ
+   * 効果はすべて自動処理になったので、普段は隠す。困った時は「手動操作」の欄で切り替える
+   */
+  const manualOn = () => localStorage.getItem('dm-manual-ops') === 'on';
+  /** 手動操作の項目（オフなら出さない） */
+  const MAN = (it) => (manualOn() ? it : null);
   function openMenu(e, title, items) {
     e.stopPropagation();
+    // 手動操作がオフで消えた項目のあとに残る区切り線を整理し、何も残らなければメニューを出さない
+    items = items.filter(Boolean).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
+    if (!items.some((it) => it !== '-')) { if (!manualOn() && !title) toast('手動操作はオフです（「ターン終了」の下の「手動操作」で切り替えられます）'); return; }
     closeMenu();
     const m = h('div.menu', { id: 'bmenu', onclick: (ev) => ev.stopPropagation() },
       title ? h('div.menu-title', null, title) : null,
@@ -3537,13 +3547,13 @@
       !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）' + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle') : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', withPay({ as: 'summon' }, pay))), !evo && !!R.playLock(s, x, bt.net.uid, 'summon')] : null,
       ['マナチャージ' + (R.playerFxOf(s, bt.net.uid, 'noCharge').length ? '（効果で置けない）' : ''), () => send({ t: 'charge', k: c.k }), !myTurn || me.charged || R.playerFxOf(s, bt.net.uid, 'noCharge').length > 0],
       '-',
-      ['相手に見せる', () => send({ t: 'reveal', k: c.k })],
-      ['マナゾーンに置く（タップして）', () => mv(c.k, 'mana', { tapped: true })],
-      ['マナゾーンに置く', () => mv(c.k, 'mana')],
-      ['シールドに加える', () => mv(c.k, 'shield')],
-      ['墓地に捨てる', () => mv(c.k, 'grave')],
-      ['山札の上に戻す', () => mv(c.k, 'deck', { pos: 'top' })],
-      ['山札の下に戻す', () => mv(c.k, 'deck', { pos: 'bottom' })],
+      MAN(['相手に見せる', () => send({ t: 'reveal', k: c.k })]),
+      MAN(['マナゾーンに置く（タップして）', () => mv(c.k, 'mana', { tapped: true })]),
+      MAN(['マナゾーンに置く', () => mv(c.k, 'mana')]),
+      MAN(['シールドに加える', () => mv(c.k, 'shield')]),
+      MAN(['墓地に捨てる', () => mv(c.k, 'grave')]),
+      MAN(['山札の上に戻す', () => mv(c.k, 'deck', { pos: 'top' })]),
+      MAN(['山札の下に戻す', () => mv(c.k, 'deck', { pos: 'bottom' })]),
     ]);
   }
   function menuBattle(e, c, mine) {
@@ -3551,22 +3561,23 @@
     openMenu(e, (mine ? '' : '相手の') + x.name, [
       mine && !gear ? (() => { const why = cantAttackReason(c); return [why ? `攻撃する（${why}）` : '攻撃する', () => startPick('attack', c.k), !!why]; })() : null,
       mine && gear ? ['クロスする（クリーチャーを選ぶ）', () => startPick('cross', c.k), !s.players[bt.net.uid].battle.some((b) => b.k !== c.k && card(b.id).type !== 'クロスギア')] : null,
-      [c.tapped ? 'アンタップ' : 'タップ', () => send({ t: 'tap', k: c.k, v: !c.tapped })],
+      MAN([c.tapped ? 'アンタップ' : 'タップ', () => send({ t: 'tap', k: c.k, v: !c.tapped })]),
       c.under.length ? ['進化元を見る', () => { bt.modal = { kind: 'under', k: c.k }; render(); }] : null,
-      !gear ? ['一時効果を付ける…（このターン）', () => buffDialog(c)] : null,
-      R.tmp(s, c) ? ['一時効果を外す', () => send({ t: 'buff', k: c.k, clear: true })] : null,
+      !gear ? MAN(['一時効果を付ける…（このターン）', () => buffDialog(c)]) : null,
+      R.tmp(s, c) ? MAN(['一時効果を外す', () => send({ t: 'buff', k: c.k, clear: true })]) : null,
       ...(mine ? R.grantedTT(s, c).map(({ src }) => { const why = R.playLock(s, x, bt.net.uid, 'tt') || cantAttackReason(c); const ok = !why || why === '攻撃できないクリーチャーです'; return [`TT能力を使う（「${card(src.id).name}」の能力）${ok ? '' : `（${why}）`}`, () => send({ t: 'tap', k: c.k, v: true, as: 'tt', via: src.k }), !ok]; }) : []),
       mine && linesAt(x, 'tapAbility').length ? (() => { const why = R.playLock(s, x, bt.net.uid, 'tt') || cantAttackReason(c); return [why && why !== '攻撃できないクリーチャーです' ? `TT能力を使う（${why}）` : 'TT能力を使う（攻撃するかわりにタップ）', () => send({ t: 'tap', k: c.k, v: true, as: 'tt' }), !!why && why !== '攻撃できないクリーチャーです']; })() : null,
       '-',
-      ['破壊する（墓地へ）', () => mv(c.k, 'grave', { as: 'destroy' })],
-      ['手札に戻す', () => mv(c.k, 'hand')],
-      ['マナゾーンに送る', () => mv(c.k, 'mana')],
-      ['シールドに加える', () => mv(c.k, 'shield')],
-      ['山札の上に置く', () => mv(c.k, 'deck', { pos: 'top' })],
-      ['山札の下に置く', () => mv(c.k, 'deck', { pos: 'bottom' })],
+      MAN(['破壊する（墓地へ）', () => mv(c.k, 'grave', { as: 'destroy' })]),
+      MAN(['手札に戻す', () => mv(c.k, 'hand')]),
+      MAN(['マナゾーンに送る', () => mv(c.k, 'mana')]),
+      MAN(['シールドに加える', () => mv(c.k, 'shield')]),
+      MAN(['山札の上に置く', () => mv(c.k, 'deck', { pos: 'top' })]),
+      MAN(['山札の下に置く', () => mv(c.k, 'deck', { pos: 'bottom' })]),
     ]);
   }
   function menuGear(e, g) {
+    if (!manualOn()) return openMenu(e, '', []); // 手動操作だけのメニュー
     openMenu(e, card(g.id).name + '（クロス中）', [
       ['クロスを外す', () => send({ t: 'uncross', k: g.k })],
       [g.tapped ? 'アンタップ' : 'タップ', () => send({ t: 'tap', k: g.k, v: !g.tapped })],
@@ -3574,6 +3585,7 @@
     ]);
   }
   function menuMana(e, c, mine) {
+    if (!manualOn()) return openMenu(e, '', []); // 手動操作だけのメニュー
     openMenu(e, (mine ? '' : '相手の') + card(c.id).name + '（マナ）', [
       [c.tapped ? 'アンタップ' : 'タップ', () => send({ t: 'tap', k: c.k, v: !c.tapped })],
       '-',
@@ -3583,6 +3595,7 @@
     ]);
   }
   function menuShield(e, c, mine) {
+    if (!manualOn()) return openMenu(e, '', []); // 手動操作だけのメニュー
     openMenu(e, mine ? '自分のシールド' : '相手のシールド', [
       [mine ? '手札に加える（ブレイク）' : 'ブレイクする（相手の手札へ）', () => mv(c.k, 'hand')],
       !mine ? ['見る（元に戻す）', () => { send({ t: 'peekShield', k: c.k }); showCard(card(c.id)); }] : null,
@@ -3608,6 +3621,7 @@
   const ZONE_CHOICES = [['hand', '手札'], ['mana', 'マナゾーン'], ['grave', '墓地'], ['shield', 'シールド'], ['battle', 'バトルゾーン']];
 
   function menuDeck(e) {
+    if (!manualOn()) return openMenu(e, '', []); // 手動操作だけのメニュー
     const me = bt.state.players[bt.net.uid], empty = !me.deck.length, max = Math.min(10, me.deck.length || 1);
     openMenu(e, `自分の山札（${me.deck.length}枚）`, [
       ['1枚ドロー', () => send({ t: 'draw', n: 1 }), empty],
@@ -3634,6 +3648,7 @@
     ]);
   }
   function menuOppDeck(e, uid) {
+    if (!manualOn()) return openMenu(e, '', []); // 手動操作だけのメニュー
     const p = bt.state.players[uid], empty = !p.deck.length;
     openMenu(e, `${p.name}の山札（${p.deck.length}枚）`, [
       ['山札を見る（選んで墓地に置かせる）', () => { send({ t: 'look', target: uid }); bt.modal = { kind: 'oppDeck', uid }; render(); }, empty],
@@ -3642,6 +3657,7 @@
     ]);
   }
   function menuOppHand(e, uid) {
+    if (!manualOn()) return openMenu(e, '', []); // 手動操作だけのメニュー
     const p = bt.state.players[uid], empty = !p.hand.length;
     openMenu(e, `${p.name}の手札（${p.hand.length}枚）`, [
       ['見ないで1枚選び、捨てさせる', () => send({ t: 'randomDiscard', target: uid, n: 1 }), empty],
@@ -3651,6 +3667,7 @@
     ]);
   }
   function menuMyHandAll(e) {
+    if (!manualOn()) return openMenu(e, '', []); // 手動操作だけのメニュー
     const p = bt.state.players[bt.net.uid], empty = !p.hand.length;
     openMenu(e, `自分の手札（${p.hand.length}枚）`, [
       ['手札をすべて相手に見せる', () => send({ t: 'revealHand' }), empty],
@@ -4127,8 +4144,11 @@
       }, 'EXターン開始') : null,
       // ドロー・全アンタップ・1手戻すは、押し間違えないよう「手動操作」の欄にしまう（投了は ☰ メニュー）
       h('div.manual-box', null,
-        h('button.manual-toggle', { onclick: () => { bt.manualOpen = !bt.manualOpen; render(); }, 'aria-expanded': bt.manualOpen ? 'true' : 'false' }, (bt.manualOpen ? '▾' : '▸') + ' 手動操作'),
+        h('button.manual-toggle', { onclick: () => { bt.manualOpen = !bt.manualOpen; render(); }, 'aria-expanded': bt.manualOpen ? 'true' : 'false' }, (bt.manualOpen ? '▾' : '▸') + ' 手動操作' + (manualOn() ? '（オン）' : '')),
         bt.manualOpen ? [
+          h('label.manual-switch', { title: 'カードを好きな場所へ動かす・タップ／アンタップ・山札や手札の操作などを、カードのメニューに出します（この端末だけ）' },
+            h('input', { type: 'checkbox', checked: manualOn(), onchange: (ev) => { localStorage.setItem('dm-manual-ops', ev.target.checked ? 'on' : 'off'); toast(ev.target.checked ? 'カードのメニューに手動操作を出します' : '手動操作を隠しました'); render(); } }),
+            ' カードのメニューに手動操作を出す'),
           h('button.btn', { onclick: () => send({ t: 'draw', n: 1 }), disabled: !!s.winner }, 'ドロー'),
           h('button.btn', { onclick: () => send({ t: 'untapAll' }), disabled: !!s.winner }, '全アンタップ'),
           h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
