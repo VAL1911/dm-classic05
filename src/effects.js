@@ -152,7 +152,62 @@
   }
 
   function classifyCard(info) {
+    const d = dataOf(info);
+    if (d) return { id: info.id, name: info.name, lines: d.lines.map((l, i) => expandLine(l, info.text[i])) };
+    return computeCard(info);
+  }
+  function computeCard(info) {
     return { id: info.id, name: info.name, lines: info.text.map((t) => ({ text: t, ...classifyLine(t, info) })) };
+  }
+
+  // ---------- 効果のデータ（data/effects.json。tools/build-effects.js で作る） ----------
+  /**
+   * カードの文を読み取った結果を事前に書き出したもの。読み込んでいれば、カードの分類とキーワード能力はデータから返す。
+   * 文がデータと違うカード（データが古い）は、その場で読み取る
+   */
+  let DATA = null;
+  const DATA_VERSION = 1;
+  function useData(d) { DATA = d && d.version === DATA_VERSION ? d : null; return !!DATA; }
+  function dataOf(info) {
+    if (!DATA || !info) return null;
+    const d = DATA.cards[info.id] || DATA.cards[DATA.alias[info.id]];
+    if (!d || d.lines.length !== info.text.length || d.lines.some((l, i) => l.h !== textHash(info.text[i]))) return null;
+    return d;
+  }
+  /** 文の確認用の短い値（データが古くなっていないかを見る） */
+  function textHash(t) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(36);
+  }
+  /** データの行（既定値は省いてある）を、classifyLine と同じ形に戻す */
+  function expandLine(l, text) {
+    return { text, kind: l.kind, prefix: l.prefix || null, timing: l.timing || null, effects: (l.effects || []).map((e) => ({ ...e })),
+      ...(l.kind === 'ability' ? { optional: !!l.optional, conditional: !!l.conditional } : {}) };
+  }
+  /** 1枚分のデータ（書き出し用）。既定値（null・false・空）は書かない */
+  function buildCardData(info) {
+    const lines = computeCard(info).lines.map((l) => {
+      const o = { h: textHash(l.text), kind: l.kind };
+      if (l.prefix) o.prefix = l.prefix;
+      if (l.timing) o.timing = l.timing;
+      if (l.effects.length) o.effects = l.effects;
+      if (l.optional) o.optional = true;
+      if (l.conditional) o.conditional = true;
+      return o;
+    });
+    return { keywords: computeKeywords(info), lines };
+  }
+  /** 全カードのデータ。再録で文が同じカードは alias で初収録のカードを指す */
+  function buildData(cards) {
+    const out = { version: DATA_VERSION, cards: {}, alias: {} };
+    const byId = Object.fromEntries(cards.map((c) => [c.id, c]));
+    for (const c of cards) {
+      const root = c.reprintOf && byId[c.reprintOf];
+      if (root && root.type === c.type && JSON.stringify(root.text) === JSON.stringify(c.text)) { out.alias[c.id] = root.id; continue; }
+      out.cards[c.id] = buildCardData(c);
+    }
+    return out;
   }
 
   /**
@@ -240,6 +295,10 @@
   }
   /** カードが持つキーワード能力の key の配列 */
   function keywordsOf(card) {
+    const d = dataOf(card);
+    return d ? d.keywords.slice() : computeKeywords(card);
+  }
+  function computeKeywords(card) {
     const got = new Set();
     const creature = /クリーチャー/.test(card.type || '');
     for (const t of card.text || []) {
@@ -253,5 +312,5 @@
     return KEYWORDS.filter((k) => got.has(k.key)).map((k) => k.key);
   }
 
-  root.DMEffects = { classifyLine, classifyCard, automation, keywordsOf, KEYWORDS, TIMINGS, TIMING_LABEL, EFFECTS, SIMPLE };
+  root.DMEffects = { classifyLine, classifyCard, automation, keywordsOf, useData, buildData, computeCard, computeKeywords, textHash, DATA_VERSION, KEYWORDS, TIMINGS, TIMING_LABEL, EFFECTS, SIMPLE };
 })(typeof window !== 'undefined' ? window : globalThis);

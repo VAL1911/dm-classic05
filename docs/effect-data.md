@@ -28,10 +28,9 @@ timing の内訳：static 291・enter 195・spell 212・attack 85・destroyed 71
   "cards": {
     "DM-01-001": {
       "keywords": ["blocker", "wbreaker"],          // DMEffects.keywordsOf と同じ（フィルター・常在の判定用）
-      "image": null,                                  // 将来の手描き画像（Web・VRChat 共通）。今は空
       "lines": [
         {
-          "text": "このクリーチャーがバトルゾーンに出た時、カードを1枚引いてもよい。",
+          "h": "1fhea4r",             // 文の確認用の短い値（文そのものは cards.json にある。違えばデータが古いのでその場で読み取る）
           "kind": "trigger",          // keyword / mechanic / static / trigger / spell / tt / ss / special
           "prefix": null,             // TT / SS / WS / MM / SV / AC / TR
           "timing": "enter",          // 上の timing 19種（static・spell は kind で表す）
@@ -121,3 +120,12 @@ SPECIALS の113種は、それぞれに名前（id）を付ける。データに
 - op・abil・special の名前は英語の短い名前（コードで使うため）。説明は日本語で、この文書に一覧を置く。
 - データに入れるのは「文から読み取ったもの」だけ。盤面の状態で変わるもの（いまのパワー・候補のカード）は実行時に計算する。
 - `version` を上げたら、Unity 側の読み込みも合わせて直す。
+
+## 5. 進み具合
+
+- [x] ① 分類とキーワード能力（`data/effects.json` の kind・prefix・timing・effects・optional・conditional・keywords）。
+  既定値（null・false・空）は書かない。画像の欄は画像を足すときに追加する。
+- [ ] ② 一般的な効果の手順（steps・target・cond・delayed）
+- [ ] ③ 個別の処理（special）
+- [ ] ④ 盤面の計算（abil）
+- [ ] Unity 向けの書き出し

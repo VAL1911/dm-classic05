@@ -21,11 +21,13 @@ GitHub Pages で公開（リポジトリ val1911/dm-classic05）。対戦相手�
 - `src/net.js`：通信（Firebase とテスト用のローカル）。`src/storage.js`：ブラウザ内の保存。
 - `src/app.css`、`src/index.template.html` → `tools/build-html.js` で **`dist/index.html` と `index.html` に1ファイルへまとめる**。
 - `data/cards.json`：カードのデータ（能力の文の行 `text`、ルビ）。キーワード能力のフラグはなく、能力の文の行から読み取る。
+- `data/effects.json`：効果のデータ（カードの文を読み取った結果。`tools/build-effects.js` で作る）。形は `docs/effect-data.md`。VRChat 版でも使う。
 - `docs/automation-status.md`：効果の自動処理の状況（`node tools/automation-audit.js` で作り直す）。
 - キーワード能力の区分は dmwiki も参照する：https://dmwiki.net/%E3%82%AD%E3%83%BC%E3%83%AF%E3%83%BC%E3%83%89%E8%83%BD%E5%8A%9B
 
 ## 手順（変更したら毎回）
 
+0. カードの文の読み取り（src/effects.js など）を変えたら `node tools/build-effects.js` で `data/effects.json` を作り直す（古いと単体テストが落ちる）
 1. `node tools/build-html.js`（src を変えたら必ず。index.html と dist/index.html も一緒にコミットする）
 2. `node --test tests/*.test.js`（単体テスト。すべて通ること）
 3. 自動テスト（約4〜5分）。最後に「すべての確認が通りました」と出ること。**揺らぎがあるので2回通す**。

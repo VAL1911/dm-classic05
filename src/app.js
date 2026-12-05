@@ -2,6 +2,8 @@
 (async function () {
   'use strict';
   const CARDS = JSON.parse(document.getElementById('data-cards').textContent);
+  // 効果のデータ（カードの文を読み取った結果。tools/build-effects.js で作る）
+  DMEffects.useData(JSON.parse(document.getElementById('data-effects').textContent));
   const SETS = JSON.parse(document.getElementById('data-sets').textContent);
   const STARTER = JSON.parse(document.getElementById('data-starter').textContent).decks;
   // クラシック05のデッキ構築の制限（制限カード・お助けカード）
