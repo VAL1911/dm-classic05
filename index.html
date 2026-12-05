@@ -3658,10 +3658,10 @@ body.duel .app > p.note{display:none}
   const ui = {
     tab: 'open', set: SETS.sets[0].id, mode: 'single', looseN: 5,
     current: null, revealed: 0, // 開封中の結果
-    filter: { set: '', civ: '', rarity: '', type: '', kw: '', cost: '', q: '', owned: 'owned', sort: 'no' },
+    filter: { set: '', civ: '', rarity: '', type: '', kw: '', race: '', cost: '', q: '', owned: 'owned', sort: 'no' },
     deck: null, // 編集中のデッキ／レシピの下書き（保存するまで反映しない）
     deckView: 'decks', // デッキタブの表示: decks | recipes
-    deckFilter: { set: '', civ: '', cost: '', type: '', kw: '', q: '', owned: '', sort: 'no', page: 0 },
+    deckFilter: { set: '', civ: '', cost: '', type: '', kw: '', race: '', q: '', owned: '', sort: 'no', page: 0 },
   };
   if (new URLSearchParams(location.search).get('room')) ui.tab = 'battle';
   function setSaveState(t) { $('#save-state').textContent = t; }
@@ -3911,6 +3911,25 @@ body.duel .app > p.note{display:none}
   const kwOf = (c) => { let r = kwCache.get(c.id); if (!r) { r = DMEffects.keywordsOf(c); kwCache.set(c.id, r); } return r; };
   /** プルダウンの選択肢（件数は絞り込んだ後の一覧の表示件数で分かるので出さない） */
   const KW_OPTIONS = [['', 'すべて'], ...DMEffects.KEYWORDS.map((k) => [k.key, k.label])];
+  /** 種族のフィルター：カードに書かれた種族を1つずつ（「A/B」のカードは A でも B でも出る）。五十音順 */
+  const RACE_OPTIONS = [['', 'すべて'], ...[...new Set(CARDS.cards.flatMap((c) => c.races))].sort((a, b) => a.localeCompare(b, 'ja')).map((r) => [r, r])];
+  /**
+   * 検索欄：入力が止まってから一覧を描き直す。日本語の変換中（IME）は描き直さない
+   * （描き直すと入力欄が作り直されて、変換前の文字が確定してしまうため）。変換が終わった時に描き直す
+   */
+  function searchBox(f, keep, placeholder, after) {
+    let t = null;
+    const go = (e) => {
+      f.q = e.target.value; if (after) after();
+      clearTimeout(t);
+      t = setTimeout(() => { if (!composing) render(); }, 250);
+    };
+    return h('input', { type: 'search', value: f.q, placeholder, 'data-keep': keep,
+      oninput: (e) => { if (e.isComposing || composing) { f.q = e.target.value; return; } go(e); },
+      oncompositionstart: () => { composing = true; },
+      oncompositionend: (e) => { composing = false; go(e); } });
+  }
+  let composing = false;
 
   // ---------- 所持リスト ----------
   function renderCollection() {
@@ -3923,11 +3942,12 @@ body.duel .app > p.note{display:none}
       sel('rarity', 'レアリティ', [['', 'すべて'], ...CARD_RAR_ORDER.map((r) => [r, r])]),
       sel('type', 'タイプ', [['', 'すべて'], ...[...new Set(CARDS.cards.map((c) => c.type))].map((t) => [t, t])]),
       sel('kw', 'キーワード能力', KW_OPTIONS),
+      sel('race', '種族', RACE_OPTIONS),
       sel('cost', 'コスト', [['', 'すべて'], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)]), ['8+', '8以上']]),
       sel('owned', '表示', [['owned', '所持カードのみ'], ['all', '未所持も表示'], ['missing', '未所持のみ'], ['dupes', '2枚以上']]),
       sel('sort', '並び順', [...SORT_OPTIONS, ['rarity', 'レアリティ順'], ['count', '所持数順'], ['name', '名前順']]),
       h('div', null, h('div.label', null, '検索（名前・種族・効果）'),
-        h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー（読みでも探せます）', oninput: (e) => { f.q = e.target.value; clearTimeout(renderCollection.t); renderCollection.t = setTimeout(() => { render(); const i = $('input[type=search]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); } })),
+        searchBox(f, 'colsearch', '例: ブロッカー（読みでも探せます）')),
     ));
     const q = f.q.trim();
     // 弾指定なし：再録は初収録の1枚にまとめる／弾指定あり：その弾の版として表示
@@ -3944,6 +3964,7 @@ body.duel .app > p.note{display:none}
       if (f.rarity && c.rarity !== f.rarity) return false;
       if (f.type && c.type !== f.type) return false;
       if (f.kw && !kwOf(c).includes(f.kw)) return false;
+      if (f.race && !c.races.includes(f.race)) return false;
       if (f.cost && (f.cost === '8+' ? c.cost < 8 : c.cost !== +f.cost)) return false;
       if (q && !(c.name + (c.ruby || '') + c.races.join() + c.text.join()).includes(q)) return false;
       return true;
@@ -4314,6 +4335,7 @@ body.duel .app > p.note{display:none}
       if (f.civ === 'multi' ? c.civ.length < 2 : f.civ && !c.civ.includes(f.civ)) return false;
       if (f.type && c.type !== f.type) return false;
       if (f.kw && !kwOf(c).includes(f.kw)) return false;
+      if (f.race && !c.races.includes(f.race)) return false;
       if (f.cost && (f.cost === '8+' ? c.cost < 8 : c.cost !== +f.cost)) return false;
       if (q && !(c.name + (c.ruby || '') + c.races.join() + c.text.join()).includes(q)) return false;
       return true;
@@ -4373,10 +4395,11 @@ body.duel .app > p.note{display:none}
       h('div', null, h('div.label.kw-label', null, 'キーワード能力',
         h('button.help-btn', { type: 'button', title: 'キーワード能力の説明を見る', onclick: () => showKwHelp(Math.max(0, KW_HELP.findIndex((x) => KW_HELP_KEY[x[1]] === f.kw)), (key) => { f.kw = key; f.page = 0; render(); toast(`「${(DMEffects.KEYWORDS.find((k) => k.key === key) || {}).label}」で絞り込みました`); }) }, '？ 説明')),
         h('select', { onchange: (e) => { f.kw = e.target.value; f.page = 0; render(); } }, KW_OPTIONS.map(([v, t]) => h('option', { value: v, selected: f.kw === v }, t)))),
+      sel('race', '種族', RACE_OPTIONS),
       sel('cost', 'コスト', [['', 'すべて'], ...[1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), String(n)]), ['8+', '8以上']]),
       sel('sort', '並び順', SORT_OPTIONS),
       h('div', null, h('div.label', null, '検索（名前・種族・効果）'),
-        h('input', { type: 'search', value: f.q, placeholder: '例: ブロッカー（読みでも探せます）', 'data-keep': 'decksearch', oninput: (e) => { f.q = e.target.value; f.page = 0; clearTimeout(renderDeckEditor.t); renderDeckEditor.t = setTimeout(render, 250); } })));
+        searchBox(f, 'decksearch', '例: ブロッカー（読みでも探せます）', () => { f.page = 0; })));
     const pool = h('div.panel', null, filters,
       h('div.note', { style: 'margin-bottom:8px' }, `${list.length}件　カードを押すと1枚追加。薄いカードは未所持です`),
       pager(),

@@ -56,6 +56,21 @@ function serve() {
       await A.click('#modal button:has-text("閉じる")');
       await A.locator('.filters input[type=search]').fill(''); await A.waitForTimeout(400);
     }
+    {
+      // 日本語の変換中は一覧を描き直さない（描き直すと変換前の文字が確定してしまう）
+      const box = A.locator('.filters input[type=search]');
+      await box.click();
+      const cdp = await A.context().newCDPSession(A);
+      await cdp.send('Input.imeSetComposition', { text: 'じゅもん', selectionStart: 4, selectionEnd: 4 }); await A.waitForTimeout(600);
+      const stillSame = await A.evaluate(() => document.activeElement && document.activeElement.type === 'search' && document.activeElement.value === 'じゅもん');
+      await cdp.send('Input.insertText', { text: '呪文' }); await A.waitForTimeout(600);
+      check(stillSame && (await box.inputValue()) === '呪文', '検索欄は日本語の変換中に確定されず、変換後の文字で検索する');
+      await box.fill(''); await A.waitForTimeout(400);
+      await A.selectOption('.filters select >> nth=5', 'エンジェル・コマンド'); await A.waitForTimeout(200);
+      const races = await A.locator('.cards .card div.meta').allTextContents();
+      check(races.length > 0 && races.every((t) => t.includes('エンジェル・コマンド')), '種族のフィルターで、その種族を持つカード（複数種族のカードも）が出る');
+      await A.selectOption('.filters select >> nth=5', ''); await A.waitForTimeout(200);
+    }
     await A.click('#tabs button:has-text("デッキ")');
     check(await A.locator('.deck-item .chip.starter').count() === 3, '構築済みデッキ3つ（DMC-05〜07）が最初から入っている');
     await A.click('.deck-item:has-text("DMC-07") button:has-text("削除")'); await A.click('#modal button:has-text("削除する")'); await A.reload(); await A.click('#tabs button:has-text("デッキ")');
