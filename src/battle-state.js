@@ -455,8 +455,17 @@
       const si = s.infoOf(src.id);
       if (!si) continue;
       for (const t of si.text) {
-        const m = t.match(/^このクリーチャーがバトルゾーンにある間、バトルゾーンにある自分の(.+?)をタップし、攻撃する代わりに次のTT能力を使ってもよい/);
+        // 守護聖天アーク・バインは「このクリーチャーがバトルゾーンにある間、」がない書き方
+        const m = t.match(/^(?:このクリーチャーがバトルゾーンにある間、)?バトルゾーンにある自分の(.+?)をタップし、攻撃する代わりに次のTT能力を使ってもよい/);
         if (m && specMatch(s, m[1], c, uid, src, uid)) out.push({ src });
+      }
+    }
+    // 聖騎士サーベルフィーリ：このクリーチャーをタップして、バトルゾーンにあるクリーチャー1体（相手のも）のTT能力を使ってもよい
+    if (has(info, /^このクリーチャーで攻撃する代わりに、タップしてバトルゾーンにあるクリーチャー1体のTT能力を使ってもよい/)) {
+      for (const u of s.order) for (const src of s.players[u].battle) {
+        if (src.k === c.k || out.some((x) => x.src.k === src.k)) continue;
+        const si = s.infoOf(src.id);
+        if (si && si.type.includes('クリーチャー') && has(si, /^TT\s*[−\-ー]/)) out.push({ src });
       }
     }
     for (const g of c.gears) if (has(s.infoOf(g.id), /^これをクロスしたクリーチャーで攻撃するかわりに、?タップして次のTT能力を使ってもよい/)) out.push({ src: g });

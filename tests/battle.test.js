@@ -1206,3 +1206,16 @@ test('ラッキー・ダーツ：相手が、頼んだ人のシールドを1つ�
   s = r.add(r.O, 'answerAsk', { sid: x.id, n: 1, pick: sh[2] });
   assert.ok(s.asks.at(-1).done); assert.strictEqual(s.asks.at(-1).pick, sh[2]);
 });
+
+// ---------- TTの使い方を変える ----------
+const TTX = ['守護聖天アーク・バイン', '聖騎士サーベルフィーリ', '光器メラーニヤ', '刃滅人形ポール', 'ボルシャック・ドラゴン', '青銅の鎧', '汽車男', 'アクア・ソルジャー', 'クリスタル・ランサー', 'ホーリー・スパーク'];
+test('TT：アーク・バインがいれば、自分の光のクリーチャーをタップしてアーク・バインのTT能力を使える', () => {
+  const r = stRoom(TTX); const ab = r.put(r.P, '守護聖天アーク・バイン'); const light = r.put(r.P, '光器メラーニヤ'), fire = r.put(r.P, 'ボルシャック・ドラゴン');
+  assert.ok(SR.grantedTT(r.S(), r.card(light)).some((x) => x.src.k === ab));
+  assert.ok(!SR.grantedTT(r.S(), r.card(fire)).some((x) => x.src.k === ab), '光以外は使えない');
+});
+test('TT：サーベルフィーリは、バトルゾーンのTT能力を持つクリーチャー（相手のも）のTT能力を使える', () => {
+  const r = stRoom(TTX); const sf = r.put(r.P, '聖騎士サーベルフィーリ'); const mine = r.put(r.P, '刃滅人形ポール'), theirs = r.put(r.O, '刃滅人形ポール'); r.put(r.P, '青銅の鎧');
+  const ks = SR.grantedTT(r.S(), r.card(sf)).map((x) => x.src.k);
+  assert.ok(ks.includes(mine) && ks.includes(theirs)); assert.strictEqual(ks.length, 2, 'TT能力のないクリーチャーは出ない');
+});
