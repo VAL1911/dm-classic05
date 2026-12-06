@@ -1496,3 +1496,42 @@ test('崩壊と灼熱の牙（collapse）：このターン、相手のクリー
   const asks = s.asks.filter((y) => !y.done && y.to === r.O);
   assert.deepStrictEqual(asks.map((y) => y.kind), ['manaToGrave', 'shieldToGrave']);
 });
+
+test('チーキ・クーレ（ブロックした時）・エンペラー・マロル（ブロックされたとき）：バトルは行われない', () => {
+  const r = stRoom(['不屈の使徒チーキ・クーレ', 'エンペラー・マロル', ...AT.slice(2)]);
+  const ck = B.find(r.S(), r.put(r.O, '不屈の使徒チーキ・クーレ')).card, bol = B.find(r.S(), r.put(r.P, 'ボルシャック・ドラゴン')).card;
+  const res = B.rules.battleKills(r.S(), bol, ck, 99999, 0, true);
+  assert.ok(!res.killA && !res.killD);
+  const em = B.find(r.S(), r.put(r.P, 'エンペラー・マロル')).card, ag = B.find(r.S(), r.put(r.O, 'アクア・ガード')).card;
+  const r2 = B.rules.battleKills(r.S(), em, ag, 0, 99999, true);
+  assert.ok(!r2.killA && !r2.killD);
+});
+test('クリーチャーが出るまで表向きにする（偶発と弾幕の要塞）', () => {
+  const r = stRoom(AT);
+  const p = r.S().players[r.P], n0 = p.deck.length, i = p.deck.findIndex((c) => (infoOf(c.id).type || '').includes('クリーチャー'));
+  r.add(r.P, 'revealUntil', { stop: 'creature' });
+  const rv = r.S().players[r.P].reveal;
+  assert.strictEqual(rv.length, i + 1);
+  assert.ok(infoOf(rv[rv.length - 1].id).type.includes('クリーチャー'));
+  assert.strictEqual(r.S().players[r.P].deck.length, n0 - i - 1);
+});
+test('効果の分類：誘発の主語（このカード以外の出来事で誘発する行）', () => {
+  require(path.join(__dirname, '../src/effects.js'));
+  const E = globalThis.DMEffects;
+  const tim = (name, re) => { const c = byName(name); const t = c.text.find((x) => re.test(x)); return E.classifyLine(t, c); };
+  assert.strictEqual(tim('屑男', /破壊された時/).timing, 'raceDestroyed');
+  assert.strictEqual(tim('魔刻の騎士オルゲイト', /破壊された時/).timing, 'raceDestroyed');
+  assert.strictEqual(tim('命運の伝道師ラミエル', /破壊された時/).timing, 'raceDestroyed');
+  assert.strictEqual(tim('ドルンカ', /攻撃する時/).timing, 'oppAttack');
+  assert.strictEqual(tim('疾風の守護者スール・ミース', /攻撃する時/).timing, 'raceAttack');
+  assert.strictEqual(tim('邪悪の魔黒デビル・マーシャル', /攻撃する時/).timing, 'raceAttack');
+  assert.strictEqual(tim('超神機鎧冑ゼノメノン', /ブロックされなかった時/).timing, 'raceUnblocked');
+  assert.strictEqual(tim('単車男', /出たとき/).timing, 'otherEnter');
+  assert.strictEqual(tim('微笑妖精レイリン', /出した時/).timing, 'otherEnter');
+  assert.strictEqual(tim('凶星王ダーク・ヒドラ', /出た時/).timing, 'otherEnter');
+  assert.strictEqual(tim('バウンサー・イール', /ブロッカー/).kind, 'keyword');
+  assert.strictEqual(tim('光器サーシャ', /ブロッカー/).kind, 'keyword');
+  assert.strictEqual(tim('ルナ・イーグル', /可能であればブロック/).timing, 'static');
+  assert.strictEqual(tim('不屈の使徒チーキ・クーレ', /バトルは行われない/).timing, 'static');
+  assert.strictEqual(tim('大昆虫ジェネラルマンティス', /ブロックされなかった時/).timing, 'static');
+});

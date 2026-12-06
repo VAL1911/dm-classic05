@@ -457,6 +457,36 @@ function serve() {
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'S・トリガーXの後も2人の盤面が一致');
     }
     } else console.log('（S・トリガーXの確認は、クイック・ディフェンスが最初からシールドかマナにあったので省略）');
+    // ---- 誘発の主語・数え方（2回目の見直しで直した行）：単車男は自分が出ても墓地へ行かず、他のクリーチャーが出たら墓地へ。ゲット・レディは相手と同じ枚数まで引く ----
+    {
+      const SM_DECK = { 'DM-08-032': 4, 'DM-14-026': 4, 'DM-01-116': 4, 'DM-01-060': 4, 'DM-04-034': 4, 'DM-01-094': 4, 'DM-01-037': 4, 'DM-11-048': 4, 'DM-04-033': 4, 'DM-06-061': 4 };
+      for (const pg of [A, B]) {
+        await pg.evaluate((cards) => { const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1')); d.decks.push({ id: 'sm-test', name: '主語テスト', cards, createdAt: 0, updatedAt: 0 }); localStorage.setItem('dm-pack-sim/v1', JSON.stringify(d)); }, SM_DECK);
+        await pg.goto(base + '?net=local'); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('button:has-text("部屋を作る")');
+      }
+      await A.click('button:has-text("部屋を作る")'); await A.waitForSelector('.room-code'); const code3 = await A.textContent('.room-code');
+      await B.goto(base + '?net=local&room=' + code3); await B.waitForSelector('.room-code');
+      const pickSm = (pg) => pg.evaluate(() => { const sel = [...document.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.text.includes('主語テスト'))); sel.value = [...sel.options].find((o) => o.text.includes('主語テスト')).value; sel.dispatchEvent(new Event('change')); });
+      await pickSm(A); await A.click('button:has-text("着席する")'); await B.waitForTimeout(150); await pickSm(B); await B.click('button:has-text("着席する")'); await A.waitForTimeout(300);
+      const P3 = (await A.isEnabled('button:has-text("ターン終了")')) ? A : B;
+      const zoneOf = (pg, nm) => pg.evaluate((name) => { const { state: s, me } = window.__dmState(), p = s.players[me]; return ['battle', 'grave', 'hand', 'mana', 'shield', 'deck'].find((z) => p[z].some((x) => s.nameOf(x.id) === name)); }, nm);
+      const countIn = (pg, nm, z) => pg.evaluate(([name, zone]) => { const { state: s, me } = window.__dmState(); return s.players[me][zone].filter((x) => s.nameOf(x.id) === name).length; }, [nm, z]);
+      await fetchCard(P3, '単車男', 'battle'); await P3.waitForTimeout(500);
+      check(await countIn(P3, '単車男', 'battle') === 1, '誘発の主語：単車男は自分が出ただけでは墓地に置かれない');
+      await fetchCard(P3, 'アクア・ソルジャー', 'battle'); await P3.waitForTimeout(900);
+      if (await P3.isVisible('.effect-panel button:has-text("実行")')) { await P3.click('.effect-panel button:has-text("実行")'); await P3.waitForTimeout(400); }
+      check(await countIn(P3, '単車男', 'battle') === 0 && await countIn(P3, '単車男', 'grave') >= 1, '誘発の主語：自分の他のクリーチャーが出たら、単車男を墓地に置く');
+      const hands = () => P3.evaluate(() => { const { state: s, me } = window.__dmState(); const o = s.order.find((u) => u !== me); return [s.players[me].hand.length, s.players[o].hand.length]; });
+      await fetchCard(P3, 'ゲット・レディ', 'hand');
+      // 自分の手札を相手より少なくしておく（マナに置く）
+      while ((await hands())[0] > 3) { await P3.click('.side.me .hand-zone .bcard:not(:has-text("ゲット・レディ")) >> nth=0'); await P3.waitForSelector('#bmenu'); await P3.click('#bmenu button:has-text("山札の下に戻す")'); await P3.waitForTimeout(150); }
+      await P3.click('.side.me .hand-zone .bcard:has-text("ゲット・レディ") >> nth=0'); await P3.waitForSelector('#bmenu');
+      await P3.click('#bmenu button:has-text("呪文を唱える")'); await P3.click('#modal button:has-text("コストを支払わずに")'); await P3.waitForTimeout(900);
+      if (await P3.isVisible('.effect-panel button:has-text("実行")')) { await P3.click('.effect-panel button:has-text("実行")'); await P3.waitForTimeout(500); }
+      const [mh, oh] = await hands();
+      check(mh === oh, `数え方：ゲット・レディで相手の手札と同じ枚数まで引く（自分${mh}枚・相手${oh}枚）`);
+      check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '主語・数え方の確認の後も2人の盤面が一致');
+    }
   } catch (e) {
     console.error(e); failures++;
     if (process.env.FAILSHOT) for (const [i, pg] of ctx.pages().entries()) await pg.screenshot({ path: `${process.env.FAILSHOT}-${i}.png` }).catch(() => {});

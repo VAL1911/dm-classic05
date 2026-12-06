@@ -62,7 +62,7 @@
   const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
   /** 盤面を変える操作（1手戻すの対象） */
   const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'attackGo', 'replaceDestroy', 'declineReplace', 'reshield', 'revealUntilCreature', 'handCycle', 'roulette', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
-    'revealTop', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
+    'revealTop', 'revealUntil', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
 
   function mulberry32(a) {
     return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -680,7 +680,9 @@
     const ai = s.infoOf(a.id), di = s.infoOf(d.id), notes = [];
     const nm = (c) => `「${s.nameOf(c.id)}」`;
     const aWin = has(ai, /^このクリーチャーはすべてのバトルに勝つ/), dWin = has(di, /^このクリーチャーはすべてのバトルに勝つ/);
-    if (blocked && has(ai, /^このクリーチャーの攻撃がブロックされた場合、バトルは行われない/)) return { killA: false, killD: false, notes: [`${nm(a)}の攻撃はブロックされたので、バトルは行われない`] };
+    if (blocked && has(ai, /^このクリーチャーの攻撃がブロックされた場合、バトルは行われない|^このクリーチャーがブロックされたとき、バトルは行われない/)) return { killA: false, killD: false, notes: [`${nm(a)}の攻撃はブロックされたので、バトルは行われない`] };
+    // 不屈の使徒チーキ・クーレ：ブロックした時、バトルは行われない
+    if (blocked && has(di, /^このクリーチャーが攻撃をブロックした時、バトルは行われない/)) return { killA: false, killD: false, notes: [`${nm(d)}がブロックしたので、バトルは行われない`] };
     let killA = aWin && dWin ? false : aWin ? false : dWin ? true : ap <= dp;
     let killD = aWin && dWin ? false : dWin ? false : aWin ? true : dp <= ap;
     if (aWin || dWin) notes.push(`${nm(aWin ? a : d)}はすべてのバトルに勝つ`);
@@ -1998,6 +2000,18 @@
         if (!moved.length) return warn(`${p.name} の山札がありません`);
         p.reveal.push(...moved.map(fresh));
         log(`${p.name} が山札の上から${moved.length}枚を表向きにした：${moved.map((c) => '「' + name(c.id) + '」').join('')}`); return true;
+      }
+      case 'revealUntil': {
+        // 偶発と弾幕の要塞：自分の山札の上から、クリーチャーが出るまで表向きにする（出たクリーチャーも公開ゾーンへ）
+        const shown = [];
+        while (p.deck.length) {
+          const c = p.deck.shift(); shown.push(c);
+          const ci = s.infoOf(c.id);
+          if (ci && ci.type.includes('クリーチャー')) break;
+        }
+        if (!shown.length) return warn(`${p.name} の山札がありません`);
+        p.reveal.push(...shown.map(fresh));
+        log(`${p.name} がクリーチャーが出るまで山札の上から表向きにした：${shown.map((c) => '「' + name(c.id) + '」').join('')}`); return true;
       }
       case 'arrange': {
         const ks = Array.isArray(a.ks) ? a.ks : [];

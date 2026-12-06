@@ -1741,26 +1741,43 @@
     const s = bt.state, f = DMBattle.find(s, k);
     if (!f || !s.players[owner]) return;
     const races = card(f.card.id).races || [];
-    const cands = [...s.players[owner].battle, ...(f.zone !== 'battle' ? [f.card] : [])];
-    for (const b of cands) {
-      const ok = linesAt(card(b.id), timing).some((t) => {
-        if (b.k === k && /^このクリーチャーまたは/.test(t)) return true;
-        const m = t.match(/自分の(?:他の)?([^、。]+?)が(?:攻撃する|ブロックした|破壊された)時/);
-        return !!m && (b.k !== k || !/自分の他の/.test(t)) && raceHit(races, m[1].split('または'));
-      });
-      if (ok) addHint(b.id, timing, owner, b.k);
+    // 誘発の主語：「このクリーチャーまたは自分の他の○○」「（相手のターン中に）自分の（他の）○○」「相手の○○」「他のクリーチャー」
+    const hit = (t, b, u) => {
+      if (/^相手のターン中に/.test(t) && s.active === u) return false;
+      if (b.k === k && /^このクリーチャーまたは/.test(t)) return true;
+      if (b.k === k && f.zone !== 'battle') return false; // バトルゾーンを離れたカード自身は「このクリーチャーまたは〜」のときだけ
+      if (/^他のクリーチャーが/.test(t)) return b.k !== k;
+      const m = t.match(/(?:^|^相手のターン中に)(自分|相手)の(他の)?([^、。]+?)が(?:攻撃する|ブロックした|破壊された|相手プレイヤーを攻撃してブロックされなかった)時/);
+      if (!m) return false;
+      if ((m[1] === '自分') !== (owner === u)) return false;
+      if (m[2] && b.k === k) return false;
+      return m[3] === 'クリーチャー' || raceHit(races, m[3].split('または'));
+    };
+    for (const u of s.order) {
+      const cands = [...s.players[u].battle, ...(u === owner && f.zone !== 'battle' ? [f.card] : [])];
+      for (const b of cands) {
+        const lines = linesAt(card(b.id), timing).map((t) => t.replace(/^(?:TT|SS|WS|MM|SV|AC|TR)\s*[−\-ー]\s*/, ''));
+        if (lines.some((t) => hit(t, b, u))) addHint(b.id, timing, u, b.k);
+      }
     }
   }
   /** 「他のクリーチャーがバトルゾーンに出た時」：出たクリーチャー（k）を見て、バトルゾーンにあるカードの能力を誘発させる */
   function otherEnterHints(k) {
     const s = bt.state, f = DMBattle.find(s, k);
-    if (!f || f.zone !== 'battle' || !R.isCreature(card(f.card.id))) return;
+    if (!f || f.zone !== 'battle') return;
+    const gear = card(f.card.id).type === 'クロスギア';
+    bt.lastEnter = { k, id: f.card.id }; // 「そのクリーチャーと同じ種族」（凶星王ダーク・ヒドラ）で使う
+    if (!gear && !R.isCreature(card(f.card.id))) return;
     for (const u of s.order) for (const b of s.players[u].battle) {
       for (const l of DMEffects.classifyCard(card(b.id)).lines) {
         if (l.kind !== 'ability' || l.timing !== 'otherEnter') continue;
         const t = l.text;
-        if (b.k === k && !/このクリーチャーまたは/.test(t)) continue; // 自分自身が出た時は「このクリーチャーまたは〜」だけ
-        if (/自分の他のクリーチャーを(?:バトルゾーンに)?出した時/.test(t) && f.p !== u) continue;
+        // 微笑妖精レイリン：「クロスギアをバトルゾーンに出した時」は、自分のクロスギアが出た時だけ。クリーチャーの行はクロスギアでは誘発しない
+        if (/^クロスギアをバトルゾーンに出した時/.test(t) !== gear) continue;
+        if (gear) { if (f.p !== u) continue; addHint(b.id, 'otherEnter', u, b.k); break; }
+        // 自分自身が出た時は「このクリーチャーまたは〜」「自分のクリーチャーが出た時」（凶星王ダーク・ヒドラ）だけ
+        if (b.k === k && !/このクリーチャーまたは|^自分のクリーチャーが出た時/.test(t)) continue;
+        if (/自分の(?:他の)?クリーチャー(?:を(?:バトルゾーンに)?出した|が(?:バトルゾーンに)?出た)(?:時|とき)/.test(t) && f.p !== u) continue;
         if (/^このクリーチャーがバトルゾーンにある間、自分のドラゴンまたはドラゴノイドがバトルゾーンに出たとき/.test(t) && !(f.p === u && card(f.card.id).races.some((r) => r.includes('ドラゴン') || r.includes('ドラゴノイド')))) continue;
         if (/パワーがこのクリーチャーより大きい他のクリーチャー/.test(t) && !(R.power(s, f.card) > R.power(s, b))) continue;
         // 「自分の○○を出した時」「自分の○○が出たとき」：出たのが自分のその種族のクリーチャーの時だけ
@@ -1884,7 +1901,7 @@
     if (a.t === 'attack') {
       bt.lastAttack = { k: a.k, by: a.by, target: a.target };
       const hintsBefore = (bt.hints || []).map((x) => x.id).join();
-      if (!morphed(a.k)) { addHint(idOf(a.k), 'attack', a.by, a.k); raceHints('raceAttack', a.k, a.by); }
+      if (!morphed(a.k)) { addHint(idOf(a.k), 'attack', a.by, a.k); raceHints('raceAttack', a.k, a.by); raceHints('oppAttack', a.k, a.by); }
       // クロスしたクロスギアの「これをクロスしたクリーチャーが攻撃する時」
       const af = DMBattle.find(s, a.k);
       for (const g of (af && af.card.gears) || []) addHint(g.id, 'attack', a.by, g.k);
@@ -1903,7 +1920,7 @@
     if (a.t === 'block' && bt.lastAttack) bt.lastAttack.blocker = a.k || null;
     if (a.t === 'block' && bt.lastAttack) {
       if (a.k) { if (!morphed(a.k)) { addHint(idOf(a.k), 'block', a.by, a.k); raceHints('raceBlock', a.k, a.by); } if (!morphed(bt.lastAttack.k)) addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); }
-      else if (!morphed(bt.lastAttack.k)) addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k);
+      else if (!morphed(bt.lastAttack.k)) { addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k); if (bt.lastAttack.target === 'player') raceHints('raceUnblocked', bt.lastAttack.k, bt.lastAttack.by); }
     }
     const destroyed = a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : [];
     // 「かわりに〜してもよい」の答えを待っている破壊は、「破壊された時」をまだ誘発させない（使わなかったら誘発）
@@ -2297,7 +2314,7 @@
   // ---------- 効果の自動処理（呪文・バトルゾーンに出た時） ----------
   // 自分のカードの能力のうち、src/effects.js で「自動化しやすい」と分類した行を処理待ちに積み、テキスト順に実行する。
   // 実行は既存の手動操作（move・draw・tap など）を送るだけなので、盤面の計算は変わらない。
-  const AUTO_TIMINGS = new Set(['spell', 'enter', 'otherEnter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill', 'raceAttack', 'raceBlock', 'raceDestroyed']);
+  const AUTO_TIMINGS = new Set(['spell', 'enter', 'otherEnter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill', 'raceAttack', 'raceBlock', 'raceDestroyed', 'raceUnblocked', 'oppAttack']);
   const autoOn = () => localStorage.getItem('dm-auto-effects') !== 'off';
 
   /** 条件に合うカード（zones のカードから） */
@@ -2657,6 +2674,219 @@
   // ---------- 行ごとの処理（決まった言い回しの呪文など） ----------
   /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面。「〜てもよい」の部分は処理の中で聞く（行全体の「使いますか？」は出さない） */
   const SPECIALS = [
+    // 凶星王ダーク・ヒドラ：出たクリーチャーと同じ種族を持つクリーチャーを1体、墓地から手札へ
+    [/^自分のクリーチャーが出た時、そのクリーチャーと同じ種族を持つクリーチャーを1体、自分の墓地から手札に戻してもよい/, '出たクリーチャーと同じ種族のクリーチャーを1体、墓地から手札に戻す', async () => {
+      const e = bt.lastEnter, races = (e && card(e.id).races) || [];
+      if (!races.length) { toast('出たクリーチャーの種族が分かりません'); return; }
+      const ks = await pickZone('grave', 'mine', `墓地から手札に戻すクリーチャーを選んでください（${races.join('・')}。1体まで）`, 0, 1, (c) => R.isCreature(card(c.id)) && (card(c.id).races || []).some((r) => races.includes(r)));
+      for (const k of ks || []) mv(k, 'hand');
+    }],
+    // ---- 2回目の見直しで直した行（数え方「〜につき」・数・範囲・「その後」） ----
+    // エニグマ・カスケード：手札を好きな枚数捨て、同じ枚数引く
+    [/^自分の手札を、好きな枚数捨てる。その後、同じ枚数のカードを引く/, '手札を好きな枚数捨て、同じ枚数引く', async () => {
+      const ks = await pickZone('hand', 'mine', '捨てる手札を選んでください（好きな枚数。同じ枚数引く）', 0, 99);
+      if (!ks) return false;
+      for (const k of ks) { mv(k, 'grave'); await sleep(60); }
+      if (ks.length) send({ t: 'draw', n: ks.length });
+    }],
+    // マーシャル・クイーン：手札を3枚までシールド化し、同じ数の自分のシールドをブレイク
+    [/^このクリーチャーが出た時、自分の手札を3枚までシールド化する。その後、同じ数の自分のシールドをブレイクする/, '手札を3枚までシールドに加え、同じ数の自分のシールドをブレイク', async (src) => {
+      const ks = await pickZone('hand', 'mine', 'シールドに加える手札を選んでください（3枚まで）', 0, 3);
+      if (!ks) return false;
+      for (const k of ks) { mv(k, 'shield'); await sleep(60); }
+      if (!ks.length) return;
+      await sleep(80);
+      const me = bt.net.uid, sh = bt.state.players[me].shield.map((x, i) => ({ k: x.k, id: x.id, uid: me, zone: 'shield', label: `シールド${i + 1}` }));
+      const n = Math.min(ks.length, sh.length);
+      const bk = sh.length <= n ? sh.map((c) => c.k) : await askPick(`ブレイクする自分のシールドを選んでください（${n}枚）`, sh, n, n);
+      if (bk && bk.length) send({ t: 'breakShield', target: me, ks: bk, src: src.k });
+    }],
+    // ショック・ハリケーン：自分のクリーチャーを好きな数戻し、同じ数まで相手のクリーチャーを戻す
+    [/^バトルゾーンにある自分のクリーチャーを好きな数選び、自分の手札に戻す。その後、バトルゾーンにある相手のクリーチャーを同じ数選び、持ち主の手札に戻してもよい/, '自分のクリーチャーを好きな数戻し、同じ数まで相手のクリーチャーを戻す', async () => {
+      const me = bt.net.uid;
+      const mine = await pickCreatures('手札に戻す自分のクリーチャーを選んでください（好きな数）', (c, u) => u === me, 0, 99);
+      if (!mine) return false;
+      for (const k of mine) { mv(k, 'hand'); await sleep(60); }
+      if (!mine.length) return;
+      const s = bt.state, theirs = await pickCreatures(`手札に戻す相手のクリーチャーを選んでください（${mine.length}体まで）`, (c, u) => u !== me && !R.untargetable(s, c, me), 0, mine.length);
+      for (const k of theirs || []) { mv(k, 'hand'); await sleep(60); }
+    }],
+    // ラリシウス：相手の山札の上から1枚目と手札を見る
+    [/^このクリーチャーが攻撃するとき、相手の山札の上から1枚目と手札を見てもよい/, '相手の山札の上から1枚目と手札を見る', async () => {
+      const opp = oppOf(), top = bt.state.players[opp].deck[0];
+      send({ t: 'look', target: opp, n: 1 });
+      if (top) await askOption(`相手の山札の上から1枚目：「${card(top.id).name}」`, [['手札も見る', 1]]);
+      send({ t: 'peekHand', target: opp }); bt.modal = { kind: 'oppHand', uid: opp }; render();
+    }],
+    // エマージェンシー・タイフーン：2枚まで引き、その後手札を1枚捨てる
+    [/^カードを2枚まで引き、その後、自分の手札を1枚捨てる/, 'カードを2枚まで引き、手札を1枚捨てる', async () => {
+      const n = await askDrawUpTo(2);
+      if (n === null) return false;
+      if (n) { send({ t: 'draw', n }); await sleep(120); }
+      const ks = await pickZone('hand', 'mine', '捨てる手札を1枚選んでください', 1, 1);
+      for (const k of ks || []) mv(k, 'grave');
+    }],
+    // 護法僧リョクドウ：山札の上から2枚をマナへ。その後、マナからクリーチャーを1体手札に戻す
+    [/^このクリーチャーをバトルゾーンに出した時、自分の山札の上から2枚を自分のマナゾーンに置く。その後、クリーチャーを1体、自分のマナゾーンから手札に戻す/, '山札の上から2枚をマナへ置き、マナからクリーチャーを1体手札に戻す', async () => {
+      send({ t: 'deckTop', to: 'mana', n: 2 }); await sleep(120);
+      const ks = await pickZone('mana', 'mine', 'マナゾーンから手札に戻すクリーチャーを選んでください（1体）', 1, 1, (c) => R.isCreature(card(c.id)));
+      for (const k of ks || []) mv(k, 'hand');
+    }],
+    // インビンシブル・フォートレス：相手のシールドを3つまで墓地へ
+    [/^相手のシールドを3つまで選び、持ち主の墓地に置く/, '相手のシールドを3つまで選んで墓地に置く', async () => {
+      const opp = oppOf(), sh = bt.state.players[opp].shield.map((x, i) => ({ k: x.k, id: x.id, uid: opp, zone: 'shield', label: `シールド${i + 1}` }));
+      if (!sh.length) { toast('相手のシールドがありません'); return; }
+      const ks = await askPick('墓地に置く相手のシールドを選んでください（3つまで）', sh, Math.min(3, sh.length), Math.min(3, sh.length));
+      if (!ks) return false;
+      for (const k of ks) { mv(k, 'grave'); await sleep(60); }
+    }],
+    // ゲット・レディ：相手の手札が多ければ、同じ枚数になるまで引く
+    [/^相手の手札が自分の手札より多ければ、相手の手札と同じ枚数になるまでカードを引く/, '相手の手札と同じ枚数になるまで引く', () => {
+      const s = bt.state, n = s.players[oppOf()].hand.length - s.players[bt.net.uid].hand.length;
+      if (n > 0) send({ t: 'draw', n }); else toast('相手の手札が自分より多くないので、引きません');
+    }],
+    // 覚醒のタンザナイト：墓地のクリーチャーを1体選び、同じ名前のクリーチャーをすべて墓地から手札へ
+    [/^(?:TT\s*[−\-ー]\s*)?自分の墓地からクリーチャーを1体選ぶ。そのクリーチャーと同じ名前のクリーチャーをすべて、自分の墓地から手札に戻す/, '墓地のクリーチャーを1体選び、同じ名前のものをすべて手札に戻す', async () => {
+      const ks = await pickZone('grave', 'mine', '自分の墓地からクリーチャーを1体選んでください（同じ名前のものをすべて手札に戻す）', 1, 1, (c) => R.isCreature(card(c.id)));
+      if (!ks || !ks.length) return ks ? undefined : false;
+      const g = bt.state.players[bt.net.uid].grave, nm = card(g.find((c) => c.k === ks[0]).id).name;
+      for (const c of g.filter((x) => R.isCreature(card(x.id)) && card(x.id).name === nm)) { mv(c.k, 'hand'); await sleep(60); }
+    }],
+    // ストマック・ガーデン：相手のクリーチャー1体と、それにクロスされたクロスギアをすべてマナへ
+    [/^バトルゾーンにある相手のクリーチャーを1体選び、そのクリーチャーとそれにクロスされているクロスギアをすべて持ち主のマナゾーンに置く/, '相手のクリーチャー1体と、そのクロスギアをマナゾーンに置く', async () => {
+      const me = bt.net.uid, s = bt.state;
+      const ks = await pickCreatures('マナゾーンに置く相手のクリーチャーを選んでください（1体）', (c, u) => u !== me && !R.untargetable(s, c, me), 1, 1);
+      if (!ks || !ks.length) return ks ? undefined : false;
+      const f = DMBattle.find(bt.state, ks[0]);
+      for (const g of (f && f.card.gears) || []) { mv(g.k, 'mana'); await sleep(60); }
+      mv(ks[0], 'mana');
+    }],
+    // 偶発と弾幕の要塞：クリーチャーが出るまで表向きにし、それよりパワーの小さいクリーチャーをすべて破壊。表向きにしたカードはすべて墓地へ
+    [/^自分の山札の上から、クリーチャーが出るまでカードを表向きにする。そのクリーチャーよりパワーの小さいクリーチャーをすべて破壊する。表向きにしたカードをすべて自分の墓地に置く/, 'クリーチャーが出るまで表向きにし、それよりパワーの小さいクリーチャーをすべて破壊。表向きのカードは墓地へ', async () => {
+      const me = bt.net.uid;
+      send({ t: 'revealUntil', stop: 'creature' }); await sleep(150);
+      const rv = bt.state.players[me].reveal, cr = [...rv].reverse().find((c) => R.isCreature(card(c.id)));
+      if (cr) {
+        const pw = +card(cr.id).power || 0;
+        for (const c of allCreatures().filter((x) => R.power(bt.state, x) < pw)) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); }
+      } else toast('クリーチャーが出ませんでした');
+      await sleep(80);
+      if (bt.state.players[me].reveal.length) send({ t: 'moveAll', from: 'reveal', to: 'grave' });
+    }],
+    // フェアリー・キャンドル・ストーク・クロウラー・サブマリン・プロジェクト：上から4枚を見て1枚を手札、残りを好きな順で山札の下へ
+    [/^(?:このクリーチャーがブロックした(?:とき|時)、)?自分の山札の上から4枚を見る。その中から1枚選んで自分の手札に加え、他の3枚を好きな順で自分の山札の一番下に戻す/, '山札の上から4枚を見て1枚を手札へ、残りを好きな順で山札の下へ', async () => {
+      const me = bt.net.uid, top = bt.state.players[me].deck.slice(0, 4).map((c, i) => ({ k: c.k, id: c.id, uid: me, zone: 'deck', label: `上から${i + 1}枚目` }));
+      if (!top.length) { toast('山札がありません'); return; }
+      send({ t: 'look', n: top.length });
+      const ks = await askPick('手札に加えるカードを1枚選んでください', top, 1, 1);
+      if (!ks) return false;
+      mv(ks[0], 'hand'); await sleep(80);
+      await toBottomInOrder(top.filter((c) => c.k !== ks[0]));
+    }],
+    // 守護と偶然の象徴：上から4枚を表向きにし、ブロッカーを手札へ、残りを好きな順で山札の下へ
+    [/^自分の山札の上から4枚を表向きにする。その中から「ブロッカー」を持つカードを自分の手札に加え、他の3枚を好きな順番で自分の山札の一番下に戻す/, '山札の上から4枚を表向きにし、ブロッカーを手札へ、残りを好きな順で山札の下へ', async () => {
+      const me = bt.net.uid, before = bt.state.players[me].reveal.length;
+      send({ t: 'revealTop', n: 4 }); await sleep(150);
+      const shown = bt.state.players[me].reveal.slice(before), isBlocker = (c) => card(c.id).text.some((t) => /^(?:(?:光|水|闇|火|自然|ドラゴン)・?)*ブロッカー(?=$|[（(])/.test(t));
+      for (const c of shown.filter(isBlocker)) { mv(c.k, 'hand'); await sleep(60); }
+      await toBottomInOrder(shown.filter((c) => !isBlocker(c)).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'reveal' })));
+    }],
+    // 凶骨の邪将クエイクス：自分の他の闇のクリーチャー1体につき、相手の手札を見ないで1枚捨てさせる
+    [/^このクリーチャーをバトルゾーンに出した時、バトルゾーンにある自分の他の闇のクリーチャー1体につき相手の手札を1枚見ないで選び、捨てさせる/, '自分の他の闇のクリーチャーの数だけ、相手の手札を見ないで捨てさせる', (src) => {
+      const n = myCreatures().filter((c) => c.k !== src.k && card(c.id).civ.includes('闇')).length;
+      if (n) send({ t: 'randomDiscard', target: oppOf(), n }); else toast('自分の他の闇のクリーチャーがいません');
+    }],
+    // ハイドロ・ハリケーン（光）：自分の光のクリーチャー1体につき、相手のマナを1枚手札に戻す
+    [/^バトルゾーンにある自分の光のクリーチャー1体につきカードを1枚、相手のマナゾーンから選び、持ち主の手札に戻してもよい/, '自分の光のクリーチャーの数まで、相手のマナを手札に戻す', async () => {
+      const n = countMine((c) => card(c.id).civ.includes('光'));
+      if (!n) { toast('自分の光のクリーチャーがいません'); return; }
+      const ks = await pickZone('mana', 'opp', `手札に戻す相手のマナを選んでください（${n}枚まで）`, 0, n);
+      for (const k of ks || []) { mv(k, 'hand'); await sleep(60); }
+    }],
+    // ハイドロ・ハリケーン（闇）：自分の闇のクリーチャー1体につき、相手のクリーチャーを1体手札に戻す
+    [/^バトルゾーンにある自分の闇のクリーチャー1体につき、バトルゾーンにある相手のクリーチャーを1体選び、持ち主の手札に戻してもよい/, '自分の闇のクリーチャーの数まで、相手のクリーチャーを手札に戻す', async () => {
+      const n = countMine((c) => card(c.id).civ.includes('闇'));
+      if (!n) { toast('自分の闇のクリーチャーがいません'); return; }
+      const ks = await pickOppCreatures(`手札に戻す相手のクリーチャーを選んでください（${n}体まで）`, n);
+      for (const k of ks || []) { mv(k, 'hand'); await sleep(60); }
+    }],
+    // 竜脈噴火：自分の自然のクリーチャー1体につき、相手のマナを1枚墓地へ
+    [/^バトルゾーンにある自分の自然のクリーチャー1体につき、相手のマナゾーンから1枚選び、持ち主の墓地に置いてもよい/, '自分の自然のクリーチャーの数まで、相手のマナを墓地に置く', async () => {
+      const n = countMine((c) => card(c.id).civ.includes('自然'));
+      if (!n) { toast('自分の自然のクリーチャーがいません'); return; }
+      const ks = await pickZone('mana', 'opp', `墓地に置く相手のマナを選んでください（${n}枚まで）`, 0, n);
+      for (const k of ks || []) { mv(k, 'grave'); await sleep(60); }
+    }],
+    // サンダー・ネット：自分の水のクリーチャー1体につき、相手のクリーチャーを1体タップ
+    [/^バトルゾーンにある自分の水のクリーチャー1体につき、バトルゾーンにある相手のクリーチャーを1体選び、タップしてもよい/, '自分の水のクリーチャーの数まで、相手のクリーチャーをタップ', async () => {
+      const n = countMine((c) => card(c.id).civ.includes('水'));
+      if (!n) { toast('自分の水のクリーチャーがいません'); return; }
+      const ks = await pickOppCreatures(`タップする相手のクリーチャーを選んでください（${n}体まで）`, n, true);
+      for (const k of ks || []) { send({ t: 'tap', k, v: true }); await sleep(40); }
+    }],
+    // 彗星の精霊リムエル：自分のマナのタップされていない光のカード1枚につき、相手のクリーチャーを1体タップ
+    [/^このクリーチャーがバトルゾーンに出たとき、自分のマナゾーンにあるタップされていない光のカード1枚につき、バトルゾーンにある相手のクリーチャーを1体選んでタップしてもよい/, 'マナのタップされていない光のカードの数まで、相手のクリーチャーをタップ', async () => {
+      const n = bt.state.players[bt.net.uid].mana.filter((c) => !c.tapped && card(c.id).civ.includes('光')).length;
+      if (!n) { toast('マナゾーンにタップされていない光のカードがありません'); return; }
+      const ks = await pickOppCreatures(`タップする相手のクリーチャーを選んでください（${n}体まで）`, n, true);
+      for (const k of ks || []) { send({ t: 'tap', k, v: true }); await sleep(40); }
+    }],
+    // アクア・グラップラー：自分の他のタップされたクリーチャー1体につき1枚引く
+    [/^このクリーチャーが攻撃するとき、バトルゾーンにある自分の他のタップされたクリーチャー1体につき1枚、カードを引いてもよい/, '自分の他のタップされたクリーチャーの数まで引く', async (src) => {
+      const n = countMine((c) => c.k !== src.k && c.tapped);
+      if (!n) { toast('自分の他のタップされたクリーチャーがいません'); return; }
+      const d = await askDrawUpTo(n); if (d === null) return false; if (d) send({ t: 'draw', n: d });
+    }],
+    // 剛撃戦攻ドルゲーザ：アースイーター1体につき1枚、その後ジャイアント1体につき1枚引く
+    [/^このクリーチャーが出た時、自分のアースイーター・クリーチャー1体につき、カードを1枚引いてもよい。その後、自分のジャイアント・クリーチャー1体につき、カードを1枚引いてもよい/, 'アースイーターの数まで引き、その後ジャイアントの数まで引く', async () => {
+      const race = (r) => countMine((c) => (card(c.id).races || []).some((x) => x.includes(r)));
+      const a = race('アースイーター');
+      if (a) { const d = await askDrawUpTo(a, 'アースイーター'); if (d === null) return false; if (d) { send({ t: 'draw', n: d }); await sleep(120); } }
+      const g = race('ジャイアント');
+      if (g) { const d = await askDrawUpTo(g, 'ジャイアント'); if (d) send({ t: 'draw', n: d }); }
+    }],
+    // スピリチュアル・ウォーター：相手のタップされているクリーチャー1体につき1枚引く
+    [/^バトルゾーンにある相手のタップされているクリーチャー1体につき、カードを1枚引いてもよい/, '相手のタップされているクリーチャーの数まで引く', async () => {
+      const opp = oppOf(), n = bt.state.players[opp].battle.filter((c) => R.isCreature(card(c.id)) && c.tapped).length;
+      if (!n) { toast('相手のタップされているクリーチャーがいません'); return; }
+      const d = await askDrawUpTo(n); if (d === null) return false; if (d) send({ t: 'draw', n: d });
+    }],
+    // クール・リアクション：文明を選び、相手のその文明のクリーチャー1体につき1枚引く
+    [/^文明をひとつ選ぶ。バトルゾーンにある相手の、選んだ文明と同じ文明のクリーチャー1体につき1枚、カードを引く/, '文明を選び、相手のその文明のクリーチャーの数だけ引く', async () => {
+      const opp = oppOf(), civ = await askOption('文明を選んでください', ['光', '水', '闇', '火', '自然'].map((c) => [`${c}（${bt.state.players[opp].battle.filter((x) => R.isCreature(card(x.id)) && card(x.id).civ.includes(c)).length}体）`, c]));
+      if (!civ) return false;
+      const n = bt.state.players[opp].battle.filter((x) => R.isCreature(card(x.id)) && card(x.id).civ.includes(civ)).length;
+      if (n) send({ t: 'draw', n }); else toast(`相手の${civ}のクリーチャーがいないので、引きません`);
+    }],
+    // 炎槍と水剣の裁：パワー3000以下をすべて破壊し、破壊した数まで引く
+    [/^パワー3000以下のクリーチャーをすべて破壊する。その後、こうして破壊したクリーチャー1体につき、カードを1枚引いてもよい/, 'パワー3000以下のクリーチャーをすべて破壊し、破壊した数まで引く', async () => {
+      const ks = allCreatures().filter((c) => R.power(bt.state, c) <= 3000).map((c) => c.k);
+      for (const k of ks) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
+      await sleep(120);
+      const n = ks.filter((k) => { const f = DMBattle.find(bt.state, k); return !f || f.zone !== 'battle'; }).length;
+      if (n) { const d = await askDrawUpTo(n); if (d) send({ t: 'draw', n: d }); }
+    }],
+    // 邪魂転生：自分のクリーチャーを好きな数破壊し、破壊した1体につき2枚引く
+    [/^自分のクリーチャーを好きな数破壊する。その後、こうして破壊したクリーチャー1体につき、カードを2枚引く/, '自分のクリーチャーを好きな数破壊し、1体につき2枚引く', async () => {
+      const me = bt.net.uid, ks = await pickCreatures('破壊する自分のクリーチャーを選んでください（好きな数。1体につき2枚引く）', (c, u) => u === me, 0, 99);
+      if (!ks) return false;
+      for (const k of ks) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
+      await sleep(120);
+      const n = ks.filter((k) => { const f = DMBattle.find(bt.state, k); return !f || f.zone !== 'battle'; }).length;
+      if (n) send({ t: 'draw', n: n * 2 });
+    }],
+    // クローン・ライトニング／スパイラル／クラッシュ／バイス：1つ選び、その後すべての墓地にある同じ名前の呪文1枚につき、他を1つ選んでもよい
+    [/^(?:バトルゾーンにある(?:相手の(?:パワー3000以下の)?)?クリーチャーを1体選ぶ|相手の手札を1枚見ないで選ぶ)。その後、すべての墓地にある《(クローン・[^》]+)》1枚につき/, (ctx) => 'クローン呪文：1つ選び、墓地の同じ名前の呪文の数だけ追加で選ぶ', async (src) => {
+      const s = bt.state, me = bt.net.uid, opp = oppOf();
+      const f0 = src.k && DMBattle.find(s, src.k), nm = f0 ? card(f0.card.id).name : '';
+      const extra = s.order.reduce((a, u) => a + s.players[u].grave.filter((c) => c.k !== src.k && card(c.id).name === nm).length, 0);
+      const n = 1 + extra, note = `（1つ＋墓地の《${nm}》${extra}枚分。${n}つまで）`;
+      if (nm === 'クローン・バイス') { const h0 = s.players[opp].hand.length; if (!h0) { toast('相手の手札がありません'); return; } const m = Math.min(n, h0); const d = m > 1 ? await askOption(`相手の手札を何枚捨てさせますか？${note}`, Array.from({ length: m }, (_, i) => [`${i + 1}枚`, i + 1])) : 1; if (!d) return false; send({ t: 'randomDiscard', target: opp, n: d }); return; }
+      const oppOnly = nm !== 'クローン・スパイラル', p3 = nm === 'クローン・クラッシュ';
+      const ks = await pickCreatures(`${{ 'クローン・ライトニング': 'タップする', 'クローン・スパイラル': '手札に戻す', 'クローン・クラッシュ': '破壊する' }[nm]}クリーチャーを選んでください${note}`, (c, u) => (!oppOnly || u !== me) && (u === me || !R.untargetable(s, c, me)) && (!p3 || R.power(s, c) <= 3000), 1, n);
+      if (!ks) return false;
+      for (const k of ks) { if (nm === 'クローン・ライトニング') send({ t: 'tap', k, v: true }); else if (nm === 'クローン・スパイラル') mv(k, 'hand'); else mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
+    }],
     // パルタン：自分の手札を2枚まで捨ててもよい。捨てた1枚につき、クリーチャーを1体バトルゾーンから手札に戻す
     [/^自分のサイバー・ウイルスをバトルゾーンに出した時、自分の手札を2枚まで捨ててもよい。捨てたカード1枚につきクリーチャーを1体バトルゾーンから選び、持ち主の手札に戻す/, '手札を2枚まで捨て、捨てた枚数だけクリーチャーを手札に戻す', async (src) => {
       const me = bt.net.uid, hand = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand' }));
@@ -3193,6 +3423,25 @@
     // 唱える条件（満たしていなければ、唱える時に止める）
     [/^相手のシールドが自分のより多ければ、この呪文を唱えることができる/, '（唱える条件：相手のシールドが自分より多い）', () => {}],
   ];
+  /** 手札・マナ・墓地から選ぶ（who：'mine'｜'opp'）。選んだ k の配列、やめたら null */
+  async function pickZone(zone, who, msg, min, max, pred = () => true) {
+    const s = bt.state, u = who === 'opp' ? oppOf() : bt.net.uid;
+    const cs = s.players[u][zone].filter(pred).map((c) => ({ k: c.k, id: c.id, uid: u, zone, label: who === 'opp' ? '相手' : '自分' }));
+    if (!cs.length) { toast('対象になるカードがありません'); return []; }
+    return askPick(msg, cs, Math.min(min, cs.length), Math.min(max, cs.length));
+  }
+  /** 相手のクリーチャーを max 体まで選ぶ（相手の効果で選べないものは除く） */
+  const pickOppCreatures = (msg, max, forTap) => { const s = bt.state, me = bt.net.uid; return pickCreatures(msg, (c, u) => u !== me && !R.untargetable(s, c, me, forTap), 0, max); };
+  const countMine = (pred) => myCreatures().filter(pred).length;
+  /** 「n枚まで引いてもよい」：引く枚数（0 も選べる）。やめたら null */
+  const askDrawUpTo = (n, what) => askOption(`カードを何枚引きますか？（${what ? what + 'の数で' : ''}${n}枚まで）`, [['引かない', 0], ...Array.from({ length: Math.min(n, 10) }, (_, i) => [`${i + 1}枚`, i + 1])]).then((v) => (v === null || v === undefined ? null : v));
+  /** 選んだ順に山札の一番下へ置く（山札・公開ゾーンのカード） */
+  async function toBottomInOrder(cs) {
+    if (!cs.length) return;
+    const ks = cs.length === 1 ? [cs[0].k] : (await askPick('山札の下に置く順に選んでください（先に選んだものが上）', cs, cs.length, cs.length)) || cs.map((c) => c.k);
+    if (cs[0].zone === 'deck') { send({ t: 'arrange', ks, pos: 'bottom' }); return; }
+    for (const k of ks) { mv(k, 'deck', { pos: 'bottom' }); await sleep(60); }
+  }
   const specialOf = (text) => SPECIALS.find(([re]) => re.test(text));
   function specialPlan(text, src, ctx) {
     const sp = specialOf(text);
@@ -3335,7 +3584,7 @@
     const srcInGrave = () => { const f = src.k && DMBattle.find(s, src.k); return f && f.zone === 'grave' && /このクリーチャー/.test(text) && !/選び|選んで|相手の/.test(text); };
     const selfMove = (to, label) => ({ desc: `このカードを${label}`, run: async () => { mv(src.k, to); return true; } });
     // 「このクリーチャーを（アン）タップする／手札に戻す」は、選ばずにこのカードに実行する
-    const selfOnly = /このクリーチャーを(?:[^。、]*?)(アンタップ|タップ|手札に戻|マナゾーンに置)/.exec(text);
+    const selfOnly = /このクリーチャーを(?:[^。、]*?)(アンタップ|タップ|手札に戻|マナゾーンに置|墓地に置)/.exec(text);
     // 対象が書かれていない（アン）タップは、このカードに実行する（例：「ブロックした時、バトルの後でアンタップする」）
     if ((e.type === 'untap' || e.type === 'tap') && !/クリーチャーを|カードを|すべて|選/.test(text) && src.k && DMBattle.find(s, src.k)) {
       const v = e.type === 'tap';
@@ -3346,6 +3595,7 @@
       if (e.type === 'tap' && selfOnly[1] === 'タップ') return { desc: 'このカードをタップ', run: async () => { send({ t: 'tap', k: src.k, v: true }); return true; } };
       if (e.type === 'bounce' && selfOnly[1] === '手札に戻') return selfMove('hand', '手札に戻す');
       if (e.type === 'toMana' && selfOnly[1] === 'マナゾーンに置') return selfMove('mana', 'マナゾーンに置く');
+      if (e.type === 'toGrave' && selfOnly[1] === '墓地に置') return selfMove('grave', '墓地に置く');
     }
     if (srcInGrave()) {
       if (e.type === 'bounce') return selfMove('hand', '手札に戻す');

@@ -347,17 +347,40 @@ const REVIEWED_OK = [
   [/^他のクリーチャーがバトルゾーンに出た時、そのクリーチャーの持ち主は/, '出たクリーチャーの持ち主に選んでもらう（死皇帝ベルセバ）'],
   [/相手は次の自分自身のターンのはじめに、そのクリーチャーをアンタップできない/, '専用の処理（驚愕の化身）'],
   [/^次の自分のターンのはじめまで、相手は自身の手札をマナゾーンに置けない/, 'プレイヤーにかかる効果（リアリティ・ヴォイド）'],
+  // 2回目の見直しで確かめたもの（数・「その後」の言い回しが手順の説明に出ないが、一覧から手で選ぶ形で文のとおり）
+  [/山札を見る。その中から|山札から[^。]*?を1枚さがして/, '山札の一覧から手で選んで移し、そのあとシャッフル'],
+  [/相手の手札を見(?:て|る。)(?:、)?(?:その中から)?[0-9]*枚?/, '相手の手札の一覧から手で選んで捨てさせる'],
+  [/シールドを(?:[0-9]+(?:枚|つ)(?:まで)?)?(?:選んで)?見/, 'シールドを押して「見る」で見て、元に戻す'],
+  [/(?:見る|見て)。その後、(?:それ|これ|そのシールド)を(?:好きな順(?:序|番)で)?元(?:の場所)?に戻す|上から[0-9]+枚見る。その後、これを好きな順番で元に戻す/, '見て元に戻すだけ（盤面は変わらない）'],
+  [/種族を1つ選ぶ/, '種族を選ぶ処理にまとめている（ポキラ・光器ペトローバ）'],
+  [/^このクリーチャーが破壊される時、墓地に置くかわりに自分の山札に戻す。その後、山札をシャッフルする/, '置き換えは盤面で処理（光器リュドミーラ）'],
+  [/^相手のクリーチャーが攻撃した時、そのターンの終わりにこのクリーチャーをアンタップする/, 'ターンの終わりの一覧で処理（光器ドミニカ）'],
 ];
 {
-  const AUTO_M = new Set([...AUTO, 'raceAttack', 'raceBlock', 'raceDestroyed']);
+  const AUTO_M = new Set([...AUTO, 'raceAttack', 'raceBlock', 'raceDestroyed', 'raceUnblocked', 'oppAttack']);
+  const SELF_T = new Set(['attack', 'block', 'blocked', 'unblocked', 'destroyed', 'enter', 'attacked']);
   const sus = [], seenM = new Set();
   for (const c of cards) for (const t of c.text) {
     if (seenM.has(t)) continue; seenM.add(t);
     const l = E.classifyLine(t, c); if (l.kind !== 'ability') continue;
     const tim = l.timing || (c.type === '呪文' ? 'spell' : null), why = [];
-    if (/自分の(?!クリーチャー|他のクリーチャー|ターン|手札|山札|マナ|シールド|墓地)[^、。]+?(?:を|が)(?:バトルゾーンに出|攻撃する|ブロックした|破壊された)(?:時|とき)/.test(t) && !['otherEnter', 'raceAttack', 'raceBlock', 'raceDestroyed'].includes(tim)) why.push('種族をきっかけにする言い回しだが、種族の誘発になっていない');
+    if (/自分の(?!クリーチャー|他のクリーチャー|ターン|手札|山札|マナ|シールド|墓地)[^、。]+?(?:を|が)(?:バトルゾーンに出|攻撃する|ブロックした|破壊された)(?:時|とき)/.test(t) && !['otherEnter', 'raceAttack', 'raceBlock', 'raceDestroyed', 'raceUnblocked'].includes(tim)) why.push('種族をきっかけにする言い回しだが、種族の誘発になっていない');
     if (AUTO_M.has(tim) && !specialOf(t) && !parseAsk(t) && !parseReveal(t) && !VERIFIED_BY_TESTS.some((r) => r.test(t)) && !REVIEWED_OK.some(([r]) => r.test(t))) {
       if (/(各プレイヤー|すべてのプレイヤー|相手は|持ち主は)/.test(t) && !/相手はそれ(?:ら)?を|相手は(?:自身|自分自身)の手札をすべて捨てる|手札からカードを1枚見ないで選び、相手はそれを|相手は(?:その|この)(?:クリーチャー|シールド)/.test(t)) why.push('使った人以外が主語');
+      // 2回目の見直しで足した調べ方：主語・「〜につき」・数・「まで」・「その後」の後半が、作られる手順に出ているか
+      const body = t.replace(/^(?:TT|SS|WS|MM|SV|AC|TR)\s*[−\-ー]\s*/, '');
+      if (SELF_T.has(tim) && /^(?:相手のターン中に)?(?:自分|相手)の(?!ターン)[^、。]+?が|^他のクリーチャーが|^クロスギアを/.test(body)) why.push('主語がこのカードではない誘発');
+      const sc = l.conditional ? splitCond(t) : null, pb = sc ? sc.body : t;
+      const plain = pb.replace(/^(?:TT|SS|WS|MM|SV|AC|TR)\s*[−\-ー]\s*/, '').replace(/[（(][^）)]*[）)]/g, '');
+      const descs = (sc ? E.classifyLine(sc.body, c).effects : l.effects).map((e) => { try { const p = effectPlan(e, pb, { k: null }); return p ? p.desc : null; } catch (x) { return null; } }).filter(Boolean);
+      if (/につき/.test(plain) && !parseBuff(t)) why.push('「〜につき」の数え方');
+      if (descs.length) {
+        const dn = descs.join(' ').match(/[0-9]+/g) || [];
+        const n0 = [...plain.matchAll(/([0-9]+)(?:体|枚|つ)/g)].map((m) => m[1]).find((n) => !dn.includes(n));
+        if (n0) why.push(`数${n0}が手順にない`);
+        if (/まで/.test(plain.replace(/このターン[^、。]*まで|はじめまで|終わりまで/g, '')) && !descs.some((d) => /まで/.test(d))) why.push('「まで」が手順にない');
+        if (/その後、/.test(plain) && descs.length < 2 && !parseBuff(t)) why.push('「その後」の後半');
+      }
       const tg = parseTarget(t);
       if (/パワー[0-9]+以上の(?:クリーチャー|カード)を/.test(t) && !tg.minPower) why.push('パワー以上の条件');
       if (/コスト[0-9]+以(?:上|下)の(?:クリーチャー|カード|呪文)を/.test(t) && !tg.maxCost && !tg.minCost) why.push('コストの条件');
