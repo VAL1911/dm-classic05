@@ -1226,8 +1226,16 @@
   const manualOn = () => localStorage.getItem('dm-manual-ops') === 'on';
   /** 手動操作の項目（オフなら出さない） */
   const MAN = (it) => (manualOn() ? it : null);
+  /** 自分の効果を処理している間（処理待ちの効果がある・相手に選んでもらっている）か。このあいだは盤面の操作をできなくする */
+  function effLock() {
+    if (!bt.state || !bt.net || !document.body.classList.contains('duel')) return false;
+    const me = bt.net.uid;
+    return !!bt.effBusy || (bt.effQueue || []).length > 0 || (bt.state.asks || []).some((a) => a.by === me && !a.done);
+  }
   function openMenu(e, title, items) {
     e.stopPropagation();
+    // 効果の処理中は、見るだけの項目のほかはグレーアウト（効果の対象がなくなるのを防ぐ。「手動で処理する」「この効果を使わない」で抜けられる）
+    if (effLock()) items = items.map((it) => (Array.isArray(it) && !/^(?:詳細|見る|.*を見る)/.test(it[0]) ? [it[0], it[1], true] : it));
     // 手動操作がオフで消えた項目のあとに残る区切り線を整理し、何も残らなければメニューを出さない
     items = items.filter(Boolean).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
     if (!items.some((it) => it !== '-')) { if (!manualOn() && !title) toast('手動モードがオフです（「ターン終了」の下の「手動操作」で切り替えられます）'); return; }
@@ -1370,7 +1378,6 @@
         h('button.btn', { onclick: () => finish(null) }, 'やめる'),
         // コストを支払わずに出すのは、G・ゼロ（専用のメニュー）・S・トリガー・効果の処理だけ。ここには出さない（自動テストだけは dm-test-free で出す）
         localStorage.getItem('dm-test-free') === 'on' ? h('button.btn', { onclick: () => finish(undefined) }, 'コストを支払わずに' + m.verb) : null,
-        h('button.btn', { onclick: () => finish(m.sel), disabled: !m.sel.length || st.ok, title: 'コストの軽減などで、選んだマナだけで支払うとき' }, '選んだマナで支払う'),
         h('button.btn.primary', { onclick: () => finish(m.sel), disabled: !st.ok }, `支払って${m.verb}`)));
     $('#modal').replaceChildren(box); $('#modal').classList.add('on');
     pendingModal = () => { bt.modal = null; };
@@ -4579,8 +4586,9 @@
     const duel = started; // 対戦中：盤面だけを画面いっぱいに出す（観戦者も同じ形）
     // 操作ボタン：対戦中は自分の山札・墓地の列に縦に並べる
     const controls = started && seated ? h('div.controls', null,
-      h('button.btn.primary', { disabled: !myTurn, onclick: () => endTurnFlow('end', confirmEndTurn), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
+      h('button.btn.primary', { disabled: !myTurn || effLock(), onclick: () => endTurnFlow('end', confirmEndTurn), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
       s.exReady && s.exReady.uid === me && myTurn ? h('button.btn.ex', {
+        disabled: effLock(),
         onclick: () => endTurnFlow('extraTurn', () => askConfirm(`このターンを終えて、EXターン（追加ターン）を始めます。\n自分のカードをすべてアンタップして1枚ドローします（「${s.exReady.name}」）。`, 'EXターン開始')),
         title: `「${s.exReady.name}」の効果で、このターンの後に自分のターンを追加します`,
       }, 'EXターン開始') : null,
