@@ -3510,17 +3510,17 @@
   function menuHand(e, c) {
     const s = bt.state, me = s.players[bt.net.uid], myTurn = s.active === bt.net.uid, x = card(c.id);
     const evo = x.type.includes('進化'), spell = x.type === '呪文', gear = x.type === 'クロスギア';
-    // ステップ：攻撃を始めたら召喚・呪文などは使えない。マナチャージはマナチャージステップだけ
-    const step = R.stepOf(s, bt.net.uid), late = !s.active ? '' : !myTurn ? '（自分のターンだけ）' : step === 'attack' ? '（攻撃の後は使えない）' : '';
+    // ステップ：攻撃を始めたら召喚・呪文などは使えない。マナチャージはマナチャージステップだけ（理由は書かず、グレーアウトだけ）
+    const step = R.stepOf(s, bt.net.uid), late = !!s.active && (!myTurn || step === 'attack');
     const M = (o) => ({ ...o, main: true });
     openMenu(e, x.name, [
-      spell ? ['呪文を唱える（墓地へ）' + late + (R.playLock(s, x, bt.net.uid, 'cast') ? `（${R.playLock(s, x, bt.net.uid, 'cast')}）` : ''), () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', withPay(M({ as: 'cast' }), pay))), !!R.playLock(s, x, bt.net.uid, 'cast') || !!late] : null,
-      gear ? ['ジェネレートする（バトルゾーンへ）' + late, () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', withPay(M({ as: 'generate' }), pay))), !!late] : null,
-      evo ? ['進化する（進化元を選ぶ）' + late, () => startPick('evolve', c.k), !me.battle.length || !!late] : null,
+      spell ? ['呪文を唱える（墓地へ）' + (R.playLock(s, x, bt.net.uid, 'cast') ? `（${R.playLock(s, x, bt.net.uid, 'cast')}）` : ''), () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', withPay(M({ as: 'cast' }), pay))), !!R.playLock(s, x, bt.net.uid, 'cast') || late] : null,
+      gear ? ['ジェネレートする（バトルゾーンへ）', () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', withPay(M({ as: 'generate' }), pay))), late] : null,
+      evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.length || late] : null,
       // G・ゼロ：条件を満たしていれば、コストを支払わずに召喚できる
-      !spell && !gear && R.gZero(s, x, bt.net.uid) === true && !R.playLock(s, x, bt.net.uid, 'summon') ? ['G・ゼロで召喚する（コストを支払わずに）' + late, () => mv(c.k, 'battle', M({ as: 'summon' })), !!late] : null,
-      !spell && !gear ? [(evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）') + late + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle', M({})) : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', withPay(M({ as: 'summon' }), pay))), (!evo && !!R.playLock(s, x, bt.net.uid, 'summon')) || !!late] : null,
-      ['マナチャージ' + (R.playerFxOf(s, bt.net.uid, 'noCharge').length ? '（効果で置けない）' : myTurn && !me.charged && step !== 'charge' ? '（マナチャージステップは終わった）' : ''), () => send({ t: 'charge', k: c.k }), !myTurn || me.charged || step !== 'charge' || R.playerFxOf(s, bt.net.uid, 'noCharge').length > 0],
+      !spell && !gear && R.gZero(s, x, bt.net.uid) === true && !R.playLock(s, x, bt.net.uid, 'summon') ? ['G・ゼロで召喚する（コストを支払わずに）', () => mv(c.k, 'battle', M({ as: 'summon' })), late] : null,
+      !spell && !gear ? [(evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）') + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle', M({})) : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', withPay(M({ as: 'summon' }), pay))), (!evo && !!R.playLock(s, x, bt.net.uid, 'summon')) || late] : null,
+      ['マナチャージ' + (R.playerFxOf(s, bt.net.uid, 'noCharge').length ? '（効果で置けない）' : ''), () => send({ t: 'charge', k: c.k }), !myTurn || me.charged || step !== 'charge' || R.playerFxOf(s, bt.net.uid, 'noCharge').length > 0],
       '-',
       MAN(['相手に見せる', () => send({ t: 'reveal', k: c.k })]),
       MAN(['マナゾーンに置く（タップして）', () => mv(c.k, 'mana', { tapped: true })]),
