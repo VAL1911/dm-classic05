@@ -1207,7 +1207,7 @@
 "EX-016":{"keywords":[],"lines":[{"h":"s7ws71","kind":"ability","timing":"spell","effects":[{"type":"revealTop","n":4},{"type":"deckToGrave"}],"conditional":true}]},
 "EX-017":{"keywords":["power"],"lines":[{"h":"pjk9j9","kind":"keyword"},{"h":"7fylgv","kind":"ability","timing":"destroyed","effects":[{"type":"manaToGrave"},{"type":"replaceDestroy"}],"optional":true,"conditional":true}]},
 "EX-018":{"keywords":[],"lines":[{"h":"lz5jog","kind":"ability","timing":"spell","effects":[{"type":"oppDeck"},{"type":"shuffle"}]}]},
-"EX-019":{"keywords":["wbreaker"],"lines":[{"h":"xicsel","kind":"ability","timing":"attack","effects":[{"type":"toMana"}],"optional":true},{"h":"18fe9v8","kind":"keyword"}]},
+"EX-019":{"keywords":["wbreaker"],"lines":[{"h":"xicsel","kind":"ability","timing":"raceAttack","effects":[{"type":"toMana"}],"optional":true},{"h":"18fe9v8","kind":"keyword"}]},
 "EX-020":{"keywords":["wbreaker"],"lines":[{"h":"1a1uvq","kind":"ability","timing":"blocked","effects":[{"type":"destroy"}]},{"h":"18fe9v8","kind":"keyword"}]},
 "EX-021":{"keywords":["sympathy"],"lines":[{"h":"t9b7ot","kind":"ability","timing":"static","conditional":true},{"h":"1w726p7","kind":"ability","timing":"enter","effects":[{"type":"toShieldNew"},{"type":"deckToShield"},{"type":"destroy"}]}]},
 "EX-022":{"keywords":["wbreaker"],"lines":[{"h":"18fe9v8","kind":"keyword"},{"h":"eg9b29","kind":"ability","timing":"static","conditional":true}]},

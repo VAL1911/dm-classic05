@@ -334,3 +334,42 @@ if (process.argv.includes('--trig')) {
   const AUTO_T = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill', 'raceAttack', 'raceBlock', 'raceDestroyed']);
   for (const r of rows.filter((r) => r.cat === '手動' && AUTO_T.has(r.t))) console.log(r.c.name, '〔' + r.t + (r.l.conditional ? '・条件' : '') + '〕', r.l.effects.map((e) => e.type).join(',') + '｜' + r.l.text.slice(0, 90));
 }
+
+// ---- 読み落としの疑い：「自動」になっていても、文のとおりに処理しているかを言い回しから確かめる ----
+// 使った人以外が主語（相手は・各プレイヤーは）なのに一般の手順で処理している行／対象の条件（パワー以上・コスト）を読んでいない行／
+// 「自分の○○が攻撃する時」など種族をきっかけにする言い回しなのに、種族の誘発になっていない行。
+// 確かめて正しく処理していると分かった行は REVIEWED_OK に理由と一緒に書く。--check で、疑いが残っていれば失敗にする
+const REVIEWED_OK = [
+  [/^このクリーチャーがバトルゾーンに出たとき、各プレイヤーはバトルゾーンにあるパワー3000以下のクリーチャーすべてを、それぞれの墓地に置く/, '持ち主を問わずすべて（妖姫シルフィ）'],
+  [/^相手は、バトルゾーンにある自分自身のパワー3000以下のクリーチャーすべてを、持ち主の墓地に置く/, '相手のものをすべて（灼熱波）'],
+  [/^各プレイヤーは、自身のマナゾーンにあるカードをすべて手札に戻す/, '持ち主を問わずすべて（神々の逆流）'],
+  [/各プレイヤーは自身の手札をすべて、それぞれの墓地に置く/, '各プレイヤーの手札をすべて（闇侯爵ハウクス）'],
+  [/^他のクリーチャーがバトルゾーンに出た時、そのクリーチャーの持ち主は/, '出たクリーチャーの持ち主に選んでもらう（死皇帝ベルセバ）'],
+  [/相手は次の自分自身のターンのはじめに、そのクリーチャーをアンタップできない/, '専用の処理（驚愕の化身）'],
+  [/^次の自分のターンのはじめまで、相手は自身の手札をマナゾーンに置けない/, 'プレイヤーにかかる効果（リアリティ・ヴォイド）'],
+];
+{
+  const AUTO_M = new Set([...AUTO, 'raceAttack', 'raceBlock', 'raceDestroyed']);
+  const sus = [], seenM = new Set();
+  for (const c of cards) for (const t of c.text) {
+    if (seenM.has(t)) continue; seenM.add(t);
+    const l = E.classifyLine(t, c); if (l.kind !== 'ability') continue;
+    const tim = l.timing || (c.type === '呪文' ? 'spell' : null), why = [];
+    if (/自分の(?!クリーチャー|他のクリーチャー|ターン|手札|山札|マナ|シールド|墓地)[^、。]+?(?:を|が)(?:バトルゾーンに出|攻撃する|ブロックした|破壊された)(?:時|とき)/.test(t) && !['otherEnter', 'raceAttack', 'raceBlock', 'raceDestroyed'].includes(tim)) why.push('種族をきっかけにする言い回しだが、種族の誘発になっていない');
+    if (AUTO_M.has(tim) && !specialOf(t) && !parseAsk(t) && !parseReveal(t) && !VERIFIED_BY_TESTS.some((r) => r.test(t)) && !REVIEWED_OK.some(([r]) => r.test(t))) {
+      if (/(各プレイヤー|すべてのプレイヤー|相手は|持ち主は)/.test(t) && !/相手はそれ(?:ら)?を|相手は(?:自身|自分自身)の手札をすべて捨てる|手札からカードを1枚見ないで選び、相手はそれを|相手は(?:その|この)(?:クリーチャー|シールド)/.test(t)) why.push('使った人以外が主語');
+      const tg = parseTarget(t);
+      if (/パワー[0-9]+以上の(?:クリーチャー|カード)を/.test(t) && !tg.minPower) why.push('パワー以上の条件');
+      if (/コスト[0-9]+以(?:上|下)の(?:クリーチャー|カード|呪文)を/.test(t) && !tg.maxCost && !tg.minCost) why.push('コストの条件');
+    }
+    if (why.length) sus.push({ c, t, why });
+  }
+  const doc = fs.readFileSync(path.join(__dirname, '../docs/automation-status.md'), 'utf8').split('\n');
+  const sec2 = ['## 読み落としの疑い', '', `言い回しから、文のとおりに処理していない疑いのある行：**${sus.length}行**（確かめて問題なかった行は tools/automation-audit.js の REVIEWED_OK）`, ''];
+  for (const x of sus) sec2.push(`- ${x.c.name}（${x.why.join('・')}）：${x.t}`);
+  sec2.push('');
+  const at2 = doc.findIndex((l) => l.startsWith('## 手動のまま残っている行の内訳'));
+  doc.splice(at2 < 0 ? doc.length : at2, 0, ...sec2);
+  fs.writeFileSync(path.join(__dirname, '../docs/automation-status.md'), doc.join('\n'));
+  if (process.argv.includes('--check') && sus.length) { console.error(sec2.join('\n')); process.exit(1); }
+}
