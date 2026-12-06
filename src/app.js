@@ -323,6 +323,7 @@
   // 自動テストで盤面を読むための入口（読むだけ。操作はしない）
   window.__dmState = () => ({ state: bt.state, me: bt.net && bt.net.uid });
   // カードの文から値を読む処理（ブラウザに依存しない。tools/build-effects.js でも使う）
+  DMParse.useRaces(CARDS.cards.flatMap((c) => c.races));
   const { CIV_RE, parseTarget, BUFF_KW, parseBuff, DELAY_RE, splitDelayed, parseAsk, splitCond, isCostLine, parseReveal } = DMParse;
   /** 種族のフィルター：カードに書かれた種族を1つずつ（「A/B」のカードは A でも B でも出る）。五十音順 */
   const RACE_OPTIONS = [['', 'すべて'], ...[...new Set(CARDS.cards.flatMap((c) => c.races))].sort((a, b) => a.localeCompare(b, 'ja')).map((r) => [r, r])];
@@ -2301,6 +2302,9 @@
         if (tg.evo && !x.type.includes('進化')) continue;
         if (tg.spell && x.type !== '呪文') continue;
         if (tg.creature && z !== 'battle' && !x.type.includes('クリーチャー')) continue;
+        if (tg.races && tg.races.length && !tg.races.some((r) => x.races.includes(r))) continue; // 種族の条件（「リビング・デッドを1体」など）
+        if (tg.maxCost && x.cost > +tg.maxCost) continue;
+        if (tg.minCost && x.cost < +tg.minCost) continue;
         out.push({ k: c.k, id: c.id, uid: u, zone: z, tapped: c.tapped });
       }
     }
@@ -3305,7 +3309,7 @@
         return pickAnd([zone], `マナゾーンに置く（${{ hand: '手札', grave: '墓地', battle: 'バトルゾーン' }[zone]}から）`, (k) => mv(k, 'mana'));
       }
       case 'graveToHand': return pickAnd(['grave'], '墓地から手札に戻す', (k) => mv(k, 'hand'));
-      case 'manaToHand': return pickAnd(['mana'], 'マナゾーンから手札に戻す', (k) => mv(k, 'hand'));
+      case 'manaToHand': return /墓地とマナゾーンから/.test(text) ? pickAnd(['grave', 'mana'], '墓地とマナゾーンから手札に戻す', (k) => mv(k, 'hand')) : pickAnd(['mana'], 'マナゾーンから手札に戻す', (k) => mv(k, 'hand'));
       case 'manaToGrave': return /各プレイヤー/.test(text) ? null : pickAnd(['mana'], 'マナゾーンから墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToGrave': return pickAnd(['shield'], 'シールドを墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToHand': return pickAnd(['shield'], 'シールドを手札に加える', (k) => mv(k, 'hand'));
@@ -3324,7 +3328,8 @@
     }
   }
   function describeTarget(tg) {
-    return [tg.owner === 'opp' ? '相手の' : tg.owner === 'self' ? '自分の' : '', tg.civ ? tg.civ + 'の' : '', tg.maxPower ? `パワー${tg.maxPower}以下の` : '', tg.tapped ? 'タップされている' : '', tg.untapped ? 'タップされていない' : '',
+    return [tg.owner === 'opp' ? '相手の' : tg.owner === 'self' ? '自分の' : '', tg.civs && tg.civs.length ? tg.civs.join('または') + 'の' : tg.civ ? tg.civ + 'の' : '',
+      tg.minCost ? `コスト${tg.minCost}以上の` : '', tg.maxCost ? `コスト${tg.maxCost}以下の` : '', tg.races && tg.races.length ? tg.races.join('・') + 'の' : '', tg.maxPower ? `パワー${tg.maxPower}以下の` : '', tg.tapped ? 'タップされている' : '', tg.untapped ? 'タップされていない' : '',
       tg.blocker ? 'ブロッカーの' : '', tg.nonEvo ? '進化ではない' : '', tg.spell ? '呪文' : 'カード', tg.all ? 'すべて' : `${tg.n}${tg.upTo ? '枚まで' : '枚'}`].join('');
   }
 

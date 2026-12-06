@@ -4,6 +4,19 @@
   'use strict';
   const CIV_RE = /(光|水|闇|火|自然)の(?:クリーチャー|カード|呪文)/;
   /** 対象の条件を効果テキストから読み取る */
+  // 種族の一覧（対象の種族を読むため）。画面・道具の初めに useRaces で渡す
+  let RACE_RE = null;
+  function useRaces(list) {
+    const rs = [...new Set(list)].filter(Boolean).sort((a, b) => b.length - a.length).map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    RACE_RE = rs.length ? new RegExp('(' + rs.join('|') + ')(?=を|1体|[0-9]+体|すべて|と|または|か)', 'g') : null;
+  }
+  /** 対象の種族（「リビング・デッドを1体」「エンジェル・コマンドとデーモン・コマンドをすべて」）。「」の中は数えない */
+  function targetRaces(t) {
+    if (!RACE_RE) return [];
+    // 「自分のガーディアンを出した時、」などのきっかけの部分は対象ではないので除く
+    const plain = t.replace(/「[^」]*」/g, '').replace(/^[^。]*?(?:時|とき)、/, '');
+    return [...new Set([...plain.matchAll(RACE_RE)].map((x) => x[1]))];
+  }
   function parseTarget(t) {
     const m = (re) => t.match(re);
     const cnt = m(/([0-9]+)(?:体|枚)(まで)?/);
@@ -18,6 +31,8 @@
       blocker: /「ブロッカー」を持つ/.test(t), nonEvo: /進化ではない|進化でない/.test(t), evo: /進化クリーチャー/.test(t) && !/進化ではない/.test(t),
       other: /他の/.test(t),
       spell: /呪文を/.test(t), creature: /クリーチャーを/.test(t),
+      races: targetRaces(t),
+      maxCost: (m(/コスト([0-9]+)以下/) || [])[1], minCost: (m(/コスト([0-9]+)以上/) || [])[1],
     };
   }
   const BUFF_KW = /^(W・ブレイカー|T・ブレイカー|スピードアタッカー|スレイヤー|ブロッカー|パワーアタッカー\+[0-9]+)$/;
@@ -112,5 +127,5 @@
     return null;
   }
 
-  root.DMParse = { CIV_RE, parseTarget, BUFF_KW, parseBuff, DELAY_RE, splitDelayed, parseAsk, splitCond, isCostLine, parseReveal };
+  root.DMParse = { useRaces, targetRaces, CIV_RE, parseTarget, BUFF_KW, parseBuff, DELAY_RE, splitDelayed, parseAsk, splitCond, isCostLine, parseReveal };
 })(typeof window !== 'undefined' ? window : globalThis);

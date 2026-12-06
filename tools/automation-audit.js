@@ -6,6 +6,7 @@ const path = require('path');
 globalThis.window = globalThis;
 require(path.join(__dirname, '../src/effects.js'));
 require(path.join(__dirname, '../src/effect-parse.js'));
+globalThis.DMParse.useRaces(require('../data/cards.json').cards.flatMap((c) => c.races));
 const { CIV_RE, parseTarget, BUFF_KW, parseBuff, DELAY_RE, splitDelayed, parseAsk, splitCond, isCostLine, parseReveal } = globalThis.DMParse; // eslint-disable-line no-unused-vars
 require(path.join(__dirname, '../src/battle-state.js'));
 const E = globalThis.DMEffects, B = globalThis.DMBattle;
