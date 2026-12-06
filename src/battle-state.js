@@ -1454,14 +1454,27 @@
     const t0 = s.turn, g0 = s.game, n0 = s.log.length, who0 = s.active && s.players[s.active] ? s.players[s.active].name : '';
     const changed = applyAction(s, a);
     checkExTurn(s);
+    libraryOut(s);
     // ログに「何戦目の何ターン目の出来事か」を付ける（画面でターンの区切りを出すため）
     for (let i = n0; i < s.log.length; i++) { const e = s.log[i]; if (e.turn == null) { e.turn = t0; e.turnOf = who0; } if (e.game == null) e.game = g0; }
     return changed;
   }
+  /**
+   * ライブラリアウト：山札が0枚になったプレイヤーは、その時点で負け（最後の1枚を引いた時も、効果の途中でも）。
+   * 表向きにしているだけのカード（公開ゾーン）は山札にあるものとして数える。2人同時に0枚なら引き分け（winner: 'draw'）
+   */
+  function libraryOut(s) {
+    if (s.winner || s.order.length < 2 || !s.turn) return;
+    const out = s.order.filter((u) => { const p = s.players[u]; return p && !p.deck.length && !(p.reveal || []).length; });
+    if (!out.length) return;
+    if (out.length === 2) { s.winner = 'draw'; s.log.push({ text: '2人の山札が同時に0枚になりました → 引き分け' }); return; }
+    s.winner = s.order.find((u) => u !== out[0]);
+    s.log.push({ text: `${s.players[out[0]].name} の山札が0枚になりました → ${s.players[s.winner].name} の勝ち` });
+  }
   /** 2人が再戦を選んだら、同じ部屋で新しい対戦を始める（ログと戦績は残す） */
   function startNewGame(s, a) {
     const w = s.players[s.winner];
-    s.results.push({ game: s.game, winner: w ? w.name : '?', winnerUid: s.winner });
+    s.results.push({ game: s.game, winner: s.winner === 'draw' ? '引き分け' : w ? w.name : '?', winnerUid: s.winner });
     s.seed = (s.seed ^ strHash(a.id)) >>> 0;
     s.game++;
     Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], asks: [], exReady: null, rematch: [] });
@@ -1546,12 +1559,14 @@
       case 'ask': {
         // 相手に選んでもらう（「相手は自分自身のクリーチャーを1体選び、破壊する」など）。相手の画面に選ぶ画面が出る
         // putFromHand：手札からクリーチャーを出す／keepMana：マナを n 枚残して残りを墓地へ／shuffle：山札をシャッフル／reshield：シールドを山札に入れてシャッフルし、同じ枚数をシールドに置き直す
-        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield'];
+        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield', 'drawEach'];
         if (!KINDS.includes(a.kind) || !s.players[a.to] || a.to === a.by) return false;
         const af = a.f || {};
         const x = { id: a.id, by: a.by, to: a.to, kind: a.kind, n: Math.max(1, Math.min(9, a.n | 0 || 1)),
           f: { untapped: !!af.untapped, civNot: af.civNot ? String(af.civNot).slice(0, 4) : null, maxPower: af.maxPower ? af.maxPower | 0 : 0, upTo: !!af.upTo, then: af.then === 'bounceSrc' ? 'bounceSrc' : null, srcK: af.srcK ? String(af.srcK).slice(0, 40) : null },
           src: a.src || null, text: String(a.text || '').slice(0, 120), done: false };
+        // drawEach：各プレイヤーが同時に引く（相手は n 枚、頼んだ人は selfN 枚。may なら相手は引くか選べる）
+        if (a.kind === 'drawEach') { x.selfN = Math.max(0, Math.min(9, a.selfN | 0)); x.may = !!a.may; x.n = Math.max(0, Math.min(9, a.n | 0)); }
         (s.asks ||= []).push(x);
         log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：${s.players[x.to].name}が選ぶ「${x.text}」`);
         return true;
@@ -1559,6 +1574,15 @@
       case 'answerAsk': {
         const x = (s.asks || []).find((y) => y.id === a.sid);
         if (!x || x.done || x.to !== a.by) return false;
+        // drawEach：2人が同時に引く（ファンキー・ウィザード・アドラス）。山札が0枚になればライブラリアウト（同時なら引き分け）
+        if (x.kind === 'drawEach') {
+          const draw = (u, n) => { const pl = s.players[u]; let i = 0; for (; i < n && pl.deck.length; i++) pl.hand.push(pl.deck.shift()); (s.drawCount ||= {})[u] = (s.drawCount[u] || 0) + i; return i; };
+          const oppN = x.may && !a.yes ? 0 : x.n;
+          const got = [draw(x.by, x.selfN), draw(x.to, oppN)];
+          x.done = true;
+          log(`「${x.src ? name(x.src) : '効果'}」：${s.players[x.by].name} が${got[0]}枚・${s.players[x.to].name} が${got[1]}枚引いた（同時）`);
+          return true;
+        }
         // pickOppShield：頼んだ人のシールドを、相手が裏向きのまま1つ選ぶ（ラッキー・ダーツ）
         if (x.kind === 'pickOppShield' && !a.none) {
           const i = s.players[x.by].shield.findIndex((y) => y.k === a.pick);

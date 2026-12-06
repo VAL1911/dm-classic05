@@ -1420,3 +1420,32 @@ test('ステップ：手札からのマナチャージはマナチャージス�
   const h2 = hand()[0];
   if (h2) { s = r.add(me, 'charge', { k: h2.k }); assert.strictEqual(zoneOf(s, h2.k), 'hand', '攻撃の後はマナチャージできない'); }
 });
+test('ライブラリアウト：最後の1枚を引いた時点で負け。表向きにしているだけなら負けない', () => {
+  const r = stRoom(DECK);
+  const P = r.P, O = r.O;
+  const deck = () => r.S().players[P].deck;
+  while (deck().length > 2) r.add(P, 'move', { k: deck()[0].k, to: 'grave' });
+  let s = r.add(P, 'revealTop', { n: 2 });
+  assert.ok(!s.winner, '山札を表向きにしているだけでは負けない');
+  for (const x of s.players[P].reveal.slice()) s = r.add(P, 'move', { k: x.k, to: 'deck', pos: 'top' });
+  assert.strictEqual(s.players[P].deck.length, 2);
+  s = r.add(P, 'draw', { n: 1 });
+  assert.ok(!s.winner);
+  s = r.add(P, 'draw', { n: 1 });
+  assert.strictEqual(s.winner, O, '最後の1枚を引いたら、その時点で負け');
+});
+test('各プレイヤーが同時に引く（drawEach）：2人同時に0枚なら引き分け。相手は引かないことも選べる', () => {
+  const r = stRoom(DECK);
+  const P = r.P, O = r.O;
+  const cut = (u, n) => { while (r.S().players[u].deck.length > n) r.add(u, 'move', { k: r.S().players[u].deck[0].k, to: 'grave' }); };
+  cut(P, 3); cut(O, 3);
+  let s = r.add(P, 'ask', { to: O, kind: 'drawEach', n: 1, selfN: 1, may: true, text: 'test' });
+  let x = s.asks.find((a) => !a.done);
+  s = r.add(O, 'answerAsk', { sid: x.id, yes: false });
+  assert.strictEqual(s.players[P].deck.length, 2); assert.strictEqual(s.players[O].deck.length, 3, '相手は引かなかった');
+  cut(O, 2);
+  s = r.add(P, 'ask', { to: O, kind: 'drawEach', n: 2, selfN: 2, may: false, text: 'test' });
+  x = s.asks.find((a) => !a.done);
+  s = r.add(O, 'answerAsk', { sid: x.id, yes: true });
+  assert.strictEqual(s.winner, 'draw', '2人の山札が同時に0枚 → 引き分け');
+});

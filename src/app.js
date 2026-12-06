@@ -2471,6 +2471,13 @@
       // 選ぶもののない頼み：山札をシャッフル／シールドを置き直す
       if (x.kind === 'shuffle') { send({ t: 'shuffle' }); await sleep(60); done.add(x.id); send({ t: 'answerAsk', sid: x.id }); toast(`${who}で山札をシャッフルしました`); return; }
       if (x.kind === 'reshield') { send({ t: 'reshield' }); await sleep(60); done.add(x.id); send({ t: 'answerAsk', sid: x.id }); toast(`${who}でシールドを置き直しました`); return; }
+      // 各プレイヤーが同時に引く（ファンキー・ウィザード：引くか選べる／アドラス：必ず引く）
+      if (x.kind === 'drawEach') {
+        let yes = true;
+        if (x.may) yes = (await askChoice(`${who}：カードを${x.n}枚引きますか？（各プレイヤーが同時に引く）`, [['no', '引かない'], ['yes', '引く', true]])) === 'yes';
+        else toast(`${who}で、カードを${x.n}枚引きます（各プレイヤーが同時に引く）`);
+        done.add(x.id); send({ t: 'answerAsk', sid: x.id, yes }); return;
+      }
       // ラッキー・ダーツ：相手（頼んだ人）のシールドを裏向きのまま1つ選ぶ
       if (x.kind === 'pickOppShield') {
         const sh = s.players[x.by].shield.map((y, i) => ({ k: y.k, id: y.id, uid: x.by, zone: 'shield', label: `相手のシールド ${i + 1}枚目` }));
@@ -2596,6 +2603,21 @@
   // ---------- 行ごとの処理（決まった言い回しの呪文など） ----------
   /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面。「〜てもよい」の部分は処理の中で聞く（行全体の「使いますか？」は出さない） */
   const SPECIALS = [
+    // ファンキー・ウィザード：各プレイヤーは1枚引いてもよい（自分は先に選び、相手には相手の画面で聞く。2人同時に引く）
+    [/^このクリーチャーをバトルゾーンに出した時、各プレイヤーはカードを1枚引いてもよい/, '各プレイヤーはカードを1枚引いてもよい（同時に引く）', async (src) => {
+      const me = bt.net.uid, opp = bt.state.order.find((u) => u !== me);
+      const v = await askChoice('「ファンキー・ウィザード」：自分もカードを1枚引きますか？（相手にも引くか聞きます）', [['no', '引かない'], ['yes', '引く', true]]);
+      if (v === null) return false;
+      send({ t: 'ask', to: opp, kind: 'drawEach', n: 1, selfN: v === 'yes' ? 1 : 0, may: true, text: 'カードを1枚引いてもよい（各プレイヤー）', ...srcOf(src) });
+    }],
+    // アドラス：各プレイヤーは自分のウェーブストライカー1体につき1枚引く（2人同時に引く）
+    [/^(?:WS\s*[−\-ー]\s*)?このクリーチャーをバトルゾーンに出した時、各プレイヤーは、バトルゾーンにある自分自身の「ウェーブストライカー」を持つクリーチャー1体につき1枚カードを引く/, '各プレイヤーは自分のウェーブストライカーの数だけ引く（同時に引く）', async (src) => {
+      const me = bt.net.uid, opp = bt.state.order.find((u) => u !== me);
+      const ws = (u) => bt.state.players[u].battle.filter((b) => card(b.id).text.some((t) => /^ウェーブストライカー/.test(t))).length;
+      const a = ws(me), b = ws(opp);
+      if (!b) { if (a) send({ t: 'draw', n: a }); return; }
+      send({ t: 'ask', to: opp, kind: 'drawEach', n: b, selfN: a, may: false, text: `ウェーブストライカー1体につき1枚引く（各プレイヤー）`, ...srcOf(src) });
+    }],
     [/^バトルゾーンにある、光以外のクリーチャーをすべてタップする/, '光以外のクリーチャーをすべてタップ', () => tapAllWhere((c) => !card(c.id).civ.includes('光'))],
     [/^バトルゾーンにある、「ブロッカー」以外のクリーチャーをすべてタップする/, '「ブロッカー」以外のクリーチャーをすべてタップ', () => tapAllWhere((c) => !R.blocker(bt.state, c))],
     [/^このターン、バトルゾーンにある自分の光のクリーチャー1体につき、バトルゾーンにある自分のクリーチャーすべてのパワーはそれぞれ\+1000される/, '自分の光のクリーチャー1体につき、自分のクリーチャーすべてのパワー+1000（このターン）', (src) => {
@@ -4105,10 +4127,12 @@
   function scoreText(s, includeCurrent) {
     const res = s.results.slice();
     if (includeCurrent && s.winner && s.players[s.winner]) res.push({ winner: s.players[s.winner].name });
+    if (includeCurrent && s.winner === 'draw') res.push({ winner: '引き分け' });
     if (!res.length) return '';
-    const names = [...new Set([...s.order.map((u) => s.players[u].name), ...res.map((r) => r.winner)])];
+    const draws = res.filter((r) => r.winner === '引き分け').length;
+    const names = [...new Set([...s.order.map((u) => s.players[u].name), ...res.map((r) => r.winner).filter((n) => n !== '引き分け')])];
     const win = (n) => res.filter((r) => r.winner === n).length;
-    return names.length === 2 ? `${names[0]} ${win(names[0])} - ${win(names[1])} ${names[1]}` : names.map((n) => `${n} ${win(n)}勝`).join('・');
+    return (names.length === 2 ? `${names[0]} ${win(names[0])} - ${win(names[1])} ${names[1]}` : names.map((n) => `${n} ${win(n)}勝`).join('・')) + (draws ? `（引き分け${draws}）` : '');
   }
   /** ログ（新しい順）。ターンが変わるところに区切り、自分と相手で色分け */
   function renderLog(s, me) {
@@ -4220,8 +4244,8 @@
     ]);
     const ai = attackInfo();
     const resultPanel = s.winner ? h('div.panel.result-panel', null,
-      h('div.result-title', null, s.winner === me ? '🏆 あなたの勝ち！' : seated ? '敗北…' : `勝者：${s.players[s.winner].name}`),
-      h('div.note', null, `第${s.game}戦　勝者：${s.players[s.winner].name}`, scoreText(s) ? `　戦績 ${scoreText(s, true)}` : ''),
+      h('div.result-title', null, s.winner === 'draw' ? '引き分け' : s.winner === me ? '🏆 あなたの勝ち！' : seated ? '敗北…' : `勝者：${s.players[s.winner].name}`),
+      h('div.note', null, s.winner === 'draw' ? `第${s.game}戦　引き分け（2人の山札が同時に0枚）` : `第${s.game}戦　勝者：${s.players[s.winner].name}`, scoreText(s) ? `　戦績 ${scoreText(s, true)}` : ''),
       h('div.note', null, '感想戦：相手の手札・シールドにマウスを乗せると中身が見えます'),
       seated ? h('div.row', { style: 'gap:8px;margin-top:8px' },
         s.rematch.includes(me)
@@ -4244,7 +4268,7 @@
       (seated ? others : s.order.slice(1)).map(sideView),
       // 対戦中に攻撃先などを選んでいる間は、ターン表示の場所に選び方の案内を出す
       duel && pickBar ? pickBar : h('div.board-mid', { class: s.winner ? 'win' : s.active === me ? 'mine' : 'theirs' },
-        h('span', null, s.winner ? `勝者：${s.players[s.winner].name}`
+        h('span', null, s.winner ? (s.winner === 'draw' ? '引き分け' : `勝者：${s.players[s.winner].name}`)
           : s.active === me ? `▶ あなたのターン（ターン${s.turn}）`
             : `${s.players[s.active].name} のターン（ターン${s.turn}）`),
         duel && !s.winner ? h('span.step-chip', null, stepLabel(s)) : null,
