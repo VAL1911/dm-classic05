@@ -5232,7 +5232,8 @@ body.duel .app > p.note{display:none}
       !st.ok ? h('p.warn-text', { style: 'margin:8px 0 0;font-size:12px' }, st.n !== payCost(x) ? `マナをちょうど${payCost(x)}枚選んでください。` : 'カードの文明のマナが足りません。') : null,
       h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px;flex-wrap:wrap' },
         h('button.btn', { onclick: () => finish(null) }, 'やめる'),
-        h('button.btn', { onclick: () => finish(undefined), title: 'S・トリガーや効果などで、コストを支払わずに出すとき' }, 'コストを支払わずに' + m.verb),
+        // コストを支払わずに出すのは、G・ゼロ（専用のメニュー）・S・トリガー・効果の処理だけ。ここには出さない（自動テストだけは dm-test-free で出す）
+        localStorage.getItem('dm-test-free') === 'on' ? h('button.btn', { onclick: () => finish(undefined) }, 'コストを支払わずに' + m.verb) : null,
         h('button.btn', { onclick: () => finish(m.sel), disabled: !m.sel.length || st.ok, title: 'コストの軽減などで、選んだマナだけで支払うとき' }, '選んだマナで支払う'),
         h('button.btn.primary', { onclick: () => finish(m.sel), disabled: !st.ok }, `支払って${m.verb}`)));
     $('#modal').replaceChildren(box); $('#modal').classList.add('on');

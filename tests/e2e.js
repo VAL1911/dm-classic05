@@ -34,7 +34,7 @@ function serve() {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 1100 }, acceptDownloads: true });
   const errors = [];
   // 手動操作（カードを好きな場所へ動かすメニュー）は初期はオフ。テストでは使うので、まだ決めていなければオンにしておく
-  const page = async () => { const p = await ctx.newPage(); p.on('pageerror', (e) => errors.push(e.message)); await p.addInitScript(() => { if (localStorage.getItem('dm-manual-ops') === null) localStorage.setItem('dm-manual-ops', 'on'); }); return p; };
+  const page = async () => { const p = await ctx.newPage(); p.on('pageerror', (e) => errors.push(e.message)); await p.addInitScript(() => { localStorage.setItem('dm-test-free', 'on'); if (localStorage.getItem('dm-manual-ops') === null) localStorage.setItem('dm-manual-ops', 'on'); }); return p; };
   try {
     // ---- 開封・所持・デッキ・レシピ ----
     const A = await page();
