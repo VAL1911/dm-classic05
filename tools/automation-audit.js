@@ -31,7 +31,7 @@ const $ = () => ({ replaceChildren: noop, classList: { add: noop } });
 eval(src.slice(from, to).replace(/^ {2}(const|let) /gm, '  var ').replace('function buffCondOK(', 'function buffCondOK_(') + '\nvar buffCondOK = () => true;');
 
 // ---- 1行ずつ分類する ----
-const AUTO = new Set(['spell', 'enter', 'otherEnter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
+const AUTO = new Set(['spell', 'enter', 'otherEnter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill', 'raceAttack', 'raceBlock', 'raceDestroyed']);
 const rows = [];
 for (const c of cards) {
   const lines = E.classifyCard(c).lines.filter((l) => l.kind === 'ability');
@@ -314,7 +314,7 @@ out.splice(at, 0, ...sec);
 fs.writeFileSync(path.join(__dirname, '../docs/automation-status.md'), out.join('\n'));
 if (process.argv.includes('--themes')) console.log(sec.join('\n'));
 if (process.argv.includes('--why')) {
-  const AUTO_T = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
+  const AUTO_T = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill', 'raceAttack', 'raceBlock', 'raceDestroyed']);
   const tr = rows.filter((r) => r.cat === '手動' && AUTO_T.has(r.t));
   const miss = {}, flags = { conditional: 0, optional: 0, noEffects: 0 };
   for (const r of tr) {
@@ -331,6 +331,6 @@ if (process.argv.includes('--type')) {
   for (const r of rows.filter((r) => r.cat === '手動' && r.l.effects.some((e) => e.type === ty))) console.log(r.c.name, '〔' + r.t + (r.l.conditional ? '・条件' : '') + '〕', r.l.text.slice(0, 120));
 }
 if (process.argv.includes('--trig')) {
-  const AUTO_T = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill']);
+  const AUTO_T = new Set(['spell', 'enter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill', 'raceAttack', 'raceBlock', 'raceDestroyed']);
   for (const r of rows.filter((r) => r.cat === '手動' && AUTO_T.has(r.t))) console.log(r.c.name, '〔' + r.t + (r.l.conditional ? '・条件' : '') + '〕', r.l.effects.map((e) => e.type).join(',') + '｜' + r.l.text.slice(0, 90));
 }
