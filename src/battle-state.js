@@ -15,6 +15,7 @@
  *                                      このターン中に、追加ターンを得るカード（EX_TURN_CARDS）が自分のバトルゾーンにあったときだけ使える
  *   end       {}                       ターン終了。続けて相手のターン開始（相手のカードをすべてアンタップして1枚ドロー）を行う
  *   draw      { n }
+ *   （召喚・呪文・ジェネレート・進化・クロスを手札から使う操作には main: true を付ける。メインステップに進み、攻撃の後は使えない）
  *   charge    { k }                    手札→マナ（1ターン1回まで）
  *   move      { k, to, pos?, tapped? } カードを別のゾーンへ（pos: 'top'|'bottom' は山札のとき）
  *   tap       { k, v, as? }            タップ（v=true）／アンタップ。as: 'tt' は「攻撃するかわりにタップしてTT能力を使う」
@@ -850,7 +851,7 @@
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
-    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid), evoOk: (s, evoId, c, uid) => evoOk(s, evoId, c, uid), offerIntact: (s, o) => offerIntact(s, o),
+    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid), evoOk: (s, evoId, c, uid) => evoOk(s, evoId, c, uid), stepOf: (s, uid) => stepOf(s, uid), offerIntact: (s, o) => offerIntact(s, o),
     /** attacker がプレイヤー target を攻撃できないようにする効果（調和と繁栄の罠）。あれば理由の文 */
     protectedFrom: (s, attacker, target) => {
       const ai = s.infoOf(attacker.id);
@@ -1368,6 +1369,23 @@
     const tt = find(s, t.card.k);
     if (tt) tt.list.splice(tt.idx, 1, x); else s.players[uid].battle.push(x);
   }
+  /**
+   * いまのステップ：'charge'（マナチャージ）→ 'main'（メイン）→ 'attack'（攻撃）。
+   * 手札からの召喚・呪文・ジェネレート・クロス（操作に main: true）をしたらメイン、攻撃したら攻撃へ自動で進む。戻れない
+   */
+  function stepOf(s, uid = s.active) {
+    if ((s.attackersThisTurn || {})[uid] || (s.pending && s.pending.by === uid)) return 'attack';
+    if ((s.mainThisTurn || {})[uid]) return 'main';
+    return 'charge';
+  }
+  /** 手札から使う操作（main: true）の確認。使えなければ理由、使えれば null（メインステップに進める） */
+  function mainPlay(s, a) {
+    if (!a.main) return null;
+    if (s.active !== a.by) return '自分のターンのメインステップでだけ使えます';
+    if (stepOf(s, a.by) === 'attack') return '攻撃を始めた後は、召喚・呪文・ジェネレート・クロスはできません';
+    (s.mainThisTurn ||= {})[a.by] = true;
+    return null;
+  }
   /** ターンが終わる時：変身していたカードを元に戻す（ターンの終わりの処理は、ターンを渡す前に済んでいる） */
   function revertTransforms(s) {
     for (const u of s.order) for (const c of s.players[u].battle) if (c.orig) { c.id = c.orig; delete c.orig; delete c.asTurn; delete c.asAid; }
@@ -1605,7 +1623,7 @@
         s.offers = [];
         const src = s.exReady.name;
         revertTransforms(s);
-        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
+        p.charged = false; s.turn++; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.mainThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn >= s.turn);
         untapForTurnStart(s, a.by);
         if (!p.deck.length) { s.winner = s.order.find((u) => u !== a.by); log(`${p.name} がEXターンを開始（${src}）：山札が切れました → ${s.players[s.winner].name} の勝ち`); return true; }
         p.hand.push(p.deck.shift()); s.drawCount = { [a.by]: 1 };
@@ -1619,7 +1637,7 @@
         if (s.offers.some((o) => o.uid !== a.by && offerIntact(s, o))) return warn('相手が確認に答えるまで、ターンを終えられません');
         s.offers = []; // 自分が答えていない「かわりに〜してもよい」は、ターンが終わったら使わなかったことにする
         revertTransforms(s); // 変身は「ターンの終わりまで」
-        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
+        p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.mainThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
         s.active = s.order.find((u) => u !== a.by); s.turn++;
         // 相手のターン開始：アンタップしてドロー（先攻1ターン目のドローなしは、ゲーム開始時にそのまま始まるので通らない）
         const np = s.players[s.active];
@@ -2044,6 +2062,7 @@
         if (f.zone !== 'hand') return false;
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (p.charged) return warn(`${p.name} はこのターンすでにマナチャージしています`);
+        if (stepOf(s, a.by) !== 'charge') return warn('手札からのマナチャージは、マナチャージステップだけです（召喚・呪文・攻撃の後はできません）');
         if (playerFxOf(s, a.by, 'noCharge').length) return warn(`${p.name} は効果で手札をマナゾーンに置けません`);
         f.list.splice(f.idx, 1);
         const x = fresh(c); x.tapped = isMulti(s, c.id) || manaEntersTapped(s, a.by); p.mana.push(x); p.charged = true;
@@ -2123,6 +2142,7 @@
         if (f.zone !== 'hand' || f.p !== a.by) return false;
         const t = find(s, a.onto);
         if (!t || t.zone !== 'battle' || t.parent || t.p !== a.by) return warn('進化元のクリーチャーが見つかりません');
+        { const why = mainPlay(s, a); if (why) return warn(why); }
         const paid = [];
         if (Array.isArray(a.pay)) for (const mk of a.pay) { const m = p.mana.find((y) => y.k === mk && !y.tapped); if (m) { m.tapped = true; paid.push(m); } }
         f.list.splice(f.idx, 1);
@@ -2152,6 +2172,7 @@
         if (f.zone !== 'battle' || f.p !== a.by) return false;
         const t = find(s, a.onto);
         if (!t || t.zone !== 'battle' || t.parent || t.p !== a.by || t.card.k === c.k) return warn('クロスするクリーチャーが見つかりません');
+        { const why = mainPlay(s, a); if (why) return warn(why); }
         const paid = [];
         if (Array.isArray(a.pay)) for (const mk of a.pay) { const m = p.mana.find((y) => y.k === mk && !y.tapped); if (m) { m.tapped = true; paid.push(m); } }
         f.list.splice(f.idx, 1);
@@ -2223,6 +2244,7 @@
       case 'move': {
         if (!ZONES.includes(a.to)) return false;
         if (a.as === 'summon' || a.as === 'cast') { const why = playLock(s, s.infoOf(c.id), a.by, a.as); if (why) return warn(why); }
+        { const why = mainPlay(s, a); if (why) return warn(why); }
         if (a.as === 'cast') { (s.castThisTurn ||= {})[a.by] = true; (s.castCount ||= {})[a.by] = ((s.castCount || {})[a.by] || 0) + 1; }
         if (a.as === 'summon') (s.summonThisTurn ||= {})[a.by] = true;
         // バトルゾーンから墓地へ：「墓地に置くかわりに〜」の置き換え

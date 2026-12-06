@@ -2090,14 +2090,13 @@
     bt.endingTurn = true;
     try { await endTurnRest(kind); } finally { bt.endingTurn = false; }
   }
-  /** ターン終了の前の確認：攻撃できるクリーチャーが残っている・マナチャージをしていない（メニューで切り替え） */
+  /** ターン終了の前の確認：攻撃できるクリーチャーが残っている（メニューで切り替え） */
   async function confirmEndTurn() {
     if (localStorage.getItem('dm-endturn-confirm') === 'off') return true;
     const s = bt.state, me = bt.net.uid, p = s.players[me];
     const why = [];
     const atk = p.battle.filter((c) => R.isCreature(card(c.id)) && !cantAttackReason(c) && hasAttackTarget(c));
     if (atk.length) why.push(`${atk.map((c) => '「' + card(c.id).name + '」').join('')}がまだ攻撃できます。`);
-    if (!p.charged && p.hand.length && !R.playerFxOf(s, me, 'noCharge').length) why.push('このターン、まだマナチャージをしていません。');
     if (!why.length) return true;
     return askConfirm(why.join('\n') + '\nターンを終了しますか？', 'ターン終了');
   }
@@ -3511,14 +3510,17 @@
   function menuHand(e, c) {
     const s = bt.state, me = s.players[bt.net.uid], myTurn = s.active === bt.net.uid, x = card(c.id);
     const evo = x.type.includes('進化'), spell = x.type === '呪文', gear = x.type === 'クロスギア';
+    // ステップ：攻撃を始めたら召喚・呪文などは使えない。マナチャージはマナチャージステップだけ
+    const step = R.stepOf(s, bt.net.uid), late = !s.active ? '' : !myTurn ? '（自分のターンだけ）' : step === 'attack' ? '（攻撃の後は使えない）' : '';
+    const M = (o) => ({ ...o, main: true });
     openMenu(e, x.name, [
-      spell ? ['呪文を唱える（墓地へ）' + (R.playLock(s, x, bt.net.uid, 'cast') ? `（${R.playLock(s, x, bt.net.uid, 'cast')}）` : ''), () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', withPay({ as: 'cast' }, pay))), !!R.playLock(s, x, bt.net.uid, 'cast')] : null,
-      gear ? ['ジェネレートする（バトルゾーンへ）', () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', withPay({ as: 'generate' }, pay)))] : null,
-      evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.length] : null,
+      spell ? ['呪文を唱える（墓地へ）' + late + (R.playLock(s, x, bt.net.uid, 'cast') ? `（${R.playLock(s, x, bt.net.uid, 'cast')}）` : ''), () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', withPay(M({ as: 'cast' }), pay))), !!R.playLock(s, x, bt.net.uid, 'cast') || !!late] : null,
+      gear ? ['ジェネレートする（バトルゾーンへ）' + late, () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', withPay(M({ as: 'generate' }), pay))), !!late] : null,
+      evo ? ['進化する（進化元を選ぶ）' + late, () => startPick('evolve', c.k), !me.battle.length || !!late] : null,
       // G・ゼロ：条件を満たしていれば、コストを支払わずに召喚できる
-      !spell && !gear && R.gZero(s, x, bt.net.uid) === true && !R.playLock(s, x, bt.net.uid, 'summon') ? ['G・ゼロで召喚する（コストを支払わずに）', () => mv(c.k, 'battle', { as: 'summon' })] : null,
-      !spell && !gear ? [evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）' + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle') : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', withPay({ as: 'summon' }, pay))), !evo && !!R.playLock(s, x, bt.net.uid, 'summon')] : null,
-      ['マナチャージ' + (R.playerFxOf(s, bt.net.uid, 'noCharge').length ? '（効果で置けない）' : ''), () => send({ t: 'charge', k: c.k }), !myTurn || me.charged || R.playerFxOf(s, bt.net.uid, 'noCharge').length > 0],
+      !spell && !gear && R.gZero(s, x, bt.net.uid) === true && !R.playLock(s, x, bt.net.uid, 'summon') ? ['G・ゼロで召喚する（コストを支払わずに）' + late, () => mv(c.k, 'battle', M({ as: 'summon' })), !!late] : null,
+      !spell && !gear ? [(evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）') + late + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle', M({})) : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', withPay(M({ as: 'summon' }), pay))), (!evo && !!R.playLock(s, x, bt.net.uid, 'summon')) || !!late] : null,
+      ['マナチャージ' + (R.playerFxOf(s, bt.net.uid, 'noCharge').length ? '（効果で置けない）' : myTurn && !me.charged && step !== 'charge' ? '（マナチャージステップは終わった）' : ''), () => send({ t: 'charge', k: c.k }), !myTurn || me.charged || step !== 'charge' || R.playerFxOf(s, bt.net.uid, 'noCharge').length > 0],
       '-',
       MAN(['相手に見せる', () => send({ t: 'reveal', k: c.k })]),
       MAN(['マナゾーンに置く（タップして）', () => mv(c.k, 'mana', { tapped: true })]),
@@ -3713,12 +3715,12 @@
         if (attackHasFx(p.k, target)) a.hold = true; // 攻撃する時の効果を、ブロックの前に処理する
         attackCost(p.k).then((ok) => { if (ok) send(a); });
       }
-    else if (p.kind === 'evolve') payThen(p.k, '進化させる', (pay) => send(withPay({ t: 'evolve', k: p.k, onto: target }, pay)));
+    else if (p.kind === 'evolve') payThen(p.k, '進化させる', (pay) => send(withPay({ t: 'evolve', k: p.k, onto: target, main: true }, pay)));
     else if (p.kind === 'cross') {
       const tf = DMBattle.find(bt.state, target);
       // ボルベルグ・クロス・ドラゴン：自分のクロスギアを、コストを支払わずにこのクリーチャーにクロスしてもよい
       if (tf && card(tf.card.id).text.some((t) => /^自分のクロスギアを、コストを支払わずにこのクリーチャーにクロスしてもよい/.test(t))) send({ t: 'cross', k: p.k, onto: target });
-      else payThen(p.k, 'クロスする', (pay) => send(withPay({ t: 'cross', k: p.k, onto: target }, pay)), target);
+      else payThen(p.k, 'クロスする', (pay) => send(withPay({ t: 'cross', k: p.k, onto: target, main: true }, pay)), target);
     }
     render();
   }
@@ -3925,10 +3927,11 @@
     const pd = s.pending;
     if (pd) return '攻撃ステップ' + ({ attackFx: ' › 攻撃する時の効果', block: ' › ブロッククリーチャー指定', resolve: ' › バトル・ブレイク', trigger: ' › S・トリガー', break: ' › ブレイク' }[pd.stage] || '');
     if (bt.endingTurn && s.active === bt.net.uid) return 'ターン終了ステップ';
-    if ((s.attackersThisTurn || {})[s.active]) return '攻撃ステップ';
     const p = s.players[s.active];
     if (!p) return '';
-    if (p.charged || (s.castThisTurn || {})[s.active] || p.battle.some((c) => c.entered === s.turn)) return 'メインステップ';
+    const st = R.stepOf(s, s.active);
+    if (st === 'attack') return '攻撃ステップ';
+    if (st === 'main' || p.charged) return 'メインステップ';
     return 'マナチャージステップ';
   }
   /** 相手が何をしているか（待っている理由） */
@@ -4206,7 +4209,7 @@
     const roomMenu = (e) => openMenu(e, `部屋 ${bt.room.code}・${MODE_LABEL[s.mode]}・第${s.game}戦${scoreText(s) ? '・' + scoreText(s) : ''}`, [
       ['招待URLをコピー', () => { navigator.clipboard && navigator.clipboard.writeText(invite); toast('招待URLをコピーしました'); }],
       [`${immediateOn() ? '☑' : '☐'} 選ぶもののない効果はすぐ処理`, () => { localStorage.setItem('dm-auto-immediate', immediateOn() ? 'off' : 'on'); render(); if (immediateOn()) runImmediate(); }],
-      [`${localStorage.getItem('dm-endturn-confirm') === 'off' ? '☐' : '☑'} ターン終了の前に確認する（攻撃できるクリーチャー・マナチャージ）`, () => { localStorage.setItem('dm-endturn-confirm', localStorage.getItem('dm-endturn-confirm') === 'off' ? 'on' : 'off'); }],
+      [`${localStorage.getItem('dm-endturn-confirm') === 'off' ? '☐' : '☑'} ターン終了の前に確認する（攻撃できるクリーチャー）`, () => { localStorage.setItem('dm-endturn-confirm', localStorage.getItem('dm-endturn-confirm') === 'off' ? 'on' : 'off'); }],
       [memberText(s), () => {}, true],
       [`同期チェック：${DMBattle.digest(s)}`, () => {}, true],
       '-',

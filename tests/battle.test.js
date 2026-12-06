@@ -1386,3 +1386,37 @@ test('席を離れる：対戦が始まる前なら着席を取り消せる。�
   s = add('u1', 'stand');
   assert.strictEqual(s.order.length, 2, '対戦が始まったら席を離れられない');
 });
+
+test('ステップ：手札からのマナチャージはマナチャージステップだけ。攻撃を始めたら召喚・呪文は使えない', () => {
+  const r = stRoom(DECK);
+  const S = () => r.S(), me = r.P;
+  const hand = () => S().players[me].hand;
+  assert.strictEqual(B.rules.stepOf(S(), me), 'charge');
+  // 召喚（main: true）でメインステップへ。その後はマナチャージできない
+  const c1 = hand().find((x) => byId[x.id].type.includes('クリーチャー') && !byId[x.id].type.includes('進化'));
+  r.add(me, 'move', { k: c1.k, to: 'battle', as: 'summon', main: true });
+  assert.strictEqual(B.rules.stepOf(S(), me), 'main');
+  const h1 = hand()[0].k;
+  let s = r.add(me, 'charge', { k: h1 });
+  assert.strictEqual(zoneOf(s, h1), 'hand', 'メインステップではマナチャージできない');
+  // 効果でマナに置く（main なし）のはできる
+  s = r.add(me, 'move', { k: h1, to: 'mana' });
+  assert.strictEqual(zoneOf(s, h1), 'mana');
+  // 攻撃を始めたら、手札から召喚できない
+  const atk = r.put(me, '青銅の鎧');
+  r.add(me, 'end'); r.add(r.O, 'end');
+  assert.strictEqual(B.rules.stepOf(S(), me), 'charge', 'ターンが変わるとマナチャージステップから');
+  s = r.add(me, 'attack', { k: atk, target: 'player' });
+  assert.strictEqual(B.rules.stepOf(S(), me), 'attack');
+  while (r.S().pending) {
+    const pd = r.S().pending;
+    if (pd.stage === 'block') r.add(r.O, 'noblock', {});
+    else if (pd.stage === 'resolve') r.add(me, 'resolve', { breaks: [r.S().players[r.O].shield[0].k] });
+    else if (pd.stage === 'trigger') r.add(r.O, 'trigger', { k: pd.broken[0], use: false });
+    else break;
+  }
+  const c2 = hand().find((x) => byId[x.id].type.includes('クリーチャー') && !byId[x.id].type.includes('進化'));
+  if (c2) { s = r.add(me, 'move', { k: c2.k, to: 'battle', as: 'summon', main: true }); assert.strictEqual(zoneOf(s, c2.k), 'hand', '攻撃の後は召喚できない'); }
+  const h2 = hand()[0];
+  if (h2) { s = r.add(me, 'charge', { k: h2.k }); assert.strictEqual(zoneOf(s, h2.k), 'hand', '攻撃の後はマナチャージできない'); }
+});

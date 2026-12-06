@@ -158,8 +158,13 @@ function serve() {
       const inHand = pg.locator(`.side.me .hand-zone .bcard:has-text("${nm}")`);
       if (await inHand.count()) {
         if (to === 'hand') return;
-        await inHand.first().click(); await pg.waitForSelector('#bmenu'); await pg.click('#bmenu button:has-text("召喚する")');
-        await pg.click('#modal button:has-text("コストを支払わずに")'); await pg.waitForTimeout(300); return;
+        await inHand.first().click(); await pg.waitForSelector('#bmenu');
+        if (await pg.isEnabled('#bmenu button:has-text("召喚する")')) {
+          await pg.click('#bmenu button:has-text("召喚する")');
+          await pg.click('#modal button:has-text("コストを支払わずに")'); await pg.waitForTimeout(300); return;
+        }
+        // 攻撃の後で召喚できないときは、山札に戻して山札から出す（手動の操作）
+        await pg.click('#bmenu button:has-text("山札の上に戻す")'); await pg.waitForTimeout(200);
       }
       if (!(await pg.isVisible('.pile-list'))) await menu(pg, '.side.me .pile >> nth=0', '山札をすべて見る');
       await pg.click(`.pile-list .deck-row:has-text("${nm}") >> nth=0`); await pg.waitForSelector('#bmenu');
@@ -200,8 +205,8 @@ function serve() {
     await fetchCard(P, '襲撃者エグゼドライブ', 'battle');
     check((await P.textContent('.turnend-note')).includes('エグゼドライブ'), 'ターンの終わりに処理するものがターン終了ボタンの近くに出る');
     await P.click('button:has-text("ターン終了")'); await P.waitForTimeout(200);
-    check((await P.textContent('#modal')).includes('マナチャージをしていません'), 'ターン終了の前に、マナチャージしていないことを確認する');
-    await P.click('#modal button.btn.primary:has-text("ターン終了")'); await P.waitForTimeout(200);
+    check(!(await P.textContent('#modal')).includes('マナチャージ'), 'ターン終了の前に、マナチャージしていないことの確認は出さない');
+    if ((await P.textContent('#modal')).includes('ターンを終了しますか')) { await P.click('#modal button.btn.primary:has-text("ターン終了")'); await P.waitForTimeout(200); }
     await P.evaluate(() => localStorage.setItem('dm-endturn-confirm', 'off')); // 以降は確認を出さない
     check((await P.textContent('#modal')).includes('ターンの終わりの処理') && (await P.textContent('#modal')).includes('手札に戻す'), 'ターン終了でターンの終わりの処理の一覧が出る');
     await P.click('#modal button:has-text("処理してターン終了")'); await P.waitForTimeout(500);
@@ -323,6 +328,13 @@ function serve() {
     await putOut('アクア・ソルジャー');
     check(await P2.locator('.side.me .battle-zone .bcard:has-text("アクア・ソルジャー"):not(.tapped)').count() === 1, '（呪文の前）アンタップの光以外のクリーチャーがいる');
     check(!(await P2.isVisible('#modal.on')), '答えた置き換えをもう一度聞かない');
+    // 攻撃した後は呪文を唱えられないので、1周してメインステップに戻る
+    for (const pg of [P2, O2]) {
+      await pg.evaluate(() => localStorage.setItem('dm-endturn-confirm', 'off'));
+      await pg.click('button:has-text("ターン終了")'); await pg.waitForTimeout(400);
+      if (await pg.isVisible('#modal button:has-text("処理してターン終了")')) { await pg.click('#modal button:has-text("処理してターン終了")'); await pg.waitForTimeout(400); }
+    }
+    check(await P2.isEnabled('button:has-text("ターン終了")') && (await P2.textContent('body')).includes('マナチャージステップ'), 'ターンが変わるとマナチャージステップから始まる');
     await fetchCard(P2, 'エンジェル・ソング', 'hand');
     await P2.click('.side.me .hand-zone .bcard:has-text("エンジェル・ソング") >> nth=0'); await P2.waitForSelector('#bmenu');
     await P2.click('#bmenu button:has-text("呪文を唱える")'); await P2.click('#modal button:has-text("コストを支払わずに")'); await P2.waitForTimeout(500);
