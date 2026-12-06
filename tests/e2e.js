@@ -152,7 +152,7 @@ function serve() {
     check((await P.textContent('.battle-log, .duel-wrap')).includes('みる（観戦）: がんばれ'), '観戦者のチャットには名前が出る');
     check(await A.textContent('[data-digest]') === await C.textContent('[data-digest]'), '観戦者の盤面も一致');
     await C.close();
-    const menu = async (pg, sel, item) => { await pg.click(sel); await pg.waitForSelector('#bmenu'); await pg.click(`#bmenu button:has-text("${item}")`); await pg.waitForTimeout(150); };
+    const menu = async (pg, sel, item) => { await pg.waitForFunction(() => !window.__dmState || !window.__dmState().locked, null, { timeout: 8000 }).catch(async () => console.log('LOCKED', await pg.evaluate(() => window.__dmState().why))); await pg.click(sel); await pg.waitForSelector('#bmenu'); await pg.click(`#bmenu button:has-text("${item}")`); await pg.waitForTimeout(150); };
     /** 名前のカードを山札から（シャッフル次第で手札にあれば手札から）バトルゾーンか手札へ。to：'battle'|'hand' */
     const fetchCard = async (pg, nm, to) => {
       const inHand = pg.locator(`.side.me .hand-zone .bcard:has-text("${nm}")`);
@@ -402,7 +402,9 @@ function serve() {
     await P2.waitForTimeout(600);
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '相手が選んだ後も2人の盤面が一致');
     // ---- S・トリガーX（クイック・ディフェンス）：ブレイクされたら、ジェネレートして自分のクリーチャー1体にクロスする ----
-    while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
+    // 残っている効果は両方とも使わない（相手の効果の処理が残っていると、ターンの人は操作できない）
+    for (const pg of [P2, O2]) while (await pg.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await pg.click('.effect-panel button:has-text("この効果を使わない")'); await pg.waitForTimeout(250); }
+    await P2.waitForTimeout(500);
     // クイック・ディフェンスを自分のシールドの最後に置く（山札か手札から。山札はシャッフルされているので場所はその時しだい）
     let stxReady = true;
     if (await P2.locator('.side.me .hand-zone .bcard:has-text("クイック・ディフェンス")').count()) {
@@ -450,7 +452,11 @@ function serve() {
     if (!(await P2.isVisible('#modal .pay-item'))) { await P2.click('.effect-panel button:has-text("実行")'); await P2.waitForTimeout(300); }
     await P2.waitForSelector('#modal .pay-item');
     check((await P2.textContent('#modal')).includes('S・トリガーX'), 'S・トリガーX：ジェネレートした後、クロスする自分のクリーチャーを選ぶ画面が出る');
+    await O2.waitForTimeout(500);
+    check(await O2.isDisabled('button:has-text("ターン終了")'), '相手がS・トリガーの効果を処理している間は、ターンの人は操作できない');
     await P2.click('#modal .pay-item >> nth=0'); await P2.click('#modal button:has-text("決定")'); await P2.waitForTimeout(600);
+    await O2.waitForTimeout(400);
+    check(await O2.isEnabled('button:has-text("ターン終了")'), '相手の効果の処理が終わったら、また操作できる');
     check(await P2.locator('.side.me .battle-zone .xgroup[title*="クイック・ディフェンス"]').count() === 1, 'S・トリガーX：ジェネレートしたクロスギアが、選んだクリーチャーにクロスされる');
     { const xg = P2.locator('.side.me .battle-zone .xgroup[title*="クイック・ディフェンス"]');
       check(await xg.locator('.bcard').count() >= 2 && !(await xg.textContent()).includes('[object'), 'クロス中のクリーチャーの横に、クロスギアのカードが表示される'); }

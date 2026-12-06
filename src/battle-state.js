@@ -1550,6 +1550,11 @@
     const owner = (uid) => s.players[uid].name;
     const whose = (uid) => (uid === a.by ? '' : `${owner(uid)}の`);
     switch (a.t) {
+      case 'busy': {
+        // 相手のターン中に自分の効果を処理している（S・トリガーなど）。その間、ターンの人は盤面を操作できない（記録に残すだけで盤面は変えない）
+        if (a.v) { if (s.busy === a.by) return false; s.busy = a.by; } else { if (s.busy !== a.by) return false; s.busy = null; }
+        return true;
+      }
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
         if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure', 'blockedBreak', 'sekihi', 'collapse'].includes(a.kind) || !s.players[a.target]) return false;

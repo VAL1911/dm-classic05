@@ -2473,6 +2473,11 @@ body.duel .app > p.note{display:none}
     const owner = (uid) => s.players[uid].name;
     const whose = (uid) => (uid === a.by ? '' : `${owner(uid)}の`);
     switch (a.t) {
+      case 'busy': {
+        // 相手のターン中に自分の効果を処理している（S・トリガーなど）。その間、ターンの人は盤面を操作できない（記録に残すだけで盤面は変えない）
+        if (a.v) { if (s.busy === a.by) return false; s.busy = a.by; } else { if (s.busy !== a.by) return false; s.busy = null; }
+        return true;
+      }
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
         if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure', 'blockedBreak', 'sekihi', 'collapse'].includes(a.kind) || !s.players[a.target]) return false;
@@ -4013,7 +4018,8 @@ body.duel .app > p.note{display:none}
     });
   }
   /** 複数の選択肢から選ぶ。choices: [[値, ラベル, primary?], ...]。閉じたら null */
-  function askChoice(msg, choices) {
+  function askChoice(...args) { return trackAsk(askChoice0(...args)); }
+  function askChoice0(msg, choices) {
     return new Promise((resolve) => {
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
@@ -4040,7 +4046,7 @@ body.duel .app > p.note{display:none}
     });
   }
   let pendingModal = null;
-  function closeModal() { if (pendingModal) { const f = pendingModal; pendingModal = null; f(); } $('#modal').classList.remove('on'); }
+  function closeModal() { if (pendingModal) { const f = pendingModal; pendingModal = null; f(); } $('#modal').classList.remove('on'); try { if (bt.asking) setTimeout(() => { try { syncBusy(); } catch (e) { /* 対戦外 */ } }, 300); } catch (e) { /* 起動中 */ } }
   function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2200); }
   const setById = (id) => engine.setsById[id];
   const card = (id) => engine.cardsById[id];
@@ -4185,7 +4191,7 @@ body.duel .app > p.note{display:none}
   /** プルダウンの選択肢（件数は絞り込んだ後の一覧の表示件数で分かるので出さない） */
   const KW_OPTIONS = [['', 'すべて'], ...DMEffects.KEYWORDS.map((k) => [k.key, k.label])];
   // 自動テストで盤面を読むための入口（読むだけ。操作はしない）
-  window.__dmState = () => ({ state: bt.state, me: bt.net && bt.net.uid });
+  window.__dmState = () => ({ state: bt.state, me: bt.net && bt.net.uid, locked: effLock(), why: JSON.stringify({ effBusy: !!bt.effBusy, q: (bt.effQueue || []).map((x) => x.cardId + ':' + x.timing), asks: ((bt.state && bt.state.asks) || []).filter((a) => !a.done).map((a) => a.kind + ':' + (a.by === (bt.net && bt.net.uid))), busy: bt.state && bt.state.busy }) });
   // カードの文から値を読む処理（ブラウザに依存しない。tools/build-effects.js でも使う）
   DMParse.useRaces(CARDS.cards.flatMap((c) => c.races));
   const { CIV_RE, parseTarget, BUFF_KW, parseBuff, DELAY_RE, splitDelayed, parseAsk, splitCond, isCostLine, parseReveal } = DMParse;
@@ -5092,9 +5098,26 @@ body.duel .app > p.note{display:none}
   const MAN = (it) => (manualOn() ? it : null);
   /** 自分の効果を処理している間（処理待ちの効果がある・相手に選んでもらっている）か。このあいだは盤面の操作をできなくする */
   function effLock() {
-    if (!bt.state || !bt.net || !document.body.classList.contains('duel')) return false;
+    if (!bt.state || !bt.net || ui.tab !== 'battle' || !bt.state.players[bt.net.uid]) return false;
     const me = bt.net.uid;
-    return !!bt.effBusy || (bt.effQueue || []).length > 0 || (bt.state.asks || []).some((a) => a.by === me && !a.done);
+    // 相手が自分のターンでないときに効果を処理している間（S・トリガーのボルカニック・アローなど）も待つ
+    return !!bt.effBusy || (bt.effQueue || []).length > 0 || (bt.state.asks || []).some((a) => a.by === me && !a.done)
+      || (!!bt.state.busy && bt.state.busy !== me && !!bt.state.players[bt.state.busy]);
+  }
+  /** 選ぶ画面（効果の対象など）を出している間を数える。相手のターン中なら、相手の画面の操作を止める */
+  function trackAsk(pr) {
+    bt.asking = (bt.asking || 0) + 1; try { syncBusy(); } catch (e) { /* 対戦外 */ }
+    const end = () => { bt.asking = Math.max(0, (bt.asking || 0) - 1); setTimeout(() => { try { syncBusy(); } catch (e) { /* 対戦外 */ } }, 300); };
+    pr.then(end, end);
+    return pr;
+  }
+  /** 相手のターン中に自分の効果を処理しているかを盤面に記録する（相手の画面で操作を止めるため） */
+  function syncBusy() {
+    const s = bt.state;
+    if (!s || !bt.net || !s.players[bt.net.uid] || !s.active || s.winner) return;
+    const me = bt.net.uid, want = s.active !== me && (!!bt.effBusy || (bt.effQueue || []).length > 0 || ((bt.asking || 0) > 0 && $('#modal').classList.contains('on')));
+    if (want !== (s.busy === me) && bt.busySent !== want) { bt.busySent = want; send({ t: 'busy', v: want }); }
+    else if (want === (s.busy === me)) bt.busySent = undefined;
   }
   function openMenu(e, title, items) {
     e.stopPropagation();
@@ -6061,7 +6084,8 @@ body.duel .app > p.note{display:none}
   }
   // ---------- ターンのはじめの処理 ----------
   /** 選択肢のボタンから1つ選ぶ（options：[表示, 値]）。選んだ値、やめたら null */
-  function askOption(msg, options) {
+  function askOption(...args) { return trackAsk(askOption0(...args)); }
+  function askOption0(msg, options) {
     return new Promise((resolve) => {
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
@@ -7565,7 +7589,8 @@ body.duel .app > p.note{display:none}
   }
 
   /** 候補の一覧からカードを選ぶ。選んだ k の配列、やめたら null */
-  function askPick(msg, cands, min, max) {
+  function askPick(...args) { return trackAsk(askPick0(...args)); }
+  function askPick0(msg, cands, min, max) {
     return new Promise((resolve) => {
       let sel = [];
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
@@ -7839,7 +7864,8 @@ body.duel .app > p.note{display:none}
     ]);
   }
   /** 枚数を聞く（1〜max）。やめたら null */
-  function askNumber(msg, value = 1, max = 10) {
+  function askNumber(...args) { return trackAsk(askNumber0(...args)); }
+  function askNumber0(msg, value = 1, max = 10) {
     return new Promise((resolve) => {
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const input = h('input.text', { type: 'number', min: 1, max, value, style: 'width:8em' });
@@ -7968,6 +7994,7 @@ body.duel .app > p.note{display:none}
   }
   /** 対象を選ぶモード中にカードを押したとき */
   function pickTarget(target) {
+    if (effLock()) { toast('効果の処理が終わるまで待ってください'); return; }
     const p = bt.pick; bt.pick = null;
     if (p.kind === 'attack') {
         const a = { t: 'attack', k: p.k, target };
@@ -8535,6 +8562,7 @@ body.duel .app > p.note{display:none}
     const ae = document.activeElement, keep = ae && ae.dataset && ae.dataset.keep;
     const sel = keep && 'selectionStart' in ae ? [ae.selectionStart, ae.selectionEnd] : null;
     document.body.classList.remove('duel'); // 対戦中の画面（renderBattle が付け直す）
+    if (ui.tab === 'battle') try { syncBusy(); } catch (e) { /* 盤面の記録に失敗しても描画は続ける */ }
     const view = { open: renderOpen, collection: renderCollection, deck: renderDeck, battle: renderBattle, history: renderHistory, stats: renderStats }[ui.tab]();
     $('#view').replaceChildren(...view.flat().filter((x) => x != null && x !== false));
     if (keep) { const el = $(`[data-keep="${keep}"]`); if (el) { el.focus(); if (sel) try { el.setSelectionRange(...sel); } catch { /* 範囲指定できない欄 */ } } }

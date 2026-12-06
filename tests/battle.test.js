@@ -1535,3 +1535,11 @@ test('効果の分類：誘発の主語（このカード以外の出来事で�
   assert.strictEqual(tim('不屈の使徒チーキ・クーレ', /バトルは行われない/).timing, 'static');
   assert.strictEqual(tim('大昆虫ジェネラルマンティス', /ブロックされなかった時/).timing, 'static');
 });
+
+test('相手のターン中の効果の処理中（busy）：記録するだけで、取り消しの対象にならない', () => {
+  const r = stRoom(AT);
+  r.add(r.O, 'busy', { v: true });
+  assert.strictEqual(r.S().busy, r.O);
+  r.add(r.O, 'busy', { v: false });
+  assert.strictEqual(r.S().busy, null);
+});
