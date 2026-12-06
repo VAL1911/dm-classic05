@@ -166,6 +166,21 @@ function serve() {
         // 攻撃の後で召喚できないときは、山札に戻して山札から出す（手動の操作）
         await pg.click('#bmenu button:has-text("山札の上に戻す")'); await pg.waitForTimeout(200);
       }
+      // 山札になければ、マナ・シールドから戻してから出す（山札の並び次第で、使うカードが最初のシールドやマナに入っていることがある）
+      const where = await pg.evaluate((name) => {
+        const { state: s, me } = window.__dmState(), p = s.players[me];
+        const at = (zone) => p[zone].findIndex((x) => s.nameOf(x.id) === name);
+        return at('deck') >= 0 ? null : at('mana') >= 0 ? { zone: 'mana' } : at('shield') >= 0 ? { zone: 'shield', i: at('shield') } : null;
+      }, nm);
+      if (where && where.zone === 'mana') {
+        if (await pg.isVisible('.pile-list')) await pg.click('#modal button.btn.primary:has-text("閉じる")');
+        await pg.locator(`.side.me .mana-zone .mana-tile:has-text("${nm}")`).first().click(); await pg.waitForSelector('#bmenu');
+        await pg.click('#bmenu button:has-text("手札に戻す")'); await pg.waitForTimeout(200); return fetchCard(pg, nm, to);
+      }
+      if (where && where.zone === 'shield') {
+        if (await pg.isVisible('.pile-list')) await pg.click('#modal button.btn.primary:has-text("閉じる")');
+        await menu(pg, `.side.me .shield-zone .bcard >> nth=${where.i}`, '山札の上に置く'); await pg.waitForTimeout(200);
+      }
       if (!(await pg.isVisible('.pile-list'))) await menu(pg, '.side.me .pile >> nth=0', '山札をすべて見る');
       await pg.click(`.pile-list .deck-row:has-text("${nm}") >> nth=0`); await pg.waitForSelector('#bmenu');
       await pg.click(`#bmenu button:has-text("${to === 'battle' ? 'バトルへ' : '手札へ'}")`); await pg.waitForTimeout(150);

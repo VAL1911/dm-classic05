@@ -320,6 +320,8 @@
   const kwOf = (c) => { let r = kwCache.get(c.id); if (!r) { r = DMEffects.keywordsOf(c); kwCache.set(c.id, r); } return r; };
   /** プルダウンの選択肢（件数は絞り込んだ後の一覧の表示件数で分かるので出さない） */
   const KW_OPTIONS = [['', 'すべて'], ...DMEffects.KEYWORDS.map((k) => [k.key, k.label])];
+  // 自動テストで盤面を読むための入口（読むだけ。操作はしない）
+  window.__dmState = () => ({ state: bt.state, me: bt.net && bt.net.uid });
   // カードの文から値を読む処理（ブラウザに依存しない。tools/build-effects.js でも使う）
   const { CIV_RE, parseTarget, BUFF_KW, parseBuff, DELAY_RE, splitDelayed, parseAsk, splitCond, isCostLine, parseReveal } = DMParse;
   /** 種族のフィルター：カードに書かれた種族を1つずつ（「A/B」のカードは A でも B でも出る）。五十音順 */
