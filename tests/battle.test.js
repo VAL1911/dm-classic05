@@ -1449,3 +1449,50 @@ test('各プレイヤーが同時に引く（drawEach）：2人同時に0枚な�
   s = r.add(O, 'answerAsk', { sid: x.id, yes: true });
   assert.strictEqual(s.winner, 'draw', '2人の山札が同時に0枚 → 引き分け');
 });
+test('魔天降臨（swapManaHand）：各プレイヤーのマナと手札を入れ替え、マナをすべてタップ', () => {
+  const r = stRoom(DECK);
+  r.add(r.P, 'move', { k: r.S().players[r.P].hand[0].k, to: 'mana' });
+  const before = r.S().order.map((u) => [r.S().players[u].hand.map((x) => x.k), r.S().players[u].mana.map((x) => x.k)]);
+  const s = r.add(r.P, 'swapManaHand');
+  s.order.forEach((u, i) => {
+    assert.deepStrictEqual(s.players[u].mana.map((x) => x.k), before[i][0]); assert.deepStrictEqual(s.players[u].hand.map((x) => x.k), before[i][1]);
+    assert.ok(s.players[u].mana.every((x) => x.tapped), 'マナはすべてタップ');
+  });
+});
+test('根絶のデクロワゾー（discardWhere）：手札のパワー3000以下のクリーチャーだけを捨てる', () => {
+  const r = stRoom(DECK);
+  const hand = r.S().players[r.O].hand.slice();
+  const s = r.add(r.P, 'discardWhere', { target: r.O, maxPower: 3000 });
+  for (const c of hand) {
+    const i = byId[c.id], low = i.type.includes('クリーチャー') && (i.power | 0) <= 3000;
+    assert.strictEqual(zoneOf(s, c.k), low ? 'grave' : 'hand', i.name);
+  }
+});
+test('バトル・コロシアム（keepOne）：2人が選んだ1体ずつ以外をすべてタップ', () => {
+  const r = stRoom(DECK);
+  const a1 = r.put(r.P, '青銅の鎧'), a2 = r.put(r.P, '青銅の鎧'), b1 = r.put(r.O, '青銅の鎧'), b2 = r.put(r.O, '青銅の鎧');
+  let s = r.add(r.P, 'ask', { to: r.O, kind: 'keepOne', n: 1, selfK: a1, text: 't' });
+  const x = s.asks.find((y) => !y.done);
+  s = r.add(r.O, 'answerAsk', { sid: x.id, pick: b2 });
+  assert.ok(!r.card(a1).tapped && !r.card(b2).tapped, '選んだクリーチャーはタップしない');
+  assert.ok(r.card(a2).tapped && r.card(b1).tapped, 'その他はタップ');
+});
+test('憎悪と怒りの獄門（keepShields）：相手が残すシールドを選び、残りを手札へ（S・トリガーの確認に進む）', () => {
+  const r = stRoom(DECK);
+  const sh = r.S().players[r.O].shield.map((x) => x.k);
+  let s = r.add(r.P, 'ask', { to: r.O, kind: 'keepShields', n: 2, text: 't' });
+  const x = s.asks.find((y) => !y.done);
+  s = r.add(r.O, 'answerAsk', { sid: x.id, keep: [sh[1], sh[3]] });
+  if (s.pending && s.pending.stage === 'trigger') for (const k of s.pending.broken.slice()) s = r.add(r.O, 'trigger', { k, use: false });
+  assert.deepStrictEqual(s.players[r.O].shield.map((y) => y.k), [sh[1], sh[3]], '選んだ2枚が残る');
+  for (const k of [sh[0], sh[2], sh[4]]) assert.strictEqual(zoneOf(s, k), 'hand');
+});
+test('崩壊と灼熱の牙（collapse）：このターン、相手のクリーチャーが破壊されるたびに、相手にマナとシールドを選ばせる', () => {
+  const r = stRoom(DECK);
+  const t = r.put(r.O, '青銅の鎧');
+  r.add(r.O, 'move', { k: r.S().players[r.O].hand[0].k, to: 'mana' });
+  let s = r.add(r.P, 'playerFx', { kind: 'collapse', target: r.O, until: r.S().turn });
+  s = r.add(r.P, 'move', { k: t, to: 'grave', as: 'destroy' });
+  const asks = s.asks.filter((y) => !y.done && y.to === r.O);
+  assert.deepStrictEqual(asks.map((y) => y.kind), ['manaToGrave', 'shieldToGrave']);
+});

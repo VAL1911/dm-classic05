@@ -947,6 +947,7 @@ body.duel .app > p.note{display:none}
  *   attack    { k, target: 'player' | カードのk, breaks?: [シールドのk] }  攻撃の宣言（攻撃するカードをタップ）。攻撃の処理（pending）が始まる。
  *             プレイヤーへの攻撃で breaks を選んでいれば、ブロックされなかったときにそのシールドを自動でブレイクする（シールドがなければダイレクトアタック）
  *   block     { k | null }             攻撃された側：ブロックするクリーチャー（null はブロックしない）
+ *   swapManaHand {}  各プレイヤーのマナと手札を入れ替え（魔天降臨）／discardWhere { target, maxPower }  手札のパワー以下のクリーチャーをすべて捨てる
  *   aquaUp    { k }  攻撃した側：アクア・マスターで表向きにするシールド（stage 'aqua'）
  *   bbPick    { k }  攻撃した側：ブロックされた時にブレイクするシールド（stage 'bbPick'）
  *   resolve   { destroy: [k], breaks: [k], direct }  攻撃した側：バトルの結果（破壊するクリーチャー）、ブレイクするシールド、ダイレクトアタック
@@ -2088,11 +2089,19 @@ body.duel .app > p.note{display:none}
     const t = c.gears.length && (s.infoOf(c.id) || { text: [] }).text.find((x) => /^このクリーチャーが破壊された時、このクリーチャーにクロスしてあったクロスギアをすべて、自分の他のクリーチャー1体に、コストを支払わずにクロスしてもよい/.test(x));
     if (t) recordEvent(s, aid, { t: 'after', uid, id: c.id, k: c.k, text: t, gks: c.gears.map((g) => g.k) });
   }
+  /** クリーチャーが破壊されて墓地に置かれた時（崩壊と灼熱の牙：相手はマナとシールドを1枚ずつ選んで墓地に置く） */
+  function onDestroyed(s, c, uid, seedId) {
+    for (const x of (s.playerFx || []).filter((y) => y.kind === 'collapse' && y.uid === uid && s.turn <= y.until)) {
+      const mk = (kind, text, i) => ({ id: `${seedId}:collapse:${c.k}:${i}`, by: x.by, to: uid, kind, n: 1, f: {}, src: x.src, text, done: false });
+      (s.asks ||= []).push(mk('manaToGrave', 'マナゾーンのカードを1枚選んで墓地に置く', 1), mk('shieldToGrave', 'シールドを1枚選んで墓地に置く', 2));
+    }
+  }
   function sendToGrave(s, d, destroy, seedId, force) {
     const owner = s.players[d.p], c = d.card;
     const r = force || destroyReplace(s, c, d.p, destroy);
     if (r && r.stay) return `（「${r.by}」の効果で墓地に置かれずバトルゾーンにとどまる）`;
     if (destroy && !r) offerReplace(s, c, d.p, seedId);
+    if (destroy) onDestroyed(s, c, d.p, seedId);
     if (r && r.after) recordEvent(s, seedId, { t: 'after', uid: d.p, id: c.id, k: c.k, text: r.after });
     if (destroy) gearAfter(s, c, d.p, seedId);
     recordEvent(s, seedId, { t: 'leave', k: c.k, id: c.id, uid: d.p });
@@ -2464,8 +2473,9 @@ body.duel .app > p.note{display:none}
     switch (a.t) {
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
-        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure', 'blockedBreak', 'sekihi'].includes(a.kind) || !s.players[a.target]) return false;
+        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure', 'blockedBreak', 'sekihi', 'collapse'].includes(a.kind) || !s.players[a.target]) return false;
         const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)), srcK: a.srcK ? String(a.srcK).slice(0, 20) : null };
+        if (x.kind === 'collapse') { x.by = a.by; (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、${s.players[x.uid].name}のクリーチャーが破壊された時、${s.players[x.uid].name}はマナとシールドを1枚ずつ墓地に置く`); return true; }
         if (x.kind === 'sekihi') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーを召喚した時、山札から同じ名前のクリーチャーを1体出してもよい`); return true; }
         if (x.kind === 'blockedBreak') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分の${x.civ ? x.civ + 'の' : ''}クリーチャーが${x.n ? '相手プレイヤーを' : ''}攻撃してブロックされた時、相手のシールドを1枚ブレイクする`); return true; }
         if (x.kind === 'blockerDies') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルに勝っても墓地に置かれる`); return true; }
@@ -2482,7 +2492,7 @@ body.duel .app > p.note{display:none}
       case 'ask': {
         // 相手に選んでもらう（「相手は自分自身のクリーチャーを1体選び、破壊する」など）。相手の画面に選ぶ画面が出る
         // putFromHand：手札からクリーチャーを出す／keepMana：マナを n 枚残して残りを墓地へ／shuffle：山札をシャッフル／reshield：シールドを山札に入れてシャッフルし、同じ枚数をシールドに置き直す
-        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield', 'drawEach'];
+        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield', 'drawEach', 'battleOrManaToGrave', 'creatureOrShieldToGrave', 'keepOne', 'keepShields', 'oneOfTwo'];
         if (!KINDS.includes(a.kind) || !s.players[a.to] || a.to === a.by) return false;
         const af = a.f || {};
         const x = { id: a.id, by: a.by, to: a.to, kind: a.kind, n: Math.max(1, Math.min(9, a.n | 0 || 1)),
@@ -2490,6 +2500,10 @@ body.duel .app > p.note{display:none}
           src: a.src || null, text: String(a.text || '').slice(0, 120), done: false };
         // drawEach：各プレイヤーが同時に引く（相手は n 枚、頼んだ人は selfN 枚。may なら相手は引くか選べる）
         if (a.kind === 'drawEach') { x.selfN = Math.max(0, Math.min(9, a.selfN | 0)); x.may = !!a.may; x.n = Math.max(0, Math.min(9, a.n | 0)); }
+        // keepOne：頼んだ人が残す自分のクリーチャー selfK（バトル・コロシアム）／oneOfTwo：ks の2枚から相手が1枚を手札へ、残りは rest へ（英知と追撃の宝剣）
+        if (a.kind === 'keepOne') x.selfK = a.selfK || null;
+        if (a.kind === 'keepShields') x.n = Math.max(0, Math.min(99, a.n | 0));
+        if (a.kind === 'oneOfTwo') { x.ks = (Array.isArray(a.ks) ? a.ks : []).slice(0, 2); x.rest = a.rest === 'destroy' ? 'destroy' : 'grave'; x.zone = a.zone === 'mana' ? 'mana' : 'battle'; }
         (s.asks ||= []).push(x);
         log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：${s.players[x.to].name}が選ぶ「${x.text}」`);
         return true;
@@ -2497,6 +2511,21 @@ body.duel .app > p.note{display:none}
       case 'answerAsk': {
         const x = (s.asks || []).find((y) => y.id === a.sid);
         if (!x || x.done || x.to !== a.by) return false;
+        // keepOne：2人が1体ずつ選び、その他のクリーチャーをすべてタップ（バトル・コロシアム）
+        if (x.kind === 'keepOne') {
+          const keep = [x.selfK, a.pick].filter(Boolean);
+          for (const u of s.order) for (const b of s.players[u].battle) if (!keep.includes(b.k) && !(s.infoOf(b.id) || { type: '' }).type.includes('クロスギア')) b.tapped = true;
+          x.done = true; log(`「${x.src ? name(x.src) : '効果'}」：選んだクリーチャー以外をすべてタップ`); return true;
+        }
+        // keepShields：相手が残すシールドを選び、残りを手札に加える（S・トリガーは使える。憎悪と怒りの獄門）
+        if (x.kind === 'keepShields') {
+          const sh = s.players[x.to].shield, keep = (Array.isArray(a.keep) ? a.keep : []).filter((k) => sh.some((y) => y.k === k));
+          const rest = sh.filter((y) => !keep.includes(y.k)).map((y) => y.k);
+          x.done = true;
+          log(`${p.name} がシールドを${keep.length}枚残し、${rest.length}枚を手札に加える`);
+          if (rest.length) breakShields(s, { by: x.by, def: x.to, k: null, target: 'player', stage: 'break', broken: [], extra: true, resume: s.pending }, rest, a.id);
+          return true;
+        }
         // drawEach：2人が同時に引く（ファンキー・ウィザード・アドラス）。山札が0枚になればライブラリアウト（同時なら引き分け）
         if (x.kind === 'drawEach') {
           const draw = (u, n) => { const pl = s.players[u]; let i = 0; for (; i < n && pl.deck.length; i++) pl.hand.push(pl.deck.shift()); (s.drawCount ||= {})[u] = (s.drawCount[u] || 0) + i; return i; };
@@ -2910,6 +2939,25 @@ body.duel .app > p.note{display:none}
         const shown = PUBLIC[from] || PUBLIC[to];
         log(`${p.name} が${ZONE_NAME[from]}のカード${moved.length}枚をすべて${to === 'deck' ? (a.pos === 'bottom' ? '山札の下' : '山札の上') : ZONE_NAME[to]}へ` + (shown ? `：${moved.map((c) => '「' + name(c.id) + '」').join('')}` : '')); return true;
       }
+      case 'swapManaHand': {
+        // 魔天降臨：各プレイヤーはマナゾーンのカードと手札をまるごと入れ替え、その後マナゾーンのカードをすべてタップする
+        for (const u of s.order) {
+          const pl = s.players[u], m = pl.mana.map(fresh), hd = pl.hand.map(fresh);
+          pl.hand = m; pl.mana = hd.map((x) => Object.assign(x, { tapped: true }));
+        }
+        log(`${p.name}：各プレイヤーはマナゾーンと手札を入れ替え、マナゾーンのカードをすべてタップした`); return true;
+      }
+      case 'discardWhere': {
+        // 根絶のデクロワゾー：相手は手札からパワー maxPower 以下のクリーチャーをすべて捨てる
+        const tp = s.players[a.target];
+        if (!tp) return false;
+        const mp = a.maxPower | 0;
+        const got = tp.hand.filter((c) => { const i = s.infoOf(c.id); return i && i.type.includes('クリーチャー') && (i.power | 0) <= mp; });
+        tp.hand = tp.hand.filter((c) => !got.includes(c));
+        for (const c of got) handToGrave(s, a.target, c, a.id);
+        if (got.length) recordEvent(s, a.id, { t: 'discard', uid: a.target, n: got.length });
+        log(`${tp.name} が手札からパワー${mp}以下のクリーチャーをすべて捨てた：${got.length ? got.map((c) => '「' + name(c.id) + '」').join('') : 'なし'}`); return true;
+      }
       case 'randomDiscard': {
         const tp = s.players[a.target];
         if (!tp) return false;
@@ -3219,7 +3267,7 @@ body.duel .app > p.note{display:none}
           log(`${p.name} が${cn}を墓地のかわりにマナゾーンへ（生命と霊力の変換）`); return true;
         }
         if (f.zone === 'battle' && !f.parent && to !== 'battle') recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p }); // バトルゾーンを離れた
-        if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) { offerReplace(s, c, f.p, a.id); gearAfter(s, c, f.p, a.id); }
+        if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) { offerReplace(s, c, f.p, a.id); gearAfter(s, c, f.p, a.id); onDestroyed(s, c, f.p, a.id); }
         // 神器の守護者リーン・セウス（セイバー：クロスギア）：自分のクロスギアがバトルゾーンから墓地に置かれる時、かわりにこのクリーチャーを破壊してもよい
         if (to === 'grave' && f.zone === 'battle' && (s.infoOf(c.id) || {}).type === 'クロスギア') {
           const sv = s.players[f.p].battle.find((b) => has(s.infoOf(b.id), /^セイバー\s*[:：]\s*クロスギア/));
@@ -3728,11 +3776,26 @@ body.duel .app > p.note{display:none}
     if (/てもよい|てよい|残りを|1体ずつ選ぶ。その後|手札から(?:クリーチャーを)?[0-9]+体(?:まで)?選び|見ないで|につき|同じ数のシールド|数字/.test(text)) return null;
     const asks = [];
     let mine = null, m;
-    if ((m = text.match(/相手は、?(?:バトルゾーンにある)?(?:自身|自分自身)の(タップされていない)?クリーチャーを1体選び、?(破壊する|持ち主の墓地に置く|持ち主のマナゾーンに置く|持ち主の手札に戻す)/))) {
+    // 「このターン、相手のクリーチャーが破壊された時、」で始まるもの（崩壊と灼熱の牙）は、その時に聞く（個別の処理）
+    if (/^このターン、相手のクリーチャーが破壊された時/.test(text)) return null;
+    // 腐敗勇騎ドルマークス：自分も相手も、クリーチャー1体を破壊し、マナを1枚墓地へ
+    if (/自分のクリーチャー1体を破壊し、カードを1枚自分のマナゾーンから墓地に置く。その後、相手は自身のクリーチャーを1体破壊し、自身のマナゾーンからカードを1枚選んで墓地に置く/.test(text)) {
+      return { mine: [{ kind: 'destroy', n: 1 }, { kind: 'manaToGrave', n: 1 }],
+        asks: [{ kind: 'destroy', n: 1, f: {}, text: '自分のクリーチャーを1体選んで破壊する' }, { kind: 'manaToGrave', n: 1, f: {}, text: 'マナゾーンのカードを1枚選んで墓地に置く' }] };
+    }
+    if ((m = text.match(/相手は、?(?:バトルゾーンにある|バトルゾーンから)?(?:自身|自分自身)の(タップされていない)?クリーチャーを1体選び、?(破壊する|持ち主の墓地に置く|持ち主のマナゾーンに置く|持ち主の手札に戻す)/))) {
       asks.push({ kind: { 破壊する: 'destroy', 持ち主の墓地に置く: 'toGrave', 持ち主のマナゾーンに置く: 'toMana', 持ち主の手札に戻す: 'bounce' }[m[2]], n: 1, f: { untapped: !!m[1] }, text: `自分の${m[1] ? 'タップされていない' : ''}クリーチャーを1体選び、${m[2]}` });
       const my = text.match(/自分の(タップされていない)?クリーチャーを1体破壊する。その後、/);
       if (my) mine = { kind: 'destroy', untapped: !!my[1] };
     }
+    // 薔薇公爵ハザリア：相手は自分自身のクリーチャーを1体破壊する（選ぶのは相手）
+    if (!asks.length && /相手は(?:自身|自分自身)のクリーチャーを1体破壊する/.test(text)) asks.push({ kind: 'destroy', n: 1, f: {}, text: '自分のクリーチャーを1体選んで破壊する' });
+    // クライシス・ボーラー：バトルゾーンかマナゾーンから自分のカードを1枚
+    if (/相手は、?バトルゾーンかマナゾーンから(?:自身|自分自身)のカードを1枚選び、持ち主の墓地に置く/.test(text)) asks.push({ kind: 'battleOrManaToGrave', n: 1, f: {}, text: 'バトルゾーンかマナゾーンから自分のカードを1枚選んで墓地に置く' });
+    // 生命剥奪：クリーチャー1体か、シールド1枚（そのS・トリガーは使えない）
+    if (/相手は、?バトルゾーンにある(?:自身|自分自身)のクリーチャー1体か、(?:自身|自分自身)のシールドを1枚選び、それを持ち主の墓地に置く/.test(text)) asks.push({ kind: 'creatureOrShieldToGrave', n: 1, f: {}, text: '自分のクリーチャー1体か、シールド1枚を選んで墓地に置く（S・トリガーは使えない）' });
+    // 猿神兵アッシュ：相手はカードを1枚自身のマナゾーンから選び、墓地に置く
+    if (/相手はカードを1枚(?:自身|自分自身)のマナゾーンから選び、墓地に置く/.test(text)) asks.push({ kind: 'manaToGrave', n: 1, f: {}, text: 'マナゾーンのカードを1枚選んで墓地に置く' });
     if ((m = text.match(/相手は(?:自身|自分自身)の手札を([0-9]+)枚選び、?捨てる/))) asks.push({ kind: 'discard', n: +m[1], f: {}, text: `手札を${m[1]}枚選んで捨てる` });
     if ((m = text.match(/相手は自分自身のマナゾーンからカードを1枚選び、持ち主の墓地に置く/)) && !/その後、相手は自分自身のシールド/.test(text)) asks.push({ kind: 'manaToGrave', n: 1, f: {}, text: 'マナゾーンのカードを1枚選んで墓地に置く' });
     // 各プレイヤー：自分も選ぶ
@@ -3741,6 +3804,8 @@ body.duel .app > p.note{display:none}
       asks.push({ kind, n, f: { civNot }, text: `マナゾーンの${civNot ? '火以外の' : ''}カードを${n}枚選んで${m[4] === '墓地に置く' ? '墓地に置く' : '手札に戻す'}` });
       mine = { kind, n, civNot };
     }
+    // シュトラ：各プレイヤーはカードを1枚、自身のマナゾーンから手札に戻す
+    if ((m = text.match(/各プレイヤーはカードを([0-9]+)枚、自身のマナゾーンから手札に戻す/))) { asks.push({ kind: 'manaToHand', n: +m[1], f: {}, text: `マナゾーンのカードを${m[1]}枚選んで手札に戻す` }); mine = { kind: 'manaToHand', n: +m[1] }; }
     if (/各プレイヤーは自分自身のシールドを1枚ずつ選び、持ち主の墓地に置く/.test(text)) { asks.push({ kind: 'shieldToGrave', n: 1, f: {}, text: 'シールドを1枚選んで墓地に置く' }); mine = { kind: 'shieldToGrave', n: 1 }; }
     if (!asks.length) return null;
     return { mine, asks };
@@ -5512,9 +5577,9 @@ body.duel .app > p.note{display:none}
         if (/自分の他のクリーチャーを(?:バトルゾーンに)?出した時/.test(t) && f.p !== u) continue;
         if (/^このクリーチャーがバトルゾーンにある間、自分のドラゴンまたはドラゴノイドがバトルゾーンに出たとき/.test(t) && !(f.p === u && card(f.card.id).races.some((r) => r.includes('ドラゴン') || r.includes('ドラゴノイド')))) continue;
         if (/パワーがこのクリーチャーより大きい他のクリーチャー/.test(t) && !(R.power(s, f.card) > R.power(s, b))) continue;
-        // 死皇帝ベルセバ：出たクリーチャーの持ち主がマナを選ぶ。相手のクリーチャーなら相手が選ぶので、案内だけ出す
+        // 死皇帝ベルセバ：出たクリーチャーの持ち主がマナを選ぶ。相手のクリーチャーなら、相手の画面で選んでもらう
         if (/そのクリーチャーの持ち主は/.test(t) && f.p !== u) {
-          if (u === bt.net.uid) { bt.hints = [{ id: Math.random().toString(36).slice(2), cardId: b.id, timing: 'otherEnter', lines: [t] }, ...(bt.hints || [])].slice(0, 6); toast(`「${card(b.id).name}」：${s.players[f.p].name} が自分のマナゾーンから1枚選んで墓地に置きます`); }
+          if (u === bt.net.uid) { send({ t: 'ask', to: f.p, kind: 'manaToGrave', n: 1, text: 'マナゾーンのカードを1枚選んで墓地に置く', src: b.id }); break; }
           break;
         }
         addHint(b.id, 'otherEnter', u, b.k);
@@ -6197,12 +6262,15 @@ body.duel .app > p.note{display:none}
   }
 
   // ---------- 相手に選んでもらう効果 ----------
-  const ASK_ZONE = { discard: 'hand', destroy: 'battle', toGrave: 'battle', toMana: 'battle', bounce: 'battle', manaToGrave: 'mana', manaToHand: 'mana', shieldToGrave: 'shield', putFromHand: 'hand', keepMana: 'mana' };
-  const ASK_DO = { discard: (k) => mv(k, 'grave'), destroy: (k) => mv(k, 'grave', { as: 'destroy' }), toGrave: (k) => mv(k, 'grave'), toMana: (k) => mv(k, 'mana'), bounce: (k) => mv(k, 'hand'), manaToGrave: (k) => mv(k, 'grave', { byOpp: true }), manaToHand: (k) => mv(k, 'hand'), shieldToGrave: (k) => mv(k, 'grave'), putFromHand: (k) => mv(k, 'battle') };
+  const ASK_ZONE = { discard: 'hand', destroy: 'battle', toGrave: 'battle', toMana: 'battle', bounce: 'battle', manaToGrave: 'mana', manaToHand: 'mana', shieldToGrave: 'shield', putFromHand: 'hand', keepMana: 'mana',
+    battleOrManaToGrave: ['battle', 'mana'], creatureOrShieldToGrave: ['battle', 'shield'] };
+  const zoneOfK = (k) => { const f = DMBattle.find(bt.state, k); return f ? f.zone : null; };
+  const ASK_DO = { discard: (k) => mv(k, 'grave'), destroy: (k) => mv(k, 'grave', { as: 'destroy' }), toGrave: (k) => mv(k, 'grave'), toMana: (k) => mv(k, 'mana'), bounce: (k) => mv(k, 'hand'), manaToGrave: (k) => mv(k, 'grave', { byOpp: true }), manaToHand: (k) => mv(k, 'hand'), shieldToGrave: (k) => mv(k, 'grave'), putFromHand: (k) => mv(k, 'battle'),
+    battleOrManaToGrave: (k) => mv(k, 'grave', zoneOfK(k) === 'mana' ? { byOpp: true } : {}), creatureOrShieldToGrave: (k) => mv(k, 'grave') };
   /** 自分のカードから、条件に合う候補 */
   function askCands(uid, kind, f = {}) {
-    const z = ASK_ZONE[kind];
-    return bt.state.players[uid][z].filter((c) => {
+    const zs = [].concat(ASK_ZONE[kind]);
+    return zs.flatMap((z) => bt.state.players[uid][z].filter((c) => {
       const x = card(c.id);
       if (z === 'battle' && x.type === 'クロスギア') return false;
       if (f.untapped && c.tapped) return false;
@@ -6210,20 +6278,20 @@ body.duel .app > p.note{display:none}
       if (f.maxPower && R.power(bt.state, c) > f.maxPower) return false;
       if (kind === 'putFromHand' && !(R.isCreature(x) && !x.type.includes('進化'))) return false;
       return true;
-    }).map((c) => ({ k: c.k, id: c.id, uid, zone: z, tapped: c.tapped }));
+    }).map((c, i) => ({ k: c.k, id: c.id, uid, zone: z, tapped: c.tapped, ...(z === 'shield' ? { label: `シールド ${i + 1}枚目` } : {}) })));
   }
   function askPlan(text, src) {
     const a = parseAsk(text);
     if (!a) return null;
     const me = bt.net.uid, opp = bt.state.order.find((u) => u !== me);
     return { desc: `${a.mine ? '自分も選んで処理し、' : ''}相手に選んでもらう：${a.asks.map((x) => x.text).join('／')}`, auto: !a.mine, run: async () => {
-      if (a.mine) {
-        const cs = askCands(me, a.mine.kind, { untapped: a.mine.untapped, civNot: a.mine.civNot });
-        const n = Math.min(a.mine.n || 1, cs.length);
+      for (const mine of [].concat(a.mine || [])) {
+        const cs = askCands(me, mine.kind, { untapped: mine.untapped, civNot: mine.civNot });
+        const n = Math.min(mine.n || 1, cs.length);
         if (n) {
-          const ks = cs.length <= n ? cs.map((c) => c.k) : await askPick(`自分の${DMBattle.ZONE_NAME[ASK_ZONE[a.mine.kind]]}から${n}枚選んでください`, cs, n, n);
+          const ks = cs.length <= n ? cs.map((c) => c.k) : await askPick(`自分の${[].concat(ASK_ZONE[mine.kind]).map((z) => DMBattle.ZONE_NAME[z]).join('か')}から${n}枚選んでください`, cs, n, n);
           if (!ks) return false;
-          for (const k of ks) { ASK_DO[a.mine.kind](k); await sleep(60); }
+          for (const k of ks) { ASK_DO[mine.kind](k); await sleep(80); }
         }
       }
       const f0 = src.k && DMBattle.find(bt.state, src.k);
@@ -6258,6 +6326,31 @@ body.duel .app > p.note{display:none}
         const ks = await askPick(`${who}：相手のシールドを1つ選んでください（相手がそのシールドを見ます）`, sh, 1, 1);
         if (!ks) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; }
         done.add(x.id); send({ t: 'answerAsk', sid: x.id, n: 1, pick: ks[0] }); return;
+      }
+      // バトル・コロシアム：自分のクリーチャーを1体選ぶ（それ以外はすべてタップされる）
+      if (x.kind === 'keepOne') {
+        const cs = s.players[me].battle.filter((b) => R.isCreature(card(b.id))).map((b) => ({ k: b.k, id: b.id, uid: me, zone: 'battle' }));
+        const ks = cs.length > 1 ? await askPick(`${who}：タップしないで残す自分のクリーチャーを1体選んでください（ほかはすべてタップされます）`, cs, 1, 1) : cs.map((c) => c.k);
+        if (!ks) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; }
+        done.add(x.id); send({ t: 'answerAsk', sid: x.id, ...(ks[0] ? { pick: ks[0] } : {}) }); return;
+      }
+      // 憎悪と怒りの獄門：残すシールドを n 枚選ぶ（残りは手札に加わり、S・トリガーを使える）
+      if (x.kind === 'keepShields') {
+        const sh = s.players[me].shield.map((y, i) => ({ k: y.k, id: y.id, uid: me, zone: 'shield', label: `シールド ${i + 1}枚目` }));
+        const n = Math.min(x.n, sh.length);
+        const keep = n >= sh.length ? sh.map((c) => c.k) : n === 0 ? [] : await askPick(`${who}：残すシールドを${n}枚選んでください（残りは手札に加えます）`, sh, n, n);
+        if (!keep) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; }
+        done.add(x.id); send({ t: 'answerAsk', sid: x.id, keep }); return;
+      }
+      // 英知と追撃の宝剣：相手が選んだ2枚のうち、1枚を手札へ、もう1枚は破壊（マナなら墓地）
+      if (x.kind === 'oneOfTwo') {
+        const cs = x.ks.map((k) => DMBattle.find(s, k)).filter((f) => f && f.p === me && f.zone === x.zone).map((f) => ({ k: f.card.k, id: f.card.id, uid: me, zone: f.zone }));
+        if (!cs.length) { done.add(x.id); send({ t: 'answerAsk', sid: x.id, none: true }); return; }
+        const pick = cs.length === 1 ? [cs[0].k] : await askPick(`${who}：手札に${x.zone === 'mana' ? '戻す' : '加える'}1枚を選んでください（もう1枚は${x.rest === 'destroy' ? '破壊' : '墓地へ'}）`, cs, 1, 1);
+        if (!pick) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; }
+        mv(pick[0], 'hand'); await sleep(80);
+        for (const c of cs.filter((y) => y.k !== pick[0])) { mv(c.k, 'grave', x.rest === 'destroy' ? { as: 'destroy' } : { byOpp: true }); await sleep(80); }
+        done.add(x.id); send({ t: 'answerAsk', sid: x.id, n: 1 }); return;
       }
       const cs = askCands(me, x.kind, x.f);
       const n = Math.min(x.n, cs.length);
@@ -6376,6 +6469,55 @@ body.duel .app > p.note{display:none}
   // ---------- 行ごとの処理（決まった言い回しの呪文など） ----------
   /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面。「〜てもよい」の部分は処理の中で聞く（行全体の「使いますか？」は出さない） */
   const SPECIALS = [
+    // 黒神龍ザルバ：相手がカードを1枚引く（相手の画面で引く）
+    [/^このクリーチャーが出た時、相手はカードを1枚引く/, '相手がカードを1枚引く', (src) => {
+      const opp = bt.state.order.find((u) => u !== bt.net.uid);
+      send({ t: 'ask', to: opp, kind: 'drawEach', n: 1, selfN: 0, may: false, text: 'カードを1枚引く', ...srcOf(src) });
+    }],
+    // 憔悴の影ブロークン・ヘッド：各プレイヤーは相手の手札を1枚見ないで選び、捨てさせる
+    [/^(?:TT\s*[−\-ー]\s*)?各プレイヤーは、相手の手札を1枚見ないで選び、捨てさせる/, '各プレイヤーが、相手の手札を見ないで1枚捨てさせる', async () => {
+      const me = bt.net.uid, opp = bt.state.order.find((u) => u !== me);
+      if (bt.state.players[opp].hand.length) { send({ t: 'randomDiscard', target: opp, n: 1 }); await sleep(80); }
+      if (bt.state.players[me].hand.length) send({ t: 'randomDiscard', target: me, n: 1 });
+    }],
+    // 魔天降臨：各プレイヤーはマナと手札を入れ替え、マナをすべてタップ
+    [/^各プレイヤーは、自身のマナゾーンのカードと手札をまるごと入れ替え、その後、マナゾーンのカードをすべてタップする/, '各プレイヤーはマナと手札を入れ替え、マナをすべてタップ', () => send({ t: 'swapManaHand' })],
+    // バトル・コロシアム：各プレイヤーが自分のクリーチャーを1体ずつ選び、その他をすべてタップ
+    [/^各プレイヤーは、バトルゾーンにある自分自身のクリーチャーを1体ずつ選ぶ。その後、バトルゾーンにあるその他のクリーチャーをすべてタップする/, '各プレイヤーが1体ずつ選び、その他のクリーチャーをすべてタップ', async (src) => {
+      const me = bt.net.uid, opp = bt.state.order.find((u) => u !== me);
+      const mine = myCreatures();
+      const ks = mine.length > 1 ? await pickCreatures('タップしないで残す自分のクリーチャーを1体選んでください', (c, u) => u === me, 1, 1) : mine.map((c) => c.k);
+      if (!ks) return false;
+      send({ t: 'ask', to: opp, kind: 'keepOne', n: 1, ...(ks[0] ? { selfK: ks[0] } : {}), text: 'タップしないで残すクリーチャーを1体選ぶ', ...srcOf(src) });
+    }],
+    // 英知と追撃の宝剣：相手のクリーチャー2体／マナ2枚を選び、どちらを手札にするかは相手が選ぶ
+    [/^相手のクリーチャーを2体選ぶ。相手はその中から1体選んで自身の手札に加え、もう1体を破壊する。その後、自分は相手のマナゾーンからカードを2枚選ぶ。相手はその中から1枚選んで自身の手札に戻し、もう1枚を墓地に置く/, '相手のクリーチャー2体・マナ2枚を選び、どちらを手札にするかは相手が選ぶ', async (src) => {
+      const me = bt.net.uid, opp = bt.state.order.find((u) => u !== me), s = bt.state;
+      const oc = s.players[opp].battle.filter((c) => R.isCreature(card(c.id)) && !R.untargetable(s, c, me)).map((c) => ({ k: c.k, id: c.id, uid: opp, zone: 'battle' }));
+      const ck = oc.length <= 2 ? oc.map((c) => c.k) : await askPick('相手のクリーチャーを2体選んでください', oc, 2, 2);
+      if (!ck) return false;
+      if (ck.length) send({ t: 'ask', to: opp, kind: 'oneOfTwo', n: 1, ks: ck, rest: 'destroy', zone: 'battle', text: '選ばれたクリーチャーのうち1体を手札に加え、もう1体を破壊する', ...srcOf(src) });
+      const om = s.players[opp].mana.map((c) => ({ k: c.k, id: c.id, uid: opp, zone: 'mana' }));
+      const mk = om.length <= 2 ? om.map((c) => c.k) : await askPick('相手のマナゾーンのカードを2枚選んでください', om, 2, 2);
+      if (!mk) return false;
+      if (mk.length) send({ t: 'ask', to: opp, kind: 'oneOfTwo', n: 1, ks: mk, rest: 'grave', zone: 'mana', text: '選ばれたマナのうち1枚を手札に戻し、もう1枚を墓地に置く', ...srcOf(src) });
+    }],
+    // 憎悪と怒りの獄門：自分のシールドと同じ数を相手が残し、残りを手札へ（S・トリガーは使える）
+    [/^自分のシールドと同じ数のシールドを、相手は自身のシールドゾーンから選ぶ。相手は残りのシールドを手札に加える/, '相手は自分のシールドと同じ数だけシールドを残し、残りを手札に加える', (src) => {
+      const me = bt.net.uid, opp = bt.state.order.find((u) => u !== me);
+      send({ t: 'ask', to: opp, kind: 'keepShields', n: bt.state.players[me].shield.length, text: `シールドを${bt.state.players[me].shield.length}枚残し、残りを手札に加える`, ...srcOf(src) });
+    }],
+    // 根絶のデクロワゾー：パワー3000以下のクリーチャーをすべて破壊し、相手は手札のパワー3000以下のクリーチャーをすべて捨てる
+    [/^(?:TT\s*[−\-ー]\s*)?パワー3000以下のクリーチャーをすべて破壊する。その後、相手の手札を見る。相手は自分自身の手札からパワー3000以下のクリーチャーをすべて捨てる/, 'パワー3000以下のクリーチャーをすべて破壊し、相手は手札のパワー3000以下のクリーチャーをすべて捨てる', async () => {
+      const opp = bt.state.order.find((u) => u !== bt.net.uid);
+      for (const c of allCreatures().filter((c) => R.power(bt.state, c) <= 3000)) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); }
+      send({ t: 'discardWhere', target: opp, maxPower: 3000 });
+    }],
+    // 崩壊と灼熱の牙：このターン、相手のクリーチャーが破壊された時、相手はマナとシールドを1枚ずつ選んで墓地に置く（盤面の処理で聞く）
+    [/^このターン、相手のクリーチャーが破壊された時、相手は自分自身のマナゾーンからカードを1枚選び、持ち主の墓地に置く。その後、相手は自分自身のシールドを1枚選び、持ち主の墓地に置く/, 'このターン、相手のクリーチャーが破壊されるたびに、相手はマナとシールドを1枚ずつ墓地に置く', (src) => {
+      const opp = bt.state.order.find((u) => u !== bt.net.uid);
+      send({ t: 'playerFx', kind: 'collapse', target: opp, until: bt.state.turn, ...srcOf(src) });
+    }],
     // ファンキー・ウィザード：各プレイヤーは1枚引いてもよい（自分は先に選び、相手には相手の画面で聞く。2人同時に引く）
     [/^このクリーチャーをバトルゾーンに出した時、各プレイヤーはカードを1枚引いてもよい/, '各プレイヤーはカードを1枚引いてもよい（同時に引く）', async (src) => {
       const me = bt.net.uid, opp = bt.state.order.find((u) => u !== me);
