@@ -7903,7 +7903,8 @@ body.duel .app > p.note{display:none}
       evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.length || late] : null,
       // G・ゼロ：条件を満たしていれば、コストを支払わずに召喚できる
       !spell && !gear && R.gZero(s, x, bt.net.uid) === true && !R.playLock(s, x, bt.net.uid, 'summon') ? ['G・ゼロで召喚する（コストを支払わずに）', () => mv(c.k, 'battle', M({ as: 'summon' })), late] : null,
-      !spell && !gear ? [(evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）') + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle', M({})) : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', withPay(M({ as: 'summon' }), pay))), (!evo && !!R.playLock(s, x, bt.net.uid, 'summon')) || late] : null,
+      // 進化クリーチャーを進化元なしで出すのは手動の操作（手動モードのときだけ）
+      !spell && !gear && (!evo || manualOn()) ? [(evo ? 'バトルゾーンに出す（進化元なし）' : '召喚する（バトルゾーンへ）') + (R.playLock(s, x, bt.net.uid, 'summon') ? `（${R.playLock(s, x, bt.net.uid, 'summon')}）` : ''), evo ? () => mv(c.k, 'battle', M({})) : () => payThen(c.k, '召喚する', (pay) => mv(c.k, 'battle', withPay(M({ as: 'summon' }), pay))), (!evo && !!R.playLock(s, x, bt.net.uid, 'summon')) || late] : null,
       ['マナチャージ' + (R.playerFxOf(s, bt.net.uid, 'noCharge').length ? '（効果で置けない）' : ''), () => send({ t: 'charge', k: c.k }), !myTurn || me.charged || step !== 'charge' || R.playerFxOf(s, bt.net.uid, 'noCharge').length > 0],
       '-',
       MAN(['相手に見せる', () => send({ t: 'reveal', k: c.k })]),
