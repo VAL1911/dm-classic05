@@ -983,6 +983,8 @@
   /** 届いた操作の演出（自分の操作にも相手の操作にも） */
   function fxOnAction(a) {
     const s = bt.state, now = Date.now();
+    // 宣言して表向き：専用の演出だけを出す（帯は重なるので出さない。内容はログと演出で分かる）
+    if (a.t === 'declareReveal') { if (s.lastDeclare && s.lastDeclare.by === a.by) setTimeout(() => declareFx(s.lastDeclare), 30); return; }
     const isCast = (a.t === 'move' && a.as === 'cast') || (a.t === 'trigger' && a.use && card((DMBattle.find(s, a.k) || { card: {} }).card.id) && card(DMBattle.find(s, a.k).card.id).type === '呪文');
     let srcId = null, label = null, key = null;
     if (isCast) { srcId = DMBattle.find(s, a.k).card.id; label = a.t === 'trigger' ? 'S・トリガー 呪文' : '呪文'; key = 'cast:' + a.id; }
@@ -1168,6 +1170,8 @@
   function mvRun(ps, ns, snap, acts) {
     if (!ps || !ns || !acts.length || mvReduced() || ui.tab !== 'battle' || !bt.room) return;
     const before = mvWhere(ps), after = mvWhere(ns);
+    // 宣言して表向きにしたカードは、専用の演出（declareFx）で動かす
+    for (const a of acts) if (a.t === 'declareReveal' && ns.lastDeclare) delete after[ns.lastDeclare.k];
     let atk = null;
     const slots0 = Object.values(mvState.slots).flat().length;
     try { atk = mvAttack(ps, ns, before, after, snap, acts); } catch (e) { console.warn(e); }
@@ -1241,6 +1245,70 @@
     const end = () => { bt.asking = Math.max(0, (bt.asking || 0) - 1); setTimeout(() => { try { syncBusy(); } catch (e) { /* 対戦外 */ } }, 300); };
     pr.then(end, end);
     return pr;
+  }
+  /** カード名を宣言する画面（永刻のクイーン・メイデン）。検索して一覧から選び、確認してから宣言する。やめたら null */
+  function askDeclare() {
+    const me = bt.net.uid;
+    const sit = [...(bt.actions || [])].reverse().find((a) => a.t === 'sit' && a.by === me);
+    const deckNames = new Set(((sit && sit.cards) || []).map((id) => (card(id) || {}).name).filter(Boolean));
+    const byName = new Map();
+    for (const c of CARDS.cards) if (!byName.has(c.name)) byName.set(c.name, c);
+    const st = { q: '', deckOnly: true };
+    return trackAsk(new Promise((resolve) => {
+      const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
+      const search = () => {
+        const input = h('input.text', { value: st.q, placeholder: 'カード名で検索', maxlength: 40 });
+        const chk = h('input', { type: 'checkbox', checked: st.deckOnly });
+        const list = h('div.pile-list.declare-list');
+        const draw = () => {
+          st.q = input.value.trim(); st.deckOnly = chk.checked;
+          const q = st.q, src = [...byName.values()].filter((c) => !st.deckOnly || deckNames.has(c.name));
+          const kana = (t) => t.replace(/[ァ-ヶ]/g, (m) => String.fromCharCode(m.charCodeAt(0) - 0x60));
+          const hits = q ? src.filter((c) => c.name.includes(q) || kana(c.name).includes(kana(q)) || (c.ruby && kana(c.ruby).includes(kana(q)))) : (st.deckOnly ? src : []);
+          hits.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name, 'ja'));
+          list.replaceChildren(...(hits.length ? hits.slice(0, 200).map((c) => h('div.deck-row', { style: civStyle(c), onclick: () => confirm(c.name) },
+            h('span.cost', null, String(c.cost)), h('span.nm', null, c.name), h('span.ty', { style: 'margin-left:auto;font-size:12px;color:var(--muted)' }, c.type)))
+            : [h('div.empty', { style: 'color:var(--muted);padding:8px' }, q || st.deckOnly ? '見つかりません' : 'カード名を入力してください')]));
+        };
+        input.addEventListener('input', (e) => { if (!e.isComposing) draw(); });
+        input.addEventListener('compositionend', draw);
+        chk.addEventListener('change', draw);
+        const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+          h('p', { style: 'margin-top:0' }, h('b', null, 'カード名を1つ宣言してください')), input,
+          h('label', { style: 'display:flex;align-items:center;gap:6px;margin:8px 0;color:var(--muted)' }, chk, 'デッキに入れたカードから探す'),
+          list, h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' }, h('button.btn', { onclick: () => done(null) }, 'やめる')));
+        $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+        pendingModal = () => resolve(null);
+        draw(); setTimeout(() => input.focus());
+      };
+      const confirm = (name) => {
+        const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+          h('p', { style: 'margin-top:0' }, '「', h('b', null, name), '」を宣言しますか？'),
+          h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' }, h('button.btn', { onclick: search }, '選び直す'), h('button.btn.primary', { onclick: () => done(name) }, '宣言する')));
+        $('#modal').replaceChildren(box);
+      };
+      search();
+    }));
+  }
+  /** 宣言して表向きにしたカードの演出（両方の画面）：山札から飛び出してめくれ、当たり・外れを出して、手札かマナゾーンへ動く */
+  function declareFx(d) {
+    if (!d || mvReduced()) return;
+    const c = card(d.id); if (!c) return;
+    mvHide(d.k, 2900);
+    const ov = h('div.decl-fx', null,
+      h('div.decl-tag', null, `宣言：${d.name}`),
+      h('div.decl-card', null, h('div.decl-back'), h('div.decl-face', { style: civStyle(c), class: d.hit ? 'hit' : '' }, h('b', null, c.name), h('small', null, `${c.civ.join('・')} / コスト${c.cost} / ${c.type}`))),
+      h('div.decl-res', { class: d.hit ? 'hit' : 'miss' }, d.hit ? '当たり！ 手札へ' : '外れ… マナゾーンへ'));
+    const deck = document.querySelector(`[data-z="${d.by}:deck"]`) || document.querySelector('.side.me .pile');
+    document.body.append(ov);
+    const r0 = ov.getBoundingClientRect();
+    if (deck) { const r = deck.getBoundingClientRect(); ov.style.setProperty('--sx', `${r.left + r.width / 2 - (r0.left + r0.width / 2)}px`); ov.style.setProperty('--sy', `${r.top + r.height / 2 - (r0.top + r0.height / 2)}px`); }
+    setTimeout(() => {
+      const t = document.querySelector(`[data-z="${d.by}:${d.hit ? 'hand' : 'mana'}"]`), r = ov.getBoundingClientRect();
+      if (t) { const q = t.getBoundingClientRect(); ov.style.setProperty('--dx', `${q.left + q.width / 2 - (r.left + r.width / 2)}px`); ov.style.setProperty('--dy', `${q.top + q.height / 2 - (r.top + r.height / 2)}px`); }
+      ov.classList.add('out');
+      setTimeout(() => ov.remove(), 520);
+    }, 2300);
   }
   /** 相手のターン中に自分の効果を処理しているかを盤面に記録する（相手の画面で操作を止めるため） */
   function syncBusy() {
@@ -3112,14 +3180,10 @@
     [/^このクリーチャーをバトルゾーンに出した時、自分のマナゾーンでタップされているカードをすべて自分の手札に戻す/, '自分のマナゾーンのタップされているカードをすべて手札へ', async () => {
       for (const m of bt.state.players[bt.net.uid].mana.filter((x) => x.tapped)) { mv(m.k, 'hand'); await sleep(50); } }],
     [/^このクリーチャーをバトルゾーンに出した時、カード名を1つ選んで言う。自分の山札の上から1枚目を表向きにする。それが選んだカードであれば、自分の手札に加える。それ以外のカードであれば、自分のマナゾーンに置く/, 'カード名を言い、山札の上を表向きに。当たれば手札、外れればマナゾーンへ', async () => {
-      const top = bt.state.players[bt.net.uid].deck[0];
-      if (!top) { toast('山札がありません'); return; }
-      const nm = await askName('カード名を1つ言ってください', '', [...new Set(CARDS.map((c) => c.name))]);
+      if (!bt.state.players[bt.net.uid].deck.length) { toast('山札がありません'); return; }
+      const nm = await askDeclare();
       if (nm === null) return false;
-      const hit = card(top.id).name === nm.trim();
-      send({ t: 'chat', text: `カード名「${nm.trim()}」と言った` }); await sleep(60);
-      send({ t: 'deckTop', to: hit ? 'hand' : 'mana', n: 1 });
-      toast(hit ? `「${card(top.id).name}」：当たり！手札に加えます` : `「${card(top.id).name}」：外れ。マナゾーンに置きます`); }],
+      send({ t: 'declareReveal', name: nm }); }],
     [/^このクリーチャーをバトルゾーンに出した時、バトルゾーンにある自分の、ミステリー・トーテム以外の種族1種類につき1枚、カードを引いてもよい/, '自分のクリーチャーの種族（ミステリー・トーテム以外）1種類につき1枚引く（引かなくてもよい）', async () => {
       const races = new Set(myCreatures().flatMap((c) => card(c.id).races).filter((r) => r !== 'ミステリー・トーテム'));
       const n = races.size;

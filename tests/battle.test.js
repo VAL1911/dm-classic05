@@ -1543,3 +1543,15 @@ test('相手のターン中の効果の処理中（busy）：記録するだけ�
   r.add(r.O, 'busy', { v: false });
   assert.strictEqual(r.S().busy, null);
 });
+
+test('カード名を宣言して表向き（永刻のクイーン・メイデン）：当たりは手札、外れはマナゾーン', () => {
+  const r = stRoom(AT);
+  const top = r.S().players[r.P].deck[0], nm = r.S().nameOf(top.id);
+  r.add(r.P, 'declareReveal', { name: nm });
+  assert.ok(r.S().players[r.P].hand.some((c) => c.k === top.k));
+  assert.ok(r.S().log.some((l) => l.text.includes(`宣言したカードでしたので、${nm}を手札に加えました`)));
+  const top2 = r.S().players[r.P].deck[0];
+  r.add(r.P, 'declareReveal', { name: 'そんなカードはない' });
+  assert.ok(r.S().players[r.P].mana.some((c) => c.k === top2.k));
+  assert.ok(r.S().log.some((l) => l.text.includes('宣言したカードではなかったので')));
+});

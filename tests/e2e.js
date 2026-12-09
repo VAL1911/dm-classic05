@@ -465,7 +465,7 @@ function serve() {
     } else console.log('（S・トリガーXの確認は、クイック・ディフェンスが最初からシールドかマナにあったので省略）');
     // ---- 誘発の主語・数え方（2回目の見直しで直した行）：単車男は自分が出ても墓地へ行かず、他のクリーチャーが出たら墓地へ。ゲット・レディは相手と同じ枚数まで引く ----
     {
-      const SM_DECK = { 'DM-08-032': 4, 'DM-14-026': 4, 'DM-01-116': 4, 'DM-01-060': 4, 'DM-04-034': 4, 'DM-01-094': 4, 'DM-01-037': 4, 'DM-11-048': 4, 'DM-04-033': 4, 'DM-06-061': 4 };
+      const SM_DECK = { 'DM-08-032': 4, 'DM-14-026': 4, 'DM-01-116': 4, 'DM-01-060': 4, 'DM-04-034': 4, 'DM-01-094': 4, 'DM-01-037': 4, 'DM-11-048': 4, 'DM-04-033': 4, 'DM-13-037': 2, 'DM-10-047': 2 };
       for (const pg of [A, B]) {
         await pg.evaluate((cards) => { const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1')); d.decks.push({ id: 'sm-test', name: '主語テスト', cards, createdAt: 0, updatedAt: 0 }); localStorage.setItem('dm-pack-sim/v1', JSON.stringify(d)); }, SM_DECK);
         await pg.goto(base + '?net=local'); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('button:has-text("部屋を作る")');
@@ -492,6 +492,27 @@ function serve() {
       const [mh, oh] = await hands();
       check(mh === oh, `数え方：ゲット・レディで相手の手札と同じ枚数まで引く（自分${mh}枚・相手${oh}枚）`);
       check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '主語・数え方の確認の後も2人の盤面が一致');
+      // ---- 永刻のクイーン・メイデン（進化）：出た時にカード名を宣言する ----
+      await fetchCard(P3, '冷徹のソーダライト', 'battle'); await P3.waitForTimeout(500);
+      for (const pg of [P3]) while (await pg.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await pg.click('.effect-panel button:has-text("この効果を使わない")'); await pg.waitForTimeout(250); }
+      await fetchCard(P3, '永刻のクイーン・メイデン', 'hand');
+      await menu(P3, '.side.me .hand-zone .bcard:has-text("クイーン・メイデン") >> nth=0', '進化する');
+      await P3.click('.side.me .bcard.target:has-text("ソーダライト") >> nth=0');
+      await P3.click('#modal button:has-text("コストを支払わずに")'); await P3.waitForTimeout(1200);
+      await P3.waitForSelector('#modal.on .declare-list .deck-row', { timeout: 5000 }).catch(() => {});
+      check(await P3.isVisible('#modal.on .declare-list .deck-row'), 'クイーン・メイデン：出た時に、カード名を宣言する画面が出る（デッキのカードが並ぶ）');
+      const topName = await P3.evaluate(() => { const { state: s, me } = window.__dmState(); return s.nameOf(s.players[me].deck[0].id); });
+      await P3.fill('#modal .box input.text', topName.slice(0, 3)); await P3.waitForTimeout(200);
+      await P3.click(`#modal .declare-list .deck-row:has-text("${topName}") >> nth=0`);
+      check((await P3.textContent('#modal')).includes('を宣言しますか'), 'クイーン・メイデン：選ぶと「宣言しますか？」の確認が出る');
+      await P3.click('#modal button:has-text("宣言する")'); await P3.waitForTimeout(800);
+      const logs = await P3.evaluate(() => window.__dmState().state.log.slice(-4).map((l) => l.text).join('\n'));
+      check(logs.includes(`${topName}を宣言しました`) && logs.includes(`山札の1枚目を表向きにしました：${topName}`) && logs.includes(`宣言したカードでしたので、${topName}を手札に加えました`), 'クイーン・メイデン：宣言・表向き・手札に加えた、がログに出る');
+      check(await P3.isVisible('.decl-fx') && await (A === P3 ? B : A).isVisible('.decl-fx'), 'クイーン・メイデン：表向きの演出が両方の画面に出る');
+      await P3.waitForTimeout(1200); if (process.env.SHOT) await P3.screenshot({ path: process.env.SHOT });
+      await P3.waitForTimeout(2800);
+      check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'クイーン・メイデンの後も2人の盤面が一致');
+
     }
   } catch (e) {
     console.error(e); failures++;

@@ -62,7 +62,7 @@
   const PUBLIC = { mana: true, battle: true, grave: true, reveal: true };
   /** 盤面を変える操作（1手戻すの対象） */
   const GAME_ACTIONS = new Set(['start', 'end', 'extraTurn', 'silentSkill', 'block', 'resolve', 'trigger', 'cancelAttack', 'attackGo', 'replaceDestroy', 'declineReplace', 'reshield', 'revealUntilCreature', 'handCycle', 'roulette', 'draw', 'charge', 'move', 'tap', 'untapAll', 'attack', 'evolve', 'cross', 'uncross', 'deckTop', 'shuffle',
-    'revealTop', 'revealUntil', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
+    'revealTop', 'revealUntil', 'declareReveal', 'arrange', 'moveAll', 'randomDiscard', 'discard', 'discardAll', 'handToDeck']);
 
   function mulberry32(a) {
     return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -2084,6 +2084,21 @@
         const tp = s.players[a.target];
         if (!tp) return false;
         log(`${p.name} が${tp.name}の手札を見ています`); return false;
+      }
+      case 'declareReveal': {
+        // 永刻のクイーン・メイデン：カード名を宣言し、山札の1枚目を表向きにする。宣言したカードなら手札へ、それ以外はマナゾーンへ
+        const nm = String(a.name || '').slice(0, 40);
+        if (!nm) return false;
+        const top = p.deck[0];
+        log(`${p.name}は${nm}を宣言しました`);
+        if (!top) { log(`${p.name} の山札がありません`); return true; }
+        p.deck.shift();
+        const hit = name(top.id) === nm, x = fresh(top);
+        log(`${p.name}が山札の1枚目を表向きにしました：${name(top.id)}`);
+        if (hit) { p.hand.push(x); log(`宣言したカードでしたので、${name(top.id)}を手札に加えました`); }
+        else { x.tapped = isMulti(s, top.id) || manaEntersTapped(s, a.by); p.mana.push(x); log(`宣言したカードではなかったので、${name(top.id)}をマナゾーンに置きました`); }
+        s.lastDeclare = { by: a.by, name: nm, k: x.k, id: x.id, hit };
+        return true;
       }
       case 'deckTop': {
         const to = a.to, n = Math.max(1, Math.min(10, a.n | 0 || 1));
