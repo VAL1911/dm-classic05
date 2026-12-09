@@ -322,7 +322,7 @@
   /** プルダウンの選択肢（件数は絞り込んだ後の一覧の表示件数で分かるので出さない） */
   const KW_OPTIONS = [['', 'すべて'], ...DMEffects.KEYWORDS.map((k) => [k.key, k.label])];
   // 自動テストで盤面を読むための入口（読むだけ。操作はしない）
-  window.__dmState = () => ({ state: bt.state, me: bt.net && bt.net.uid, locked: effLock(), why: JSON.stringify({ effBusy: !!bt.effBusy, q: (bt.effQueue || []).map((x) => x.cardId + ':' + x.timing), asks: ((bt.state && bt.state.asks) || []).filter((a) => !a.done).map((a) => a.kind + ':' + (a.by === (bt.net && bt.net.uid))), busy: bt.state && bt.state.busy }) });
+  window.__dmState = () => ({ state: bt.state, me: bt.net && bt.net.uid, locked: effLock(), why: JSON.stringify({ effBusy: !!bt.effBusy, q: (bt.effQueue || []).map((x) => x.cardId + ':' + x.timing), asks: ((bt.state && bt.state.asks) || []).filter((a) => !a.done).map((a) => a.kind + ':' + (a.by === (bt.net && bt.net.uid))), busy: bt.state && bt.state.busy, log: bt.state && bt.state.log.slice(-8).map((l) => l.text), askRaw: ((bt.state && bt.state.asks) || []).filter((a) => !a.done) }) });
   // カードの文から値を読む処理（ブラウザに依存しない。tools/build-effects.js でも使う）
   DMParse.useRaces(CARDS.cards.flatMap((c) => c.races));
   const { CIV_RE, parseTarget, BUFF_KW, parseBuff, DELAY_RE, splitDelayed, parseAsk, splitCond, isCostLine, parseReveal } = DMParse;

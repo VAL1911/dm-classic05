@@ -399,7 +399,8 @@ function serve() {
     } else { await O2.click('#modal button:has-text("決定")'); await O2.waitForTimeout(300); }
     check(!(await O2.isVisible('#modal .box:has-text("手札からクリーチャーを1体選び")')), '答えたら選択画面が閉じ、もう一度は出ない（出したクリーチャーの効果の画面は別）');
     while (await O2.isVisible('#modal.on')) { const b = O2.locator('#modal button:has-text("使わない"), #modal button:has-text("やめる")'); if (!(await b.count())) break; await b.first().click(); await O2.waitForTimeout(200); }
-    await P2.waitForTimeout(600);
+    for (let i = 0; i < 15 && (await A.textContent('[data-digest]')) !== (await B.textContent('[data-digest]')); i++) await P2.waitForTimeout(200);
+    if (process.env.DBG) console.log('DBG-ASK', await P2.evaluate(() => window.__dmState().why));
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '相手が選んだ後も2人の盤面が一致');
     // ---- S・トリガーX（クイック・ディフェンス）：ブレイクされたら、ジェネレートして自分のクリーチャー1体にクロスする ----
     // 残っている効果は両方とも使わない（相手の効果の処理が残っていると、ターンの人は操作できない）
