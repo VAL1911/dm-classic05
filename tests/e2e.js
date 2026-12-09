@@ -79,6 +79,15 @@ function serve() {
     await A.click('#tabs button:has-text("デッキ")');
     check(await A.locator('.deck-item .chip.starter').count() === 3, 'リセットすると構築済みデッキがまた入る');
     check(!(await A.textContent('.deck-list')).includes('DMC-08'), 'DMC-08は初期デッキに入らない');
+    // ランダムに作る：火だけを選ぶと、火の単色カードで40枚（制限・お助けの違反なし）。名前は空の下書き
+    await A.click('button:has-text("ランダムに作る")'); await A.click('#modal label.check:has-text("火") input'); await A.click('#modal button:has-text("作る")'); await A.waitForTimeout(300);
+    const rnd = await A.evaluate(() => { const cs = JSON.parse(document.getElementById('data-cards').textContent).cards; const by = Object.fromEntries(cs.map((c) => [c.id, c]));
+      const ids = [...document.querySelectorAll('.deck-side .deck-row .link')].map((b) => b.dataset.cid); return { total: document.querySelector('.deck-side b').textContent, civOk: ids.every((id) => by[id].civ.length === 1 && by[id].civ[0] === '火'), kinds: ids.length, name: document.querySelector('.deck-side input.text').value, issues: !!document.querySelector('.reg-issues') }; });
+    check(rnd.total.startsWith('40 / 40') && rnd.civOk && !rnd.issues && rnd.name === '' && rnd.kinds > 10, `ランダムに作る：火の単色だけで40枚、制限違反なし、名前は空（${rnd.kinds}種類）`);
+    await A.click('.deck-side button:has-text("もう一度ランダムに作る")'); await A.click('#modal button:has-text("選び直す")'); await A.waitForTimeout(300);
+    check((await A.textContent('.deck-side b')).startsWith('40 / 40'), 'ランダムに作る：下書きの画面から選び直せる');
+    await A.click('.deck-side button:has-text("戻る")'); await A.waitForTimeout(200);
+    if (await A.isVisible('#modal.on')) { await A.locator('#modal button').filter({ hasNotText: /やめる|続ける/ }).first().click(); await A.waitForTimeout(200); }
     await A.click('button:has-text("新しいデッキを作る")');
     await A.fill('.deck-edit input[type=search]', 'スパイラル・ゲート'); await A.waitForTimeout(400);
     await A.locator('.deck-edit .cards .card').first().click(); await A.locator('.deck-edit .cards .card').first().click();

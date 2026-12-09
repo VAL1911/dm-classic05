@@ -620,6 +620,56 @@
     return [nav, ui.deckView === 'recipes' ? renderRecipeList() : renderDeckList()];
   }
 
+  /** ランダムにデッキを作る：1枚ずつランダムに選び、デッキに入れられなくなったカード（同名4枚・制限カード・お助けカード）は候補から外す。
+   *  civs：選んだ文明（空ならすべて）。選んだ文明だけでできているカードが候補。{ cards, short } */
+  function randomDeckCards(civs) {
+    const pool = CARDS.cards.filter((c) => !c.reprintOf && (!civs.length || c.civ.every((x) => civs.includes(x))));
+    const byName = new Map(); for (const c of pool) if (!byName.has(c.name)) byName.set(c.name, c);
+    let cands = [...byName.values()];
+    const count = {}, cards = {}; let helpers = 0, total = 0;
+    const capOf = (c) => (isRestricted(c) ? Math.min(MAX_COPIES, REGULATION.restrictedMax) : MAX_COPIES);
+    while (total < DECK_SIZE) {
+      cands = cands.filter((c) => (count[c.name] || 0) < capOf(c) && !(isHelper(c) && helpers >= REGULATION.helperMax));
+      if (!cands.length) break;
+      const c = cands[Math.floor(Math.random() * cands.length)];
+      count[c.name] = (count[c.name] || 0) + 1; cards[c.id] = (cards[c.id] || 0) + 1; total++;
+      if (isHelper(c)) helpers++;
+    }
+    return { cards, short: DECK_SIZE - total };
+  }
+  const hasPlainCreature = (cards) => Object.keys(cards).some((id) => { const c = card(id); return R.isCreature(c) && !c.type.includes('進化'); });
+  /** ランダム作成：文明を選んでもらい、作って下書きとして開く（名前と保存はプレイヤーが行う） */
+  async function openRandomDeck(prev) {
+    let civs = prev;
+    if (!civs) {
+      civs = await new Promise((resolve) => {
+        const sel = new Set();
+        const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
+        const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
+          h('p', { style: 'margin-top:0' }, h('b', null, 'ランダムにデッキを作る')),
+          h('p.note', null, '文明を選ぶと、選んだ文明だけでできているカードから選びます（2つ以上選ぶと、その文明どうしの多色カードも入ります）。選ばなければ全カードから選びます。所持していないカードも入ります。'),
+          h('div.row', { style: 'flex-wrap:wrap;gap:10px;margin:8px 0' }, CIVS.map((c) => h('label.check', null, h('input', { type: 'checkbox', onchange: (e) => { if (e.target.checked) sel.add(c); else sel.delete(c); } }), ' ' + c))),
+          h('div.row', { style: 'justify-content:flex-end;gap:8px;margin-top:12px' }, h('button.btn', { onclick: () => done(null) }, 'やめる'), h('button.btn.primary', { onclick: () => done(CIVS.filter((c) => sel.has(c))) }, '作る')));
+        $('#modal').replaceChildren(box); $('#modal').classList.add('on');
+        pendingModal = () => resolve(null);
+      });
+      if (!civs) return;
+    }
+    for (;;) {
+      const r = randomDeckCards(civs);
+      if (!hasPlainCreature(r.cards) && Object.keys(r.cards).length) {
+        if (await askConfirm('クリーチャーが含まれていないので再度選出しますか？（進化ではないクリーチャーが1枚もありません）', '再度選出する', 'このまま開く')) continue;
+      }
+      const keep = ui.deck && ui.deck.random ? ui.deck : null;
+      openEditor('deck');
+      ui.deck.cards = r.cards; ui.deck.random = { civs };
+      if (keep) { ui.deck.name = keep.name; ui.deck.memo = keep.memo; }
+      render();
+      toast(r.short ? `候補のカードが足りず、${DECK_SIZE - r.short}枚までしか選べませんでした` : `ランダムに${DECK_SIZE}枚を選びました（${civs.length ? civs.join('・') : 'すべての文明'}）`);
+      return;
+    }
+  }
+
   /** 編集用の下書きを作る。kind: 'deck' | 'recipe' */
   function openEditor(kind, src = null, asCopy = false) {
     const r = kind === 'deck' && src && !asCopy ? recipeById(src.recipeId) : null;
@@ -641,7 +691,7 @@
     return h('div.panel', null,
       h('div.row', { style: 'justify-content:space-between;margin-bottom:12px' },
         h('span.note', null, 'デッキは対戦で使います。リセットすると消えますが、デッキレシピから作り直せます'),
-        h('button.btn.primary', { onclick: () => openEditor('deck') }, '新しいデッキを作る')),
+        h('div.row', { style: 'gap:6px' }, h('button.btn', { onclick: () => openRandomDeck() }, 'ランダムに作る'), h('button.btn.primary', { onclick: () => openEditor('deck') }, '新しいデッキを作る'))),
       data.decks.length ? h('div.deck-list', null, data.decks.slice().sort((a, b) => b.updatedAt - a.updatedAt).map((d) => {
         const r = recipeById(d.recipeId);
         return h('div.deck-item', null,
@@ -800,7 +850,8 @@
       h('div.row', { style: 'margin-top:12px;gap:8px' },
         h('button.btn.primary.save-btn', { onclick: isRecipe ? saveRecipe : saveDeck }, '保存'),
         h('button.btn', { onclick: cancel }, '戻る'),
-        h('button.btn.danger', { onclick: async () => { if (total && (await askConfirm('カードをすべて外します。', '外す'))) { d.cards = {}; render(); } } }, '全部外す')),
+        h('button.btn.danger', { onclick: async () => { if (total && (await askConfirm('カードをすべて外します。', '外す'))) { d.cards = {}; render(); } } }, '全部外す'),
+        d.random ? h('button.btn', { title: `同じ文明の指定（${d.random.civs.length ? d.random.civs.join('・') : 'すべて'}）でもう一度選ぶ`, onclick: async () => { if (await askConfirm('今のカードをすべて入れ替えて、もう一度ランダムに選びます。', '選び直す')) openRandomDeck(d.random.civs); } }, 'もう一度ランダムに作る') : null),
       isRecipe ? h('p.note', null, 'デッキレシピは未所持のカードがあっても、40枚に満たなくても保存できます') : null);
     const filters = h('div.filters', { style: 'margin-bottom:12px' },
       sel('set', '弾', SET_FILTER_OPTIONS),
