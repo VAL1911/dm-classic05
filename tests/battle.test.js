@@ -1555,3 +1555,17 @@ test('カード名を宣言して表向き（永刻のクイーン・メイデ�
   assert.ok(r.S().players[r.P].mana.some((c) => c.k === top2.k));
   assert.ok(r.S().log.some((l) => l.text.includes('宣言したカードではなかったので')));
 });
+
+test('進化：進化元の種族を確かめる（ヴァルカイザーはヒューマノイドの上だけ。「進化：」の書き方・「または」・式神イノセントのMM）', () => {
+  const r = stRoom(['機神装甲ヴァルカイザー', 'バルキリー・ドラゴン', '式神イノセント', '超神機鎧冑ゼノメノン', '超竜ヴァルキリアス', '青銅の鎧', '汽車男', 'アクア・ガード', 'デーモン・ハンド', 'フェアリー・ライフ']);
+  const info = (n) => byName(n).id, c = (k) => r.card(k);
+  const bv = r.put(r.P, 'バルキリー・ドラゴン'), ino = r.put(r.P, '式神イノセント');
+  const S = r.S();
+  assert.ok(!SR.evoOk(S, info('機神装甲ヴァルカイザー'), c(bv), r.P), 'アーマード・ドラゴンの上には置けない');
+  assert.ok(SR.evoOk(S, info('超竜ヴァルキリアス'), c(bv), r.P), '「進化：アーマード・ドラゴン・クリーチャー1体の上に置く」');
+  assert.ok(!SR.evoOk(S, info('超竜ヴァルキリアス'), c(ino), r.P), 'MMが使えない（マナ7枚未満）ので、式神イノセントの上には置けない');
+  const vk = [...r.S().players[r.P].hand, ...r.S().players[r.P].deck].find((x) => byId[x.id].name === '機神装甲ヴァルカイザー');
+  r.add(r.P, 'move', { k: vk.k, to: 'hand' });
+  const s2 = r.add(r.P, 'evolve', { k: vk.k, onto: bv });
+  assert.ok(s2.players[r.P].hand.some((x) => x.k === vk.k), '盤面の操作でも、進化元の種族が違えば進化できない');
+});

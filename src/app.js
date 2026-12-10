@@ -4109,7 +4109,7 @@
     openMenu(e, x.name, [
       spell ? ['呪文を唱える（墓地へ）' + (R.playLock(s, x, bt.net.uid, 'cast') ? `（${R.playLock(s, x, bt.net.uid, 'cast')}）` : ''), () => payThen(c.k, '唱える', (pay) => mv(c.k, 'grave', withPay(M({ as: 'cast' }), pay))), !!R.playLock(s, x, bt.net.uid, 'cast') || late] : null,
       gear ? ['ジェネレートする（バトルゾーンへ）', () => payThen(c.k, 'ジェネレートする', (pay) => mv(c.k, 'battle', withPay(M({ as: 'generate' }), pay))), late] : null,
-      evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.length || late] : null,
+      evo ? ['進化する（進化元を選ぶ）', () => startPick('evolve', c.k), !me.battle.some((b) => R.evoOk(s, c.id, b, bt.net.uid)) || late] : null,
       // G・ゼロ：条件を満たしていれば、コストを支払わずに召喚できる
       !spell && !gear && R.gZero(s, x, bt.net.uid) === true && !R.playLock(s, x, bt.net.uid, 'summon') ? ['G・ゼロで召喚する（コストを支払わずに）', () => mv(c.k, 'battle', M({ as: 'summon' })), late] : null,
       // 進化クリーチャーを進化元なしで出すのは手動の操作（手動モードのときだけ）
@@ -4421,7 +4421,8 @@
         if (forced.length) return forced.includes(c.k); // 攻撃しなければならないクリーチャーがいる
         return R.canAttackCreature(s, a.card, c);
       }
-      if (pick.kind === 'evolve' || pick.kind === 'cross') return mine && c.k !== pick.k && card(c.id).type !== 'クロスギア';
+      if (pick.kind === 'evolve') { const f = DMBattle.find(s, pick.k); return mine && c.k !== pick.k && card(c.id).type !== 'クロスギア' && !!f && R.evoOk(s, f.card.id, c, me); }
+      if (pick.kind === 'cross') return mine && c.k !== pick.k && card(c.id).type !== 'クロスギア';
       return false;
     };
     const duel = !!bt.duelView, myTurn = s.active === me && !s.winner;

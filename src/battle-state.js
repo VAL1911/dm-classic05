@@ -1354,10 +1354,14 @@
   function evoOk(s, evoId, t, uid) {
     const info = s.infoOf(evoId), ti = t && s.infoOf(t.id);
     if (!info || !ti || !ti.type.includes('クリーチャー')) return false;
-    const m = info.text.map((x) => x.match(/^進化\s*[−\-ー]\s*自分の(.+?)1体の上に置く/)).find(Boolean);
+    // 式神イノセント：MM−どんな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい
+    if (has(ti, /^MM\s*[−\-ー]\s*どんな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい/) && prefixActive(s, 'MM', uid)) return true;
+    // 「進化−自分の〇〇1体の上に置く」「進化：〇〇・クリーチャー1体の上に置く」「進化：自分のAまたはB1体の上に置く」（進化Vは別の処理）
+    const m = info.text.map((x) => x.match(/^進化\s*[−\-ー：:]\s*(?:自分の)?(.+?)1体の上に置く/)).find(Boolean);
     if (!m) return true;
-    if (m[1] === 'サバイバー') return isSurvivor(ti) || battleCards(s, uid).some((o) => has(s.infoOf(o.id), /^自分のクリーチャーはすべて、種族にサバイバーを追加する/));
-    return ti.races.some((r) => r.includes(m[1]));
+    const want = m[1].split('または').map((w) => w.replace(/・?クリーチャー$/, ''));
+    if (want.includes('サバイバー') && (isSurvivor(ti) || battleCards(s, uid).some((o) => has(s.infoOf(o.id), /^自分のクリーチャーはすべて、種族にサバイバーを追加する/)))) return true;
+    return want.some((w) => ti.races.some((r) => r.includes(w)));
   }
   /**
    * 進化クリーチャー x を、バトルゾーンのクリーチャー t の上に重ねる。
@@ -2248,6 +2252,7 @@
         if (f.zone !== 'hand' || f.p !== a.by) return false;
         const t = find(s, a.onto);
         if (!t || t.zone !== 'battle' || t.parent || t.p !== a.by) return warn('進化元のクリーチャーが見つかりません');
+        if (!evoOk(s, c.id, t.card, a.by)) return warn(`「${name(t.card.id)}」からは進化できません（進化元の種族が違います）`);
         { const why = mainPlay(s, a); if (why) return warn(why); }
         const paid = [];
         if (Array.isArray(a.pay)) for (const mk of a.pay) { const m = p.mana.find((y) => y.k === mk && !y.tapped); if (m) { m.tapped = true; paid.push(m); } }
