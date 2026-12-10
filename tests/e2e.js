@@ -529,6 +529,15 @@ function serve() {
       await P3.waitForTimeout(1200); if (process.env.SHOT) await P3.screenshot({ path: process.env.SHOT });
       await P3.waitForTimeout(2800);
       check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'クイーン・メイデンの後も2人の盤面が一致');
+      // 効果の自動処理をオフにすると効果は案内だけになる。案内の欄からオンに戻せる
+      await P3.evaluate(() => localStorage.setItem('dm-auto-effects', 'off'));
+      await fetchCard(P3, 'サウザンド・スピア', 'hand');
+      await P3.click('.side.me .hand-zone .bcard:has-text("サウザンド・スピア") >> nth=0'); await P3.waitForSelector('#bmenu');
+      await P3.click('#bmenu button:has-text("呪文を唱える")'); await P3.click('#modal button:has-text("コストを支払わずに")'); await P3.waitForTimeout(800);
+      const offOk = await P3.isVisible('.hint:has-text("サウザンド・スピア")') && await P3.isVisible('label.check:has-text("自動で処理する")');
+      if (offOk) await P3.click('label.check:has-text("自動で処理する") input');
+      check(offOk && await P3.evaluate(() => localStorage.getItem('dm-auto-effects')) === 'on', '自動処理をオフにしていても、効果の案内の欄からオンに戻せる');
+      await P3.click('button:has-text("すべて閉じる")').catch(() => {});
 
     }
   } catch (e) {

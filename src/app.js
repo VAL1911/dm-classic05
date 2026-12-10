@@ -2125,7 +2125,10 @@
     const close = (id) => { bt.hints = bt.hints.filter((x) => x.id !== id); render(); };
     return h('div.hints-panel', null,
       h('div.row', { style: 'justify-content:space-between' }, h('b', null, '📋 効果の案内（あなたの画面だけ）'),
-        h('button.btn.mini-btn', { onclick: () => { bt.hints = []; render(); } }, 'すべて閉じる')),
+        h('div.row', { style: 'gap:8px' },
+          // 自動処理をオフにしていると効果の処理の欄が出ないので、ここでもオンに戻せるようにする
+          autoOn() ? null : h('label.check', { title: 'オンにすると、これから処理する効果を自動で処理します' }, h('input', { type: 'checkbox', checked: false, onchange: () => { localStorage.setItem('dm-auto-effects', 'on'); render(); toast('効果の自動処理をオンにしました（これから処理する効果から）'); } }), ' 自動で処理する'),
+          h('button.btn.mini-btn', { onclick: () => { bt.hints = []; render(); } }, 'すべて閉じる'))),
       list.map((x) => {
         const c = card(x.cardId);
         return h('div.hint', { style: civStyle(c) },
@@ -2475,7 +2478,7 @@
         const x = card(c.id);
         if (z === 'battle' && !tg.gear && x.type === 'クロスギア') continue;
         if (tg.other && c.k === srcK) continue;
-        if (z === 'battle' && R.untargetable(s, c, me, tg.forTap)) continue; // 相手の効果で選べない（ペトローバ・エール・ソニアス・ウレックスなど）
+        if (z === 'battle' && !tg.all && R.untargetable(s, c, me, tg.forTap)) continue; // 相手の効果で選べない（ペトローバ・エール・ソニアス・ウレックスなど）。「すべて」は選ぶ効果ではないので除かない
         if (tg.maxPower && R.power(s, c) > +tg.maxPower) continue;
         if (tg.minPower && R.power(s, c) < +tg.minPower) continue;
         if (tg.eqPower && R.power(s, c) !== +tg.eqPower) continue;
