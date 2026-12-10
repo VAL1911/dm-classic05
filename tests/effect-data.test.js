@@ -23,3 +23,18 @@ test('データから返す分類・キーワード能力が、その場で読�
   assert.deepStrictEqual(E.classifyCard(changed), E.computeCard(changed));
   E.useData(null);
 });
+
+test('対象の読み取り：きっかけの「このクリーチャーを」や条件の「N枚以上」は対象の条件にしない', () => {
+  globalThis.window = globalThis;
+  require(path.join(__dirname, '../src/effect-parse.js'));
+  const P = globalThis.DMParse;
+  P.useRaces(cards.flatMap((c) => c.races));
+  // 賢察するエンシェント・ホーン：マナゾーンのカードはクリーチャー以外もすべてアンタップする
+  const horn = P.parseTarget('このクリーチャーをバトルゾーンに出した時、自分のシールドが5枚以上あれば、自分のマナゾーンのカードをすべてアンタップする。');
+  assert.strictEqual(horn.creature, false);
+  assert.strictEqual(horn.all, true);
+  // 爆神兵ザルメス：「シールドが2枚以下」は対象の数ではない（破壊するのは1体）
+  assert.strictEqual(P.parseTarget('このクリーチャーをバトルゾーンに出した時、相手のシールドが2枚以下であれば、パワー3000以下の相手のクリーチャーを1体破壊してもよい。').n, 1);
+  // 対象がクリーチャーのときは、これまで通りクリーチャーに絞る
+  assert.strictEqual(P.parseTarget('このクリーチャーをバトルゾーンに出した時、自分の墓地からクリーチャーを1体手札に戻してもよい。').creature, true);
+});

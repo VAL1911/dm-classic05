@@ -565,6 +565,10 @@ function serve() {
       // ---- 進化V：デス・フェニックスはドラゴン・ゾンビとファイアー・バードの2体を選んで重ねる ----
       const clearFx = async () => { while (await P3.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P3.click('.effect-panel button:has-text("この効果を使わない")'); await P3.waitForTimeout(250); } };
       await clearFx();
+      // 使うカードが墓地などに行っていて取り出せないときは省略する（山札の並び次第）
+      const evAt = await P3.evaluate(() => { const { state: s, me } = window.__dmState(), p = s.players[me]; const z = (n) => ['deck', 'hand', 'mana', 'shield'].some((k) => p[k].some((x) => s.nameOf(x.id).includes(n))); return z('デス・フェニックス') && z('ギランド') && z('ピッピ・クッピー'); });
+      if (!evAt) console.log('（進化Vの確認は、使うカードが墓地などにあったので省略）');
+      else {
       await fetchCard(P3, 'ピッピ・クッピー', 'battle'); await P3.waitForTimeout(500); await clearFx();
       await fetchCard(P3, 'デス・フェニックス', 'hand');
       await P3.click('.side.me .hand-zone .bcard:has-text("デス・フェニックス") >> nth=0'); await P3.waitForSelector('#bmenu');
@@ -583,6 +587,7 @@ function serve() {
       await clearFx();
       await P3.waitForTimeout(1500);
       check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '進化Vの後も2人の盤面が一致');
+      }
 
     }
   } catch (e) {

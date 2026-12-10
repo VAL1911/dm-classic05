@@ -19,7 +19,10 @@
   }
   function parseTarget(t) {
     const m = (re) => t.match(re);
-    const cnt = m(/([0-9]+)(?:体|枚)(まで)?/);
+    // 「自分のシールドが5枚以上あれば」のような条件の枚数は、対象の数ではない
+    const cnt = m(/([0-9]+)(?:体|枚)(?!以上|以下)(まで)?/);
+    // 「このクリーチャーをバトルゾーンに出した時、」などのきっかけの部分は対象ではない
+    const body = t.replace(/「[^」]*」/g, '').replace(/^[^。]*?(?:時|とき)、/, '').replace(/このクリーチャーを/g, '');
     return {
       owner: /相手は、?(?:バトルゾーンにある)?自分自身の/.test(t) ? 'opp' : /各プレイヤー/.test(t) ? 'any' : /相手の/.test(t) && !/自分または相手/.test(t) ? 'opp' : /自分の/.test(t) ? 'self' : 'any',
       all: /すべて/.test(t),
@@ -30,7 +33,7 @@
       tapped: /タップされている/.test(t), untapped: /タップされていない/.test(t),
       blocker: /「ブロッカー」を持つ/.test(t), nonEvo: /進化ではない|進化でない/.test(t), evo: /進化クリーチャー/.test(t) && !/進化ではない/.test(t),
       other: /他の/.test(t),
-      spell: /呪文を/.test(t), creature: /クリーチャーを/.test(t),
+      spell: /呪文を/.test(t), creature: /クリーチャーを/.test(body),
       races: targetRaces(t),
       maxCost: (m(/コスト([0-9]+)以下/) || [])[1], minCost: (m(/コスト([0-9]+)以上/) || [])[1],
     };
