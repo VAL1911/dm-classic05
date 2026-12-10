@@ -475,7 +475,7 @@ function serve() {
     } else console.log('（S・トリガーXの確認は、クイック・ディフェンスが最初からシールドかマナにあったので省略）');
     // ---- 誘発の主語・数え方（2回目の見直しで直した行）：単車男は自分が出ても墓地へ行かず、他のクリーチャーが出たら墓地へ。ゲット・レディは相手と同じ枚数まで引く ----
     {
-      const SM_DECK = { 'DM-08-032': 4, 'DM-14-026': 4, 'DM-01-116': 4, 'DM-01-060': 4, 'DM-04-034': 4, 'DM-01-094': 4, 'DM-01-037': 4, 'DM-11-048': 4, 'DM-04-033': 4, 'DM-13-037': 2, 'DM-10-047': 2 };
+      const SM_DECK = { 'DM-08-032': 4, 'DM-14-026': 4, 'DM-01-116': 4, 'DM-01-060': 4, 'DM-04-034': 4, 'DM-01-094': 4, 'DM-09-022': 4, 'DM-11-048': 4, 'DM-04-033': 4, 'DM-13-037': 2, 'DM-10-047': 2 };
       for (const pg of [A, B]) {
         await pg.evaluate((cards) => { const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1')); d.decks.push({ id: 'sm-test', name: '主語テスト', cards, createdAt: 0, updatedAt: 0 }); localStorage.setItem('dm-pack-sim/v1', JSON.stringify(d)); }, SM_DECK);
         await pg.goto(base + '?net=local'); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('button:has-text("部屋を作る")');
@@ -502,6 +502,13 @@ function serve() {
       const [mh, oh] = await hands();
       check(mh === oh, `数え方：ゲット・レディで相手の手札と同じ枚数まで引く（自分${mh}枚・相手${oh}枚）`);
       check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '主語・数え方の確認の後も2人の盤面が一致');
+      // ---- サウザンド・スピア：パワー4000以下のクリーチャーをすべて破壊する ----
+      for (const pg of [P3]) while (await pg.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await pg.click('.effect-panel button:has-text("この効果を使わない")'); await pg.waitForTimeout(250); }
+      const before = await countIn(P3, 'アクア・ソルジャー', 'battle');
+      await fetchCard(P3, 'サウザンド・スピア', 'hand');
+      await P3.click('.side.me .hand-zone .bcard:has-text("サウザンド・スピア") >> nth=0'); await P3.waitForSelector('#bmenu');
+      await P3.click('#bmenu button:has-text("呪文を唱える")'); await P3.click('#modal button:has-text("コストを支払わずに")'); await P3.waitForTimeout(1200);
+      check(before > 0 && await countIn(P3, 'アクア・ソルジャー', 'battle') === 0, `サウザンド・スピア：パワー4000以下のクリーチャーをすべて破壊する（${before}体）`);
       // ---- 永刻のクイーン・メイデン（進化）：出た時にカード名を宣言する ----
       await fetchCard(P3, '冷徹のソーダライト', 'battle'); await P3.waitForTimeout(500);
       for (const pg of [P3]) while (await pg.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await pg.click('.effect-panel button:has-text("この効果を使わない")'); await pg.waitForTimeout(250); }
