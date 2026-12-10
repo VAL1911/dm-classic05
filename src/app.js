@@ -2126,8 +2126,6 @@
     return h('div.hints-panel', null,
       h('div.row', { style: 'justify-content:space-between' }, h('b', null, '📋 効果の案内（あなたの画面だけ）'),
         h('div.row', { style: 'gap:8px' },
-          // 自動処理をオフにしていると効果の処理の欄が出ないので、ここでもオンに戻せるようにする
-          autoOn() ? null : h('label.check', { title: 'オンにすると、これから処理する効果を自動で処理します' }, h('input', { type: 'checkbox', checked: false, onchange: () => { localStorage.setItem('dm-auto-effects', 'on'); render(); toast('効果の自動処理をオンにしました（これから処理する効果から）'); } }), ' 自動で処理する'),
           h('button.btn.mini-btn', { onclick: () => { bt.hints = []; render(); } }, 'すべて閉じる'))),
       list.map((x) => {
         const c = card(x.cardId);
@@ -3981,6 +3979,18 @@
     return plans.length > 0 && plans.every((p) => p && p.auto);
   }
   const immediateOn = () => localStorage.getItem('dm-auto-immediate') !== 'off';
+  /** 効果の処理のしかた（一人ひとりの設定。対戦中もいつでも切り替えられる）：auto 自動（選ぶ場面だけ止まる）／confirm 毎回確認／off 案内だけ */
+  const effMode = () => (!autoOn() ? 'off' : immediateOn() ? 'auto' : 'confirm');
+  const EFF_MODES = [['auto', '自動'], ['confirm', '毎回確認'], ['off', '案内だけ']];
+  function setEffMode(m) {
+    localStorage.setItem('dm-auto-effects', m === 'off' ? 'off' : 'on');
+    localStorage.setItem('dm-auto-immediate', m === 'confirm' ? 'off' : 'on');
+    if (m === 'off') { for (const x of bt.effQueue) bt.hints.unshift({ id: x.id, cardId: x.cardId, timing: x.timing, lines: [x.line.orig || x.line.text] }); bt.effQueue = []; }
+    render();
+    toast({ auto: '効果の処理：自動（選ぶ場面だけ止まります）', confirm: '効果の処理：毎回確認（「実行」を押すまで待ちます）', off: '効果の処理：案内だけ（自動では処理しません）' }[m]);
+    if (m === 'auto') runImmediate();
+  }
+
   /** 処理待ちがすべて選ぶもののない効果なら、積んだ順（同じカードはテキスト順）にそのまま処理する。1つでも選ぶものがあれば、順番を選べるように残す */
   async function runImmediate() {
     if (!immediateOn() || !autoOn() || bt.effBusy || bt.immediateBusy) return;
@@ -4028,7 +4038,7 @@
     return h('div.effect-panel', null,
       h('div.row', { style: 'justify-content:space-between' },
         h('b', null, '⚙ 効果の処理', q.length > 1 ? h('span.note', null, `（あと${q.length - 1}件）`) : null),
-        h('label.check', { title: 'オフにすると、効果は案内だけになり、自動では処理しません' }, h('input', { type: 'checkbox', checked: autoOn(), onchange: (e) => { localStorage.setItem('dm-auto-effects', e.target.checked ? 'on' : 'off'); if (!e.target.checked) { for (const x of bt.effQueue) bt.hints.unshift({ id: x.id, cardId: x.cardId, timing: x.timing, lines: [x.line.orig || x.line.text] }); bt.effQueue = []; } render(); } }), ' 自動処理')),
+        null),
       h('div.hint', { style: civStyle(c) },
         h('div', null, h('b', { 'data-cid': c.id }, `「${c.name}」`), h('span.chip', { style: 'margin-left:6px' }, DMEffects.TIMING_LABEL[item.timing] || '')),
         h('div.hint-line', null, l.orig || l.text),
@@ -4735,11 +4745,14 @@
       }, 'EXターン開始') : null,
       // 手動モードの切り替え・全アンタップ・1手戻すは、押し間違えないよう「手動操作」の欄にしまう（投了は ☰ メニュー）
       h('div.manual-box', null,
-        h('button.manual-toggle', { onclick: () => { bt.manualOpen = !bt.manualOpen; render(); }, 'aria-expanded': bt.manualOpen ? 'true' : 'false' }, (bt.manualOpen ? '▾' : '▸') + ' 手動操作' + (manualOn() ? '（手動モード）' : '')),
+        h('button.manual-toggle', { onclick: () => { bt.manualOpen = !bt.manualOpen; render(); }, 'aria-expanded': bt.manualOpen ? 'true' : 'false' }, (bt.manualOpen ? '▾' : '▸') + ' 手動操作' + (manualOn() ? '（手動モード）' : '') + (effMode() !== 'auto' ? `（効果：${EFF_MODES.find(([k]) => k === effMode())[1]}）` : '')),
         bt.manualOpen ? [
           h('label.manual-switch', { title: '手動モード：カードのメニューに、カードを好きな場所へ動かす・タップ／アンタップ・一時効果・山札や手札の操作などを出します。\n効果は自動で処理されるので、普段はオフのままで大丈夫です。効果がうまく動かないなど、困った時に使ってください（この端末だけの設定）' },
             h('input', { type: 'checkbox', checked: manualOn(), onchange: (ev) => { localStorage.setItem('dm-manual-ops', ev.target.checked ? 'on' : 'off'); toast(ev.target.checked ? '手動モード：カードのメニューに手動操作を出します' : '手動モードをオフにしました'); render(); } }),
             ' 手動モード'),
+          h('div.eff-mode', { title: '効果の処理のしかた。自分のカードの効果を、自分の画面でどう進めるかの設定です（相手には影響しません）' },
+            h('div.label', null, '効果の処理'),
+            h('div.seg', null, EFF_MODES.map(([k, t]) => h('button', { class: effMode() === k ? 'on' : '', onclick: () => setEffMode(k) }, t)))),
           h('button.btn', { onclick: () => send({ t: 'untapAll' }), disabled: !!s.winner }, '全アンタップ'),
           h('button.btn', { onclick: () => send({ t: 'undo' }), disabled: s.undoable !== me, title: '自分の直前の操作を取り消します（相手が操作した後は取り消せません）' }, '↩ 1手戻す'),
         ] : null)) : null;
@@ -4748,7 +4761,6 @@
     // 部屋の情報・設定（対戦中は ☰ のメニューから）
     const roomMenu = (e) => openMenu(e, `部屋 ${bt.room.code}・${MODE_LABEL[s.mode]}・第${s.game}戦${scoreText(s) ? '・' + scoreText(s) : ''}`, [
       ['招待URLをコピー', () => { navigator.clipboard && navigator.clipboard.writeText(invite); toast('招待URLをコピーしました'); }],
-      [`${immediateOn() ? '☑' : '☐'} 選ぶもののない効果はすぐ処理`, () => { localStorage.setItem('dm-auto-immediate', immediateOn() ? 'off' : 'on'); render(); if (immediateOn()) runImmediate(); }],
       [`${localStorage.getItem('dm-endturn-confirm') === 'off' ? '☐' : '☑'} ターン終了の前に確認する（攻撃できるクリーチャー）`, () => { localStorage.setItem('dm-endturn-confirm', localStorage.getItem('dm-endturn-confirm') === 'off' ? 'on' : 'off'); }],
       [memberText(s), () => {}, true],
       [`同期チェック：${DMBattle.digest(s)}`, () => {}, true],

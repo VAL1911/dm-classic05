@@ -602,3 +602,7 @@ body.duel .app > p.note{display:none}
 @keyframes declRes{0%,62%{opacity:0;transform:translateX(-50%) scale(.8)}72%{opacity:1;transform:translateX(-50%) scale(1.12)}80%,100%{opacity:1;transform:translateX(-50%) scale(1)}}
 @keyframes declGlow{0%,62%{box-shadow:0 0 0 0 transparent}75%{box-shadow:0 0 0 4px #f2b544,0 0 40px 10px rgba(242,181,68,.7)}100%{box-shadow:0 0 0 2px #f2b544,0 0 18px rgba(242,181,68,.5)}}
 @keyframes declOut{to{transform:translate(var(--dx,0),var(--dy,0)) scale(.4);opacity:0}}
+/* 効果の処理のしかた（手動操作の欄） */
+.eff-mode{display:flex;flex-direction:column;gap:4px;margin:4px 0}
+.eff-mode .label{font-size:12px;color:var(--muted)}
+.eff-mode .seg button{padding:4px 8px;font-size:12px}

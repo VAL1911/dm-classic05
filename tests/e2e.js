@@ -529,14 +529,19 @@ function serve() {
       await P3.waitForTimeout(1200); if (process.env.SHOT) await P3.screenshot({ path: process.env.SHOT });
       await P3.waitForTimeout(2800);
       check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'クイーン・メイデンの後も2人の盤面が一致');
-      // 効果の自動処理をオフにすると効果は案内だけになる。案内の欄からオンに戻せる
-      await P3.evaluate(() => localStorage.setItem('dm-auto-effects', 'off'));
+      // 効果の処理を「案内だけ」にすると効果は案内だけになる。手動操作の欄の「効果の処理」でいつでも切り替えられる
+      if (!(await P3.isVisible('.eff-mode'))) await P3.click('button.manual-toggle');
+      await P3.click('.eff-mode button:has-text("案内だけ")'); await P3.waitForTimeout(200);
       await fetchCard(P3, 'サウザンド・スピア', 'hand');
       await P3.click('.side.me .hand-zone .bcard:has-text("サウザンド・スピア") >> nth=0'); await P3.waitForSelector('#bmenu');
       await P3.click('#bmenu button:has-text("呪文を唱える")'); await P3.click('#modal button:has-text("コストを支払わずに")'); await P3.waitForTimeout(800);
-      const offOk = await P3.isVisible('.hint:has-text("サウザンド・スピア")') && await P3.isVisible('label.check:has-text("自動で処理する")');
-      if (offOk) await P3.click('label.check:has-text("自動で処理する") input');
-      check(offOk && await P3.evaluate(() => localStorage.getItem('dm-auto-effects')) === 'on', '自動処理をオフにしていても、効果の案内の欄からオンに戻せる');
+      const offOk = await P3.isVisible('.hint:has-text("サウザンド・スピア")');
+      if (!(await P3.isVisible('.eff-mode'))) await P3.click('button.manual-toggle');
+      await P3.click('.eff-mode button:has-text("毎回確認")'); await P3.waitForTimeout(150);
+      const mode2 = await P3.evaluate(() => [localStorage.getItem('dm-auto-effects'), localStorage.getItem('dm-auto-immediate')].join(','));
+      await P3.click('.eff-mode button:has-text("自動")'); await P3.waitForTimeout(150);
+      const mode3 = await P3.evaluate(() => [localStorage.getItem('dm-auto-effects'), localStorage.getItem('dm-auto-immediate')].join(','));
+      check(offOk && mode2 === 'on,off' && mode3 === 'on,on', `効果の処理：案内だけ／毎回確認／自動を、対戦中に手動操作の欄から切り替えられる（${mode2} → ${mode3}）`);
       await P3.click('button:has-text("すべて閉じる")').catch(() => {});
 
     }
