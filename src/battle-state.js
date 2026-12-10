@@ -1460,7 +1460,7 @@
   }
   function unblockedToPlayer(s, pd, aid) {
     const ap = s.players[pd.by], dp = s.players[pd.def];
-    if (!pd.unblockedNoted) { pd.unblockedNoted = true; noteUnblocked(s, pd); }
+    if (!pd.unblockedNoted) { pd.unblockedNoted = true; noteUnblocked(s, pd, aid); }
     if (!dp.shield.length) {
       s.pending = null; s.winner = pd.by;
       s.log.push({ by: pd.by, text: `${ap.name} のダイレクトアタック！ → ${ap.name} の勝ち`, attack: true });
@@ -1487,8 +1487,10 @@
     if (c && (!s.exReady || s.exReady.uid !== s.active)) s.exReady = { uid: s.active, name: s.nameOf(c.id) };
   }
   /** 相手プレイヤーへの攻撃がブロックされなかった（聖剣炎獣バーレスクの追加ターン） */
-  function noteUnblocked(s, pd) {
+  function noteUnblocked(s, pd, aid) {
     const atk = find(s, pd.k);
+    // 画面側で「相手プレイヤーを攻撃してブロックされなかった時」の効果を出すための出来事（ブロックできるクリーチャーがいない時も）
+    if (atk) recordEvent(s, aid, { t: 'unblocked', k: pd.k, by: pd.by });
     if (atk && pd.by === s.active && s.nameOf(atk.card.id) === '聖剣炎獣バーレスク' && (!s.exReady || s.exReady.uid !== s.active)) {
       s.exReady = { uid: s.active, name: '聖剣炎獣バーレスク' };
       s.log.push({ by: pd.by, text: '「聖剣炎獣バーレスク」がブロックされなかったので、このターンの後に自分のターンを追加する（「EXターン開始」で始める）', attack: true });
@@ -2243,7 +2245,7 @@
       case 'block': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'block' || pd.def !== a.by) return false;
-        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd, a.id); if (pd.target === 'player') { pd.unblockedNoted = true; noteUnblocked(s, pd); } aquaStep(s, pd); return true; }
+        if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd, a.id); if (pd.target === 'player') { pd.unblockedNoted = true; noteUnblocked(s, pd, a.id); } aquaStep(s, pd); return true; }
         if (f.p !== a.by || f.zone !== 'battle' || f.parent || c.tapped) return warn('そのクリーチャーではブロックできません');
         c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
         // ブロックされた時、相手のシールドを1枚ブレイクする（ガイアクロウ・ワスプ・カーボナイト・ビートル・爆転の化身・獣達の挽歌）

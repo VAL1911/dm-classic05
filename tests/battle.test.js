@@ -1595,3 +1595,13 @@ test('進化V：デス・フェニックスはドラゴン・ゾンビ1体とフ
   assert.ok(!s.players[r.P].battle.some((x) => x.k === gi || x.k === pi), '進化元はバトルゾーンに残らない');
   assert.equal(s.players[r.P].battle.length, 3, 'デス・フェニックス・ポッポ・チャッピー・タイラー');
 });
+
+test('ブロックされなかった時：ブロックできるクリーチャーがいなくても、盤面に「ブロックされなかった」が記録される', () => {
+  const r = stRoom(['汽車男', '青銅の鎧', 'タイフーン・バズーカ', 'アクア・ソルジャー', 'デーモン・ハンド', 'アクア・ガード', 'ボルシャック・ドラゴン', 'ピーカプ・リザード', '大昆虫ジェネラルマンティス', 'フェアリー・ライフ']);
+  const k = r.put(r.P, '汽車男');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  const sh = r.S().players[r.O].shield[0].k;
+  const s = r.add(r.P, 'attack', { k, target: 'player', breaks: [sh] });
+  const last = s.log.length && Object.entries(s.events).find(([, evs]) => evs.some((e) => e.t === 'unblocked' && e.k === k));
+  assert.ok(last, '「ブロックされなかった」の出来事がある');
+});

@@ -2089,11 +2089,19 @@
     for (const ev of (s.events && s.events[a.id]) || []) {
       if (ev.t === 'break') addHint(idOf(ev.k), 'onShieldBreak', ev.by, ev.k);
       if (ev.t === 'silentSkill') addHint(idOf(ev.k), 'silentSkill', ev.by, ev.k);
+      // 相手プレイヤーを攻撃してブロックされなかった（ブロックしなかった・ブロックできるクリーチャーがいなかった）
+      if (ev.t === 'unblocked' && !morphed(ev.k)) {
+        addHint(idOf(ev.k), 'unblocked', ev.by, ev.k); raceHints('raceUnblocked', ev.k, ev.by);
+        // クロスしたクロスギアの「これをクロスしたクリーチャーが相手プレイヤーを攻撃してブロックされなかった時」
+        const uf = DMBattle.find(s, ev.k);
+        for (const g of (uf && uf.card.gears) || []) addHint(g.id, 'unblocked', ev.by, g.k);
+      }
     }
     if (a.t === 'block' && bt.lastAttack) bt.lastAttack.blocker = a.k || null;
     if (a.t === 'block' && bt.lastAttack) {
       if (a.k) { if (!morphed(a.k)) { addHint(idOf(a.k), 'block', a.by, a.k); raceHints('raceBlock', a.k, a.by); } if (!morphed(bt.lastAttack.k)) addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); }
-      else if (!morphed(bt.lastAttack.k)) { addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k); if (bt.lastAttack.target === 'player') raceHints('raceUnblocked', bt.lastAttack.k, bt.lastAttack.by); }
+      // 相手プレイヤーへの攻撃は、盤面側の出来事（unblocked）で出す
+      else if (!morphed(bt.lastAttack.k) && bt.lastAttack.target !== 'player') addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k);
     }
     const destroyed = a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : [];
     // 「かわりに〜してもよい」の答えを待っている破壊は、「破壊された時」をまだ誘発させない（使わなかったら誘発）
