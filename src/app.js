@@ -1680,7 +1680,14 @@
     if (!pd || s.winner || pd.stage !== 'resolve' || pd.by !== me || manualOn() || bt.effBusy || $('#modal').classList.contains('on')) return;
     const atk = DMBattle.find(s, pd.k);
     if (!atk) return;
-    const foe = (pd.blocker && DMBattle.find(s, pd.blocker)) || (pd.target !== 'player' ? DMBattle.find(s, pd.target) : null);
+    const inBattle = (k) => { const f = k && DMBattle.find(s, k); return f && f.zone === 'battle' ? f : null; };
+    // ブロックしたクリーチャーが、タップされてパワーが0以下になり破壊された（古の羅漢バグレンなど）：バトルなしで攻撃を終える
+    if (pd.blocker && !inBattle(pd.blocker)) {
+      const key0 = `${s.turn}:${pd.k}:gone:${pd.blocker}`;
+      if (bt.autoResolved === key0) return;
+      bt.autoResolved = key0; send({ t: 'resolve', destroy: [] }); return;
+    }
+    const foe = (pd.blocker && inBattle(pd.blocker)) || (pd.target !== 'player' ? inBattle(pd.target) : null);
     const dp = s.players[pd.def];
     if (!foe && dp.shield.length) return; // ブレイクするシールドは自分で選ぶ
     const key = `${s.turn}:${pd.k}:${foe ? foe.card.k : 'direct'}`;
@@ -1730,9 +1737,13 @@
             must.length ? null : h('button.btn.primary', { onclick: () => send({ t: 'block', k: null }) }, 'ブロックしない'))];
       } else body = h('div.note', null, `${dp.name} がブロックするか選んでいます…`);
     } else if (pd.stage === 'resolve') {
-      const blocker = pd.blocker ? DMBattle.find(s, pd.blocker) : null;
+      const blocker0 = pd.blocker ? DMBattle.find(s, pd.blocker) : null;
+      const blocker = blocker0 && blocker0.zone === 'battle' ? blocker0 : null;
       const foe = blocker || tgt;
-      if (me !== pd.by) body = h('div.note', null, `${ap.name} が${foe ? 'バトル' : 'ブレイク'}を処理しています…`);
+      if (pd.blocker && !blocker) body = me !== pd.by ? h('div.note', null, `${ap.name} が攻撃を終えています…`)
+        : [h('div.note', null, 'ブロックしたクリーチャーは、もうバトルゾーンにいません（パワーが0以下で破壊など）。バトルは行われません。'),
+          h('div.row', { style: 'gap:6px;margin-top:6px' }, h('button.btn.primary', { onclick: () => send({ t: 'resolve', destroy: [] }) }, '攻撃を終える'))];
+      else if (me !== pd.by) body = h('div.note', null, `${ap.name} が${foe ? 'バトル' : 'ブレイク'}を処理しています…`);
       else if (autoBattle(s, pd)) {
         body = h('div.note', null, foe ? 'バトルの結果を処理しています…' : 'ダイレクトアタック！');
         // 自動で確定するバトルが、効果の処理などで止まったままにならないよう、ここでも確かめる（止まって見えたら押せる）
@@ -2056,7 +2067,9 @@
     else if ((a.t === 'move' && a.to === 'battle') || a.t === 'evolve') { addHint(idOf(a.k), 'enter', ownerOf(a.k), a.k); otherEnterHints(a.k); }
     if (a.t === 'trigger' && a.use) { const id = idOf(a.k); if (id) { addHint(id, card(id).type === '呪文' ? 'spell' : 'enter', a.by, a.k); if (card(id).type !== '呪文') otherEnterHints(a.k); } }
     // エコロバルーン・ビートル：自分のクリーチャーが攻撃された時、手札を1枚捨ててもよい。そうしたら、そのクリーチャーのパワー+3000
-    if (a.t === 'attack' && a.target && a.target !== 'player' && ownerOf(a.target) === bt.net.uid) for (const b of bt.state.players[bt.net.uid].battle) { const t = card(b.id).text.find((x) => /^自分のクリーチャーが攻撃された時、自分の手札を1枚捨ててもよい。そうした場合、そのターンの終わりまで、そのクリーチャーのパワーは\+3000される/.test(x)); if (t) queueSpecial(b.id, b.k, t, { target: a.target }); }
+    // 攻撃する前に破壊された（タップされてパワーが0以下：古の羅漢バグレンなど）：攻撃は起きていない
+    const atkGone = a.t === 'attack' && !((DMBattle.find(bt.state, a.k) || {}).zone === 'battle');
+    if (a.t === 'attack' && !atkGone && a.target && a.target !== 'player' && ownerOf(a.target) === bt.net.uid) for (const b of bt.state.players[bt.net.uid].battle) { const t = card(b.id).text.find((x) => /^自分のクリーチャーが攻撃された時、自分の手札を1枚捨ててもよい。そうした場合、そのターンの終わりまで、そのクリーチャーのパワーは\+3000される/.test(x)); if (t) queueSpecial(b.id, b.k, t, { target: a.target }); }
     // 絶望の魔黒ジャックバイパー：自分の他の闇のクリーチャーがバトルゾーンから墓地に置かれた時、手札に戻してもよい
     for (const ev of (bt.state.events && bt.state.events[a.id]) || []) {
       if (ev.t !== 'leave' || ev.uid !== bt.net.uid) continue;
@@ -2066,12 +2079,12 @@
     }
     // 神秘と創造の石碑：このターン、自分のクリーチャーを召喚した時、山札から同じ名前のクリーチャーを1体出してもよい
     if (((a.t === 'move' && a.as === 'summon') || a.t === 'evolve') && a.by === bt.net.uid && (bt.state.playerFx || []).some((x) => x.uid === a.by && x.until >= bt.state.turn && x.kind === 'sekihi')) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, SEKIHI_TEXT, {}); }
-    if (a.t === 'attack' && a.by === bt.net.uid && lureFx(bt.state, a.by)) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, MC_TEXT, {}); }
+    if (a.t === 'attack' && !atkGone && a.by === bt.net.uid && lureFx(bt.state, a.by)) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, MC_TEXT, {}); }
     // S・トリガーX：ジェネレートしたクロスギアを、自分のクリーチャーがいれば1体にクロスする（公式Q&Aではクリーチャーがいるならクロスは強制）
     if (a.t === 'trigger' && a.use && a.by === bt.net.uid) { const id = idOf(a.k); if (id && card(id).type === 'クロスギア' && card(id).text.some((t) => /^S・トリガーX/.test(t))) queueSpecial(id, a.k, 'S・トリガーX', {}); }
     // この操作で変身したカード（アカシック・サード）の「攻撃する時」「ブロックした時」などは、もう過ぎているので使わない
     const morphed = (k) => { const f = k && DMBattle.find(bt.state, k); return !!(f && f.card.orig && f.card.asAid === a.id); };
-    if (a.t === 'attack') {
+    if (a.t === 'attack' && !atkGone) {
       bt.lastAttack = { k: a.k, by: a.by, target: a.target };
       const hintsBefore = (bt.hints || []).map((x) => x.id).join();
       if (!morphed(a.k)) { addHint(idOf(a.k), 'attack', a.by, a.k); raceHints('raceAttack', a.k, a.by); raceHints('oppAttack', a.k, a.by); }
@@ -2103,7 +2116,9 @@
       // 相手プレイヤーへの攻撃は、盤面側の出来事（unblocked）で出す
       else if (!morphed(bt.lastAttack.k) && bt.lastAttack.target !== 'player') addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k);
     }
-    const destroyed = a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : [];
+    const destroyed = [...(a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : []),
+      // パワーが0以下になって破壊された（古の羅漢バグレンなど）
+      ...((s.events && s.events[a.id]) || []).filter((ev) => ev.t === 'zeroDestroy').map((ev) => ev.k)];
     // 「かわりに〜してもよい」の答えを待っている破壊は、「破壊された時」をまだ誘発させない（使わなかったら誘発）
     const offered = (k) => (s.offers || []).some((o) => o.k === k);
     const stayed = (k) => { const f = DMBattle.find(s, k); return !!f && f.zone === 'battle'; }; // ミハイルなどで墓地に置かれなかった

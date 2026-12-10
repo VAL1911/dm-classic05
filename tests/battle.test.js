@@ -1605,3 +1605,42 @@ test('ブロックされなかった時：ブロックできるクリーチャ�
   const last = s.log.length && Object.entries(s.events).find(([, evs]) => evs.some((e) => e.t === 'unblocked' && e.k === k));
   assert.ok(last, '「ブロックされなかった」の出来事がある');
 });
+
+test('パワー0以下：古の羅漢バグレンがいると、パワー1000のクリーチャーは攻撃する前（タップした時）に破壊される', () => {
+  const r = stRoom(['古の羅漢バグレン', '北風の騎手フォッカー', '青銅の鎧', 'ねじれる者ボーン・スライム', 'アクア・ソルジャー', 'デーモン・ハンド', 'アクア・ガード', 'ボルシャック・ドラゴン', 'ピーカプ・リザード', 'フェアリー・ライフ']);
+  r.put(r.O, '古の羅漢バグレン');
+  const fk = r.put(r.P, '北風の騎手フォッカー'); // スピードアタッカー・パワー1000
+  const sh = r.S().players[r.O].shield.length;
+  const s = r.add(r.P, 'attack', { k: fk, target: 'player', breaks: [r.S().players[r.O].shield[0].k] });
+  assert.strictEqual(B.find(s, fk).zone, 'grave', '攻撃する前に破壊される');
+  assert.strictEqual(s.players[r.O].shield.length, sh, 'シールドはブレイクされない');
+  assert.ok(!s.pending, '攻撃は起きていない');
+});
+
+test('パワー0以下：手動でタップしても、常在の効果でパワーが0以下になれば破壊される', () => {
+  const r = stRoom(['古の羅漢バグレン', '青銅の鎧', 'アクア・ソルジャー', 'デーモン・ハンド', 'アクア・ガード', 'ボルシャック・ドラゴン', 'ピーカプ・リザード', 'フェアリー・ライフ', '汽車男', '北風の騎手フォッカー']);
+  r.put(r.O, '古の羅漢バグレン');
+  const k = r.put(r.P, '青銅の鎧'); // パワー1000
+  const big = r.put(r.P, 'ボルシャック・ドラゴン');
+  let s = r.add(r.P, 'tap', { k: big, v: true });
+  assert.strictEqual(B.find(s, big).zone, 'battle', 'パワーが残るクリーチャーはそのまま');
+  s = r.add(r.P, 'tap', { k, v: true });
+  assert.strictEqual(B.find(s, k).zone, 'grave');
+  assert.ok(Object.values(s.events).some((evs) => evs.some((e) => e.t === 'zeroDestroy' && e.k === k)), '「破壊された時」用の出来事が記録される');
+});
+
+test('パワー0以下：ブロックしたクリーチャーがタップされて破壊されたら、バトルもブレイクもなく攻撃が終わる', () => {
+  const r = stRoom(['古の羅漢バグレン', 'ボルシャック・ドラゴン', 'ねじれる者ボーン・スライム', '青銅の鎧', 'アクア・ソルジャー', 'デーモン・ハンド', 'アクア・ガード', 'ピーカプ・リザード', 'フェアリー・ライフ', '汽車男']);
+  const bd = r.put(r.P, 'ボルシャック・ドラゴン');
+  r.put(r.P, '古の羅漢バグレン');
+  const bl = r.put(r.O, 'ねじれる者ボーン・スライム');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  const sh = r.S().players[r.O].shield.length;
+  r.add(r.P, 'attack', { k: bd, target: 'player', breaks: [r.S().players[r.O].shield[0].k] });
+  let s = r.add(r.O, 'block', { k: bl });
+  assert.strictEqual(B.find(s, bl).zone, 'grave', 'ブロックした時にタップされて破壊');
+  s = r.add(r.P, 'resolve', { destroy: [] });
+  assert.ok(!s.pending, '攻撃が終わる');
+  assert.strictEqual(s.players[r.O].shield.length, sh, 'シールドはブレイクされない');
+  assert.strictEqual(B.find(s, bd).zone, 'battle');
+});

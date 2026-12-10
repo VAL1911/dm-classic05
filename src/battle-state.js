@@ -1500,11 +1500,31 @@
   function apply(s, a) {
     const t0 = s.turn, g0 = s.game, n0 = s.log.length, who0 = s.active && s.players[s.active] ? s.players[s.active].name : '';
     const changed = applyAction(s, a);
+    if (changed) zeroPowerCheck(s, a.id);
     checkExTurn(s);
     libraryOut(s);
     // ログに「何戦目の何ターン目の出来事か」を付ける（画面でターンの区切りを出すため）
     for (let i = n0; i < s.log.length; i++) { const e = s.log[i]; if (e.turn == null) { e.turn = t0; e.turnOf = who0; } if (e.game == null) e.game = g0; }
     return changed;
+  }
+  /**
+   * パワーが0以下のクリーチャーは破壊される（古の羅漢バグレンの「タップされている相手のクリーチャーは-1000」など、常在の効果で0以下になった時も）。
+   * 破壊したことで他のクリーチャーのパワーが変わることがあるので、0以下がいなくなるまで繰り返す
+   */
+  function zeroPowerCheck(s, aid) {
+    if (!s.turn || s.winner) return;
+    for (let guard = 0; guard < 20; guard++) {
+      let hit = null;
+      for (const u of s.order) for (const c of (s.players[u] || { battle: [] }).battle) {
+        const info = s.infoOf(c.id);
+        if (!hit && info && info.type.includes('クリーチャー') && rules.power(s, c) <= 0) hit = c;
+      }
+      if (!hit) return;
+      const d = find(s, hit.k), nm = s.nameOf(hit.id), owner = s.players[d.p];
+      const note = sendToGrave(s, d, true, aid);
+      recordEvent(s, aid, { t: 'zeroDestroy', k: hit.k, uid: d.p }); // 画面で「破壊された時」を出す
+      s.log.push({ by: d.p, text: `${owner.name}の「${nm}」はパワーが0以下なので破壊${note}`, attack: true });
+    }
   }
   /**
    * ライブラリアウト：山札が0枚になったプレイヤーは、その時点で負け（最後の1枚を引いた時も、効果の途中でも）。
@@ -2003,6 +2023,7 @@
         }
         if (destroyed.length) log(`バトルの結果：${destroyed.join('、')}を破壊`);
         if (pd.untapAfter) { const u = find(s, pd.untapAfter); if (u && u.zone === 'battle' && u.card.tapped) { u.card.tapped = false; log(`「粛清者アイザク」の効果で「${name(u.card.id)}」をアンタップ`); } }
+        else if (pd.blocker && !((find(s, pd.blocker) || {}).zone === 'battle')) log('（ブロックしたクリーチャーがバトルゾーンにいないので、バトルは行われない）');
         else if (pd.target !== 'player' || pd.blocker) log('バトルの結果：どちらも破壊されない');
         // バトルの後の効果
         if (pd.target !== 'player' || pd.blocker) {
@@ -2230,6 +2251,13 @@
         const prot = !t && rules.protectedFrom(s, c, s.order.find((u) => u !== a.by));
         if (prot) return warn(prot);
         c.tapped = true;
+        // タップしたことでパワーが0以下になった（古の羅漢バグレンなど）：攻撃する前に破壊される
+        if (rules.power(s, c) <= 0) {
+          const note = sendToGrave(s, f, true, a.id);
+          recordEvent(s, a.id, { t: 'zeroDestroy', k: c.k, uid: a.by });
+          log(`${p.name} の${cn}はタップされてパワーが0以下になったので、攻撃する前に破壊${note}`, { attack: true });
+          return true;
+        }
         if (t) (s.attackedThisTurn ||= []).push(t.card.k);
         (s.attackersThisTurn ||= {})[a.by] = ((s.attackersThisTurn || {})[a.by] || 0) + 1;
         const oppUid = s.order.find((u) => u !== a.by);
@@ -2382,6 +2410,7 @@
           if (a.clear || rules.power(s, d.card) > 0) continue;
           const dd = find(s, d.card.k), owner = s.players[dd.p], nm = name(dd.card.id);
           const note = sendToGrave(s, dd, true, a.id);
+          recordEvent(s, a.id, { t: 'zeroDestroy', k: d.card.k, uid: dd.p });
           log(`${owner.name}の「${nm}」はパワーが0以下になったので破壊${note}`);
         }
         return true;
