@@ -3766,6 +3766,8 @@
       if (!rp) return null;
       return e.type === 'chooseRace' ? rp : { desc: '（上の種族の効果に含む）', run: async () => true };
     }
+    // 「「このクリーチャーは可能であれば攻撃する」を得る」（魂縛・強制突撃）は、攻撃させる効果（mustAttack）でまとめて処理する
+    if (e.type === 'grantKeyword' && /「このクリーチャーは可能であれば攻撃する」を得る/.test(text) && !/「(?!このクリーチャーは可能であれば攻撃する)[^」]+」を得/.test(text)) return { desc: '（攻撃させる効果に含む）', run: async () => true };
     // 「このターン」の一時効果は、行の中の最初の該当する効果でまとめて処理する
     if (BUFF_TYPES.has(e.type) && parseBuff(text)) {
       const first = DMEffects.classifyLine(text).effects.find((x) => BUFF_TYPES.has(x.type));
@@ -3874,7 +3876,13 @@
       case 'bounce': return /自分の墓地|墓地から|マナゾーン/.test(text) ? null : pickAnd(['battle'], '手札に戻す', (k) => mv(k, 'hand'));
       case 'tap': tg.forTap = true; return pickAnd(['battle'], 'タップ', (k) => send({ t: 'tap', k, v: true }));
       case 'untap': return pickAnd(/マナゾーンのカードをすべて/.test(text) ? ['mana'] : ['battle', 'mana'], 'アンタップ', (k) => send({ t: 'tap', k, v: false }));
-      case 'selfDiscard': return /相手/.test(text) ? null : pickAnd(['hand'], '手札を捨てる', (k) => mv(k, 'grave'));
+      case 'selfDiscard': {
+        if (/相手/.test(text)) return null;
+        // 「カードを2枚まで引き、その後、自分の手札を1枚捨てる」：捨てる枚数は、捨てる文から読む
+        const cl = text.split(/。|その後、/).find((x) => /手札を[^。]*捨て/.test(x));
+        if (cl && cl.trim() !== text.trim() && /[0-9]+枚/.test(cl)) return effectPlan(e, cl, src);
+        return pickAnd(['hand'], '手札を捨てる', (k) => mv(k, 'grave'));
+      }
       case 'toDeckTop': return pickAnd(['battle'], '山札の上に置く', (k) => mv(k, 'deck', { pos: 'top' }));
       case 'returnToDeck': return /山札の(?:一番)?下/.test(text) ? pickAnd(['battle'], '山札の下に置く', (k) => mv(k, 'deck', { pos: 'bottom' })) : null;
       case 'toMana': {
@@ -3987,7 +3995,7 @@
     const askLine = (l) => !!parseAsk(l.text);
     const fxLine = (l) => /自分はその文明を持つクリーチャーに攻撃されない|相手は自身の手札をマナゾーンに置けない|次に召喚する自分のクリーチャー1体のコストを/.test(l.text);
     const noUntapLine = (l) => /相手は次の自分自身のターンのはじめに、そのクリーチャーをアンタップできない/.test(l.text);
-    const forceLine = (l) => l.effects.length > 0 && l.effects.every((e) => e.type === 'mustAttack') && plannable(l);
+    const forceLine = (l) => l.effects.length > 0 && l.effects.some((e) => e.type === 'mustAttack') && l.effects.every((e) => e.type === 'mustAttack' || (e.type === 'grantKeyword' && /「このクリーチャーは可能であれば攻撃する」を得る/.test(l.text))) && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
     const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && (noUntapLine(l) || !!specialOf(l.text) || !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text)) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l) || fxLine(l) || askLine(l) || !!specialOf(l.text))) : [];
     for (const l0 of auto) {

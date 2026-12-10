@@ -140,6 +140,7 @@
     if (!timing && info && info.type === '呪文') timing = 'spell';
     if (!timing && info && info.type === 'クロスギア' && /^これをクロスした/.test(body)) timing = 'static';
     const effects = [];
+    const at2 = new Map();
     for (const [type, re, gi] of EFFECTS) {
       const m = body.match(re);
       if (!m) continue;
@@ -152,8 +153,11 @@
       if (type === 'shieldPeek' && effects.some((e) => e.type === 'shieldToHand' || e.type === 'shieldToGrave')) continue;
       const e = { type };
       if (gi) { const v = m.slice(1).find((x) => x != null); if (v) e.n = +v; }
+      at2.set(e, m.index);
       effects.push(e);
     }
+    // 文に書かれた順に処理する（「〜を破壊する。その後、相手の手札を…捨てさせる」など）
+    effects.sort((a, b) => at2.get(a) - at2.get(b));
     if (!timing && effects.length && STATIC.test(body)) timing = 'static';
     if (!timing && !effects.length && STATIC.test(body)) timing = 'static';
     return {

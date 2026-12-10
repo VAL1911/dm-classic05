@@ -38,3 +38,19 @@ test('対象の読み取り：きっかけの「このクリーチャーを」�
   // 対象がクリーチャーのときは、これまで通りクリーチャーに絞る
   assert.strictEqual(P.parseTarget('このクリーチャーをバトルゾーンに出した時、自分の墓地からクリーチャーを1体手札に戻してもよい。').creature, true);
 });
+
+test('効果の順番：文に書かれた順に処理する（腐敗勇騎ガレック：破壊→捨てさせる、エマージェンシー・タイフーン：引く→捨てる）', () => {
+  const eff = (n) => E.classifyLine(cards.find((c) => c.name === n && !c.reprintOf).text.find((t) => !/^S・トリガー/.test(t))).effects.map((e) => e.type);
+  assert.deepStrictEqual(eff('腐敗勇騎ガレック'), ['destroy', 'randomDiscard']);
+  assert.deepStrictEqual(eff('エマージェンシー・タイフーン'), ['draw', 'selfDiscard']);
+  assert.deepStrictEqual(eff('陰謀と計略の手'), ['bounce', 'randomDiscard']);
+});
+
+test('カードの文のかぎかっこは全角（「」）にそろえる（腐敗勇騎ガレックの｢ブロッカー｣など）', () => {
+  assert.ok(!cards.some((c) => c.text.some((t) => /[｢｣]/.test(t))), '半角のかぎかっこが残っていない');
+  globalThis.window = globalThis;
+  require(path.join(__dirname, '../src/effect-parse.js'));
+  const P = globalThis.DMParse;
+  P.useRaces(cards.flatMap((c) => c.races));
+  assert.strictEqual(P.parseTarget(cards.find((c) => c.name === '腐敗勇騎ガレック').text[0]).blocker, true, '「ブロッカー」を持つクリーチャーだけが対象');
+});

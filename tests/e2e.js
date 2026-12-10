@@ -452,6 +452,9 @@ function serve() {
     while (await O2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await O2.click('.effect-panel button:has-text("この効果を使わない")'); await O2.waitForTimeout(150); }
     // 攻撃できるクリーチャー（アステリアは相手プレイヤーを攻撃できない）。前のターンにガミラタールの効果で出したものを使う
     const atkO = O2.locator('.side.me .battle-zone .bcard:not(.tapped):not(:has-text("アステリア"))').first();
+    // 山札の並びによっては、攻撃できるクリーチャーがいないことがある（その時は下の確認を省略する）
+    if (!(await O2.locator('.side.me .battle-zone .bcard:not(.tapped):not(:has-text("アステリア"))').count())) { console.log('（S・トリガーXと光封樹の確認は、相手に攻撃できるクリーチャーがいなかったので省略）'); stxReady = false; }
+    if (stxReady) {
     await atkO.click(); await O2.waitForSelector('#bmenu'); if (await O2.isVisible('#bmenu button:has-text("攻撃する"):not([disabled])')) await O2.click('#bmenu button:has-text("攻撃する")'); else await O2.keyboard.press('Escape'); await O2.waitForTimeout(150);
     await O2.locator('.side.opp .shield-zone .bcard').last().click(); await O2.waitForTimeout(200);
     if (!(await O2.isVisible('.pick-bar button.btn.primary')) || !(await O2.isEnabled('.pick-bar button.btn.primary'))) { // 出ていたクリーチャーがプレイヤーを攻撃できない（山札のシャッフルしだい）
@@ -479,6 +482,7 @@ function serve() {
     { const xg = P2.locator('.side.me .battle-zone .xgroup[title*="クイック・ディフェンス"]');
       check(await xg.locator('.bcard').count() >= 2 && !(await xg.textContent()).includes('[object'), 'クロス中のクリーチャーの横に、クロスギアのカードが表示される'); }
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'S・トリガーXの後も2人の盤面が一致');
+    }
     }
     } else console.log('（S・トリガーXの確認は、クイック・ディフェンスが最初からシールドかマナにあったので省略）');
     // ---- 誘発の主語・数え方（2回目の見直しで直した行）：単車男は自分が出ても墓地へ行かず、他のクリーチャーが出たら墓地へ。ゲット・レディは相手と同じ枚数まで引く ----
@@ -568,7 +572,8 @@ function serve() {
       // 使うカードが墓地などに行っていて取り出せないときは省略する（山札の並び次第）
       const evAt = await P3.evaluate(() => { const { state: s, me } = window.__dmState(), p = s.players[me]; const z = (n) => ['deck', 'hand', 'mana', 'shield'].some((k) => p[k].some((x) => s.nameOf(x.id).includes(n))); return z('デス・フェニックス') && z('ギランド') && z('ピッピ・クッピー'); });
       if (!evAt) console.log('（進化Vの確認は、使うカードが墓地などにあったので省略）');
-      else {
+      else try {
+      P3.setDefaultTimeout(10000);
       await fetchCard(P3, 'ピッピ・クッピー', 'battle'); await P3.waitForTimeout(500); await clearFx();
       await fetchCard(P3, 'デス・フェニックス', 'hand');
       await P3.click('.side.me .hand-zone .bcard:has-text("デス・フェニックス") >> nth=0'); await P3.waitForSelector('#bmenu');
@@ -587,7 +592,10 @@ function serve() {
       await clearFx();
       await P3.waitForTimeout(1500);
       check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '進化Vの後も2人の盤面が一致');
-      }
+      } catch (e) {
+        await P3.screenshot({ path: '/tmp/evov-fail.png' }).catch(() => {});
+        check(false, '進化V：画面の操作が止まった（' + String(e.message).split('\n')[0] + '）');
+      } finally { P3.setDefaultTimeout(30000); }
 
     }
   } catch (e) {
