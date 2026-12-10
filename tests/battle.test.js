@@ -993,15 +993,16 @@ test('天光の精霊ミハイル：他のクリーチャーは墓地に置か�
   assert.strictEqual(B.find(s, bz).zone, 'hand', '手札に戻すのは止めない');
 });
 test('太陽王ソウル・フェニックス：離れる時、進化元は別々のクリーチャーとして残る', () => {
-  const r = stRoom(['太陽王ソウル・フェニックス', '青銅の鎧', 'ボルシャック・ドラゴン', '汽車男', 'アクア・ソルジャー', 'デーモン・ハンド', 'アクア・ガード', '蛇魂王ナーガ', 'ピーカプ・リザード', '大昆虫ジェネラルマンティス']);
-  const base = r.put(r.P, 'ボルシャック・ドラゴン');
+  const r = stRoom(['太陽王ソウル・フェニックス', '青銅の鎧', 'ピッピ・クッピー', '汽車男', 'アクア・ソルジャー', 'デーモン・ハンド', 'アクア・ガード', '蛇魂王ナーガ', '緑神龍ガミラタール', '大昆虫ジェネラルマンティス']);
+  const base = r.put(r.P, 'ピッピ・クッピー'), base2 = r.put(r.P, '緑神龍ガミラタール');
   const sp = [...r.S().players[r.P].deck, ...r.S().players[r.P].hand, ...r.S().players[r.P].shield].find((x) => byId[x.id].name === '太陽王ソウル・フェニックス');
   r.add(r.P, 'move', { k: sp.k, to: 'hand' });
-  let s = r.add(r.P, 'evolve', { k: sp.k, onto: base });
-  assert.strictEqual(B.find(s, sp.k).card.under.length, 1);
+  let s = r.add(r.P, 'evolve', { k: sp.k, onto: base, onto2: base2 });
+  assert.strictEqual(B.find(s, sp.k).card.under.length, 2);
   s = r.add(r.O, 'move', { k: sp.k, to: 'grave', as: 'destroy' });
   assert.strictEqual(B.find(s, sp.k).zone, 'grave');
   assert.strictEqual(B.find(s, base).zone, 'battle', '進化元はバトルゾーンに残る');
+  assert.strictEqual(B.find(s, base2).zone, 'battle', '2体目の進化元もバトルゾーンに残る');
 });
 
 test('ブルー・メルキス：ブレイクしたシールドのS・トリガー呪文は攻撃した側が唱えて墓地へ、ほかは手札へ', () => {
@@ -1568,4 +1569,29 @@ test('進化：進化元の種族を確かめる（ヴァルカイザーはヒ�
   r.add(r.P, 'move', { k: vk.k, to: 'hand' });
   const s2 = r.add(r.P, 'evolve', { k: vk.k, onto: bv });
   assert.ok(s2.players[r.P].hand.some((x) => x.k === vk.k), '盤面の操作でも、進化元の種族が違えば進化できない');
+});
+
+test('進化V：デス・フェニックスはドラゴン・ゾンビ1体とファイアー・バード1体を重ねた上に置く', () => {
+  const r = stRoom(['暗黒王デス・フェニックス', '黒神龍ギランド', 'ピッピ・クッピー', 'ポッポ・チャッピー', '喧嘩屋タイラー', '青銅の鎧', '汽車男', 'アクア・ガード', 'デーモン・ハンド', 'フェアリー・ライフ']);
+  const id = byName('暗黒王デス・フェニックス').id, c = (k) => r.card(k);
+  const pi = r.put(r.P, 'ピッピ・クッピー'), po = r.put(r.P, 'ポッポ・チャッピー'), ty = r.put(r.P, '喧嘩屋タイラー');
+  assert.ok(!SR.evoOk(r.S(), id, c(pi), r.P), 'ドラゴン・ゾンビがいないので、ファイアー・バードを選べない');
+  assert.ok(!SR.evoOk(r.S(), id, c(ty), r.P), 'どちらの種族でもないクリーチャーは選べない');
+  const gi = r.put(r.P, '黒神龍ギランド');
+  assert.ok(SR.isEvoV(r.S(), id));
+  assert.ok(SR.evoOk(r.S(), id, c(pi), r.P) && SR.evoOk(r.S(), id, c(gi), r.P), 'そろえば、どちらからでも1体目に選べる');
+  assert.ok(SR.evoOk(r.S(), id, c(gi), r.P, c(pi)) && SR.evoOk(r.S(), id, c(pi), r.P, c(gi)), '順番はどちらでもよい');
+  assert.ok(!SR.evoOk(r.S(), id, c(pi), r.P, c(po)), 'ファイアー・バード2体では進化できない');
+  const df = [...r.S().players[r.P].hand, ...r.S().players[r.P].deck].find((x) => byId[x.id].name === '暗黒王デス・フェニックス');
+  r.add(r.P, 'move', { k: df.k, to: 'hand' });
+  let s = r.add(r.P, 'evolve', { k: df.k, onto: gi });
+  assert.ok(s.players[r.P].hand.some((x) => x.k === df.k), '1体だけでは進化できない');
+  s = r.add(r.P, 'evolve', { k: df.k, onto: pi, onto2: po });
+  assert.ok(s.players[r.P].hand.some((x) => x.k === df.k), '種族が合わない2体では進化できない');
+  s = r.add(r.P, 'evolve', { k: df.k, onto: gi, onto2: pi });
+  const top = s.players[r.P].battle.find((x) => x.k === df.k);
+  assert.ok(top, '進化できた');
+  assert.deepEqual(top.under.map((x) => x.k).sort(), [gi, pi].sort(), '2体とも下に重なる');
+  assert.ok(!s.players[r.P].battle.some((x) => x.k === gi || x.k === pi), '進化元はバトルゾーンに残らない');
+  assert.equal(s.players[r.P].battle.length, 3, 'デス・フェニックス・ポッポ・チャッピー・タイラー');
 });

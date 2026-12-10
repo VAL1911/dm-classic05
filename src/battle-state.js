@@ -854,7 +854,7 @@
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
-    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid), evoOk: (s, evoId, c, uid) => evoOk(s, evoId, c, uid), stepOf: (s, uid) => stepOf(s, uid), offerIntact: (s, o) => offerIntact(s, o),
+    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid), evoOk: (s, evoId, c, uid, c2) => evoOk(s, evoId, c, uid, c2), isEvoV: (s, evoId) => isEvoV(s, evoId), stepOf: (s, uid) => stepOf(s, uid), offerIntact: (s, o) => offerIntact(s, o),
     /** attacker がプレイヤー target を攻撃できないようにする効果（調和と繁栄の罠）。あれば理由の文 */
     protectedFrom: (s, attacker, target) => {
       const ai = s.infoOf(attacker.id);
@@ -1351,26 +1351,56 @@
    * 進化元に指定できるか（S・トリガーで出す進化クリーチャー用）。「進化−自分の○○1体の上に置く」の○○（種族）を見る。
    * サバイバーはシータ・トゥレイトがいれば自分のクリーチャーすべて
    */
-  function evoOk(s, evoId, t, uid) {
-    const info = s.infoOf(evoId), ti = t && s.infoOf(t.id);
-    if (!info || !ti || !ti.type.includes('クリーチャー')) return false;
+  /**
+   * 進化元の条件。null：条件なし。[[A, B]]：A か B 1体。進化V は [[A], [B]]（A 1体と B 1体を重ねる）
+   * 「進化−自分の〇〇1体の上に置く」「進化：〇〇・クリーチャー1体の上に置く」「進化：自分のAまたはB1体の上に置く」
+   * 「進化V−自分のA1体とB1体を重ねた上に置く」
+   */
+  function evoSlots(info) {
+    const words = (x) => x.split('または').map((w) => w.replace(/・?クリーチャー$/, ''));
+    for (const line of info.text) {
+      const v = line.match(/^進化V\s*[−\-ー：:]\s*(?:自分の)?(.+?)1体と(.+?)1体を重ねた上に置く/);
+      if (v) return [words(v[1]), words(v[2])];
+      const m = line.match(/^進化\s*[−\-ー：:]\s*(?:自分の)?(.+?)1体の上に置く/);
+      if (m) return [words(m[1])];
+    }
+    return null;
+  }
+  /** 進化元の条件の1つ（want）に、クリーチャー t が合うか */
+  function evoSlotOk(s, want, t, uid) {
+    const ti = s.infoOf(t.id);
     // 式神イノセント：MM−どんな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい
     if (has(ti, /^MM\s*[−\-ー]\s*どんな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい/) && prefixActive(s, 'MM', uid)) return true;
-    // 「進化−自分の〇〇1体の上に置く」「進化：〇〇・クリーチャー1体の上に置く」「進化：自分のAまたはB1体の上に置く」（進化Vは別の処理）
-    const m = info.text.map((x) => x.match(/^進化\s*[−\-ー：:]\s*(?:自分の)?(.+?)1体の上に置く/)).find(Boolean);
-    if (!m) return true;
-    const want = m[1].split('または').map((w) => w.replace(/・?クリーチャー$/, ''));
     if (want.includes('サバイバー') && (isSurvivor(ti) || battleCards(s, uid).some((o) => has(s.infoOf(o.id), /^自分のクリーチャーはすべて、種族にサバイバーを追加する/)))) return true;
     return want.some((w) => ti.races.some((r) => r.includes(w)));
   }
+  /**
+   * 進化クリーチャー evoId を t の上に置けるか。
+   * 進化V は t2 も渡すと2体そろっているかを確かめる。t2 を渡さないときは「t を1体目にして、もう1体がいるか」
+   */
+  function evoOk(s, evoId, t, uid, t2) {
+    const info = s.infoOf(evoId), ti = t && s.infoOf(t.id);
+    if (!info || !ti || !ti.type.includes('クリーチャー')) return false;
+    const slots = evoSlots(info);
+    if (!slots) return true;
+    if (slots.length === 1) return evoSlotOk(s, slots[0], t, uid);
+    const [A, B] = slots;
+    const pair = (x, y) => (evoSlotOk(s, A, x, uid) && evoSlotOk(s, B, y, uid)) || (evoSlotOk(s, B, x, uid) && evoSlotOk(s, A, y, uid));
+    if (t2) { const i2 = s.infoOf(t2.id); return t2.k !== t.k && !!i2 && i2.type.includes('クリーチャー') && pair(t, t2); }
+    return s.players[uid].battle.some((o) => o.k !== t.k && s.infoOf(o.id) && s.infoOf(o.id).type.includes('クリーチャー') && pair(t, o));
+  }
+  /** 進化Vか（進化元を2体選ぶ） */
+  function isEvoV(s, evoId) { const info = s.infoOf(evoId); return !!info && (evoSlots(info) || []).length === 2; }
   /**
    * 進化クリーチャー x を、バトルゾーンのクリーチャー t の上に重ねる。
    * t が変身中（アカシック・サード）なら、進化クリーチャーもターンの終わりまで変身先のまま（公式Q&A：進化しても効果を引き継ぐ）。
    * ターンの終わりに進化クリーチャーに戻る
    */
-  function putEvolution(s, uid, x, t, aid) {
-    x.under = [fresh(t.card), ...t.card.under.map(fresh)];
-    x.gears = t.card.gears; x.tapped = t.card.tapped || entersTapped(s, x.id, uid); x.entered = s.turn; x.evo = true;
+  function putEvolution(s, uid, x, t, aid, t2) {
+    x.under = [fresh(t.card), ...t.card.under.map(fresh), ...(t2 ? [fresh(t2.card), ...t2.card.under.map(fresh)] : [])];
+    x.gears = t2 ? [...(t.card.gears || []), ...(t2.card.gears || [])] : t.card.gears;
+    // 進化V：2体目は進化クリーチャーの下へ（バトルゾーンから取り除く）
+    if (t2) { const f2 = find(s, t2.card.k); if (f2) f2.list.splice(f2.idx, 1); } x.tapped = t.card.tapped || entersTapped(s, x.id, uid); x.entered = s.turn; x.evo = true;
     if (t.card.orig) {
       x.orig = x.id; x.id = t.card.id; x.asTurn = t.card.asTurn; x.asAid = null;
       s.log.push({ by: uid, text: `（変身中の「${s.nameOf(t.card.id)}」から進化したので、ターンの終わりまで「${s.nameOf(t.card.id)}」のまま）` });
@@ -1378,7 +1408,7 @@
     (s.summonThisTurn ||= {})[uid] = true;
     // シャムシャム・カブキリ：他のクリーチャーが進化した時、このクリーチャーを破壊する
     for (const u of s.order) for (const b of s.players[u].battle.slice()) {
-      if (b.k === x.k || b.k === t.card.k || !has(s.infoOf(b.id), /^他のクリーチャーが進化した時、このクリーチャーを破壊する/)) continue;
+      if (b.k === x.k || b.k === t.card.k || (t2 && b.k === t2.card.k) || !has(s.infoOf(b.id), /^他のクリーチャーが進化した時、このクリーチャーを破壊する/)) continue;
       const d = find(s, b.k); if (d) { const note = sendToGrave(s, d, true, aid); s.log.push({ by: u, text: `「${s.nameOf(b.id)}」は他のクリーチャーが進化したので破壊${note}` }); }
     }
     const tt = find(s, t.card.k);
@@ -2252,13 +2282,15 @@
         if (f.zone !== 'hand' || f.p !== a.by) return false;
         const t = find(s, a.onto);
         if (!t || t.zone !== 'battle' || t.parent || t.p !== a.by) return warn('進化元のクリーチャーが見つかりません');
-        if (!evoOk(s, c.id, t.card, a.by)) return warn(`「${name(t.card.id)}」からは進化できません（進化元の種族が違います）`);
+        const t2 = isEvoV(s, c.id) ? find(s, a.onto2) : null;
+        if (isEvoV(s, c.id) && (!t2 || t2.zone !== 'battle' || t2.parent || t2.p !== a.by || t2.card.k === t.card.k)) return warn('進化Vは進化元を2体選んでください');
+        if (!evoOk(s, c.id, t.card, a.by, t2 && t2.card)) return warn(t2 ? `「${name(t.card.id)}」と「${name(t2.card.id)}」からは進化できません（進化元の種族が違います）` : `「${name(t.card.id)}」からは進化できません（進化元の種族が違います）`);
         { const why = mainPlay(s, a); if (why) return warn(why); }
         const paid = [];
         if (Array.isArray(a.pay)) for (const mk of a.pay) { const m = p.mana.find((y) => y.k === mk && !y.tapped); if (m) { m.tapped = true; paid.push(m); } }
         f.list.splice(f.idx, 1);
-        const tn = name(t.card.id);
-        putEvolution(s, a.by, fresh(c), t, a.id);
+        const tn = name(t.card.id) + (t2 ? `」と「${name(t2.card.id)}` : '');
+        putEvolution(s, a.by, fresh(c), t, a.id, t2);
         log(`${p.name} が${cn}を「${tn}」から進化${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: '進化', trig: `「${tn}」から進化` } }); return true;
       }
       case 'peelTop': {

@@ -4311,7 +4311,13 @@
         if (attackHasFx(p.k, target)) a.hold = true; // 攻撃する時の効果を、ブロックの前に処理する
         attackCost(p.k).then((ok) => { if (ok) send(a); });
       }
-    else if (p.kind === 'evolve') payThen(p.k, '進化させる', (pay) => send(withPay({ t: 'evolve', k: p.k, onto: target, main: true }, pay)));
+    else if (p.kind === 'evolve') {
+      const f = DMBattle.find(bt.state, p.k);
+      // 進化V：1体目を選んだら、もう1体を選ぶ
+      if (f && R.isEvoV(bt.state, f.card.id) && !p.first) { bt.pick = { ...p, first: target }; render(); return; }
+      const a = p.first ? { t: 'evolve', k: p.k, onto: p.first, onto2: target, main: true } : { t: 'evolve', k: p.k, onto: target, main: true };
+      payThen(p.k, '進化させる', (pay) => send(withPay(a, pay)));
+    }
     else if (p.kind === 'cross') {
       const tf = DMBattle.find(bt.state, target);
       // ボルベルグ・クロス・ドラゴン：自分のクロスギアを、コストを支払わずにこのクリーチャーにクロスしてもよい
@@ -4421,7 +4427,11 @@
         if (forced.length) return forced.includes(c.k); // 攻撃しなければならないクリーチャーがいる
         return R.canAttackCreature(s, a.card, c);
       }
-      if (pick.kind === 'evolve') { const f = DMBattle.find(s, pick.k); return mine && c.k !== pick.k && card(c.id).type !== 'クロスギア' && !!f && R.evoOk(s, f.card.id, c, me); }
+      if (pick.kind === 'evolve') {
+        const f = DMBattle.find(s, pick.k), first = pick.first && DMBattle.find(s, pick.first);
+        if (!mine || c.k === pick.k || card(c.id).type === 'クロスギア' || !f) return false;
+        return first ? c.k !== pick.first && R.evoOk(s, f.card.id, first.card, me, c) : R.evoOk(s, f.card.id, c, me);
+      }
       if (pick.kind === 'cross') return mine && c.k !== pick.k && card(c.id).type !== 'クロスギア';
       return false;
     };
@@ -4835,7 +4845,7 @@
           : ai && ai.canPlayer
           ? (ai.need ? `攻撃先を選んでください：ブレイクするシールドを${ai.need}枚選ぶ（${ai.breakers >= 2 ? ['', '', 'W・ブレイカー', 'T・ブレイカー'][ai.breakers] || ai.breakers + '枚ブレイク' : '1枚ブレイク'}）か、相手のタップされているクリーチャーを押す` : '相手のシールドはありません：ダイレクトアタックするか、相手のタップされているクリーチャーを押す')
           : ai && ai.protect ? `${ai.protect}：相手のタップされているクリーチャーを押してください` : 'このクリーチャーはプレイヤーを攻撃できません：相手のタップされているクリーチャーを押してください')
-        : { evolve: '進化元にするクリーチャーを選んでください', cross: 'クロスするクリーチャーを選んでください' }[bt.pick.kind]),
+        : { evolve: bt.pick.first ? `進化元の2体目を選んでください（1体目：「${(DMBattle.find(bt.state, bt.pick.first) || {}).card ? card(DMBattle.find(bt.state, bt.pick.first).card.id).name : ''}」）` : DMBattle.find(bt.state, bt.pick.k) && R.isEvoV(bt.state, DMBattle.find(bt.state, bt.pick.k).card.id) ? '進化元の1体目を選んでください（進化V：2体を重ねる）' : '進化元にするクリーチャーを選んでください', cross: 'クロスするクリーチャーを選んでください' }[bt.pick.kind]),
       h('div.row', { style: 'gap:8px' },
         ai && ai.canPlayer ? h('button.btn.primary', { disabled: ai.need > 0 && bt.pick.shields.length !== ai.need, onclick: () => pickTarget('player') },
           ai.need ? `シールドを攻撃（${bt.pick.shields.length}/${ai.need}枚）` : 'ダイレクトアタック') : null,

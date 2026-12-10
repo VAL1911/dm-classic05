@@ -483,7 +483,7 @@ function serve() {
     } else console.log('（S・トリガーXの確認は、クイック・ディフェンスが最初からシールドかマナにあったので省略）');
     // ---- 誘発の主語・数え方（2回目の見直しで直した行）：単車男は自分が出ても墓地へ行かず、他のクリーチャーが出たら墓地へ。ゲット・レディは相手と同じ枚数まで引く ----
     {
-      const SM_DECK = { 'DM-08-032': 4, 'DM-14-026': 4, 'DM-01-116': 4, 'DM-01-060': 4, 'DM-04-034': 4, 'DM-01-094': 4, 'DM-09-022': 4, 'DM-11-048': 4, 'DM-02-060': 4, 'DM-13-037': 2, 'DM-10-047': 2 };
+      const SM_DECK = { 'DM-08-032': 4, 'DM-14-026': 4, 'DM-01-116': 1, 'DM-12-004': 1, 'DM-08-050': 1, 'DM-04-055': 1, 'DM-01-060': 4, 'DM-04-034': 4, 'DM-01-094': 4, 'DM-09-022': 4, 'DM-11-048': 4, 'DM-02-060': 4, 'DM-13-037': 2, 'DM-10-047': 2 };
       for (const pg of [A, B]) {
         await pg.evaluate((cards) => { const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1')); d.decks.push({ id: 'sm-test', name: '主語テスト', cards, createdAt: 0, updatedAt: 0 }); localStorage.setItem('dm-pack-sim/v1', JSON.stringify(d)); }, SM_DECK);
         await pg.goto(base + '?net=local'); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('button:has-text("部屋を作る")');
@@ -562,6 +562,27 @@ function serve() {
       const mode3 = await P3.evaluate(() => [localStorage.getItem('dm-auto-effects'), localStorage.getItem('dm-auto-immediate')].join(','));
       check(offOk && mode2 === 'on,off' && mode3 === 'on,on', `効果の処理：案内だけ／毎回確認／自動を、対戦中に手動操作の欄から切り替えられる（${mode2} → ${mode3}）`);
       await P3.click('button:has-text("すべて閉じる")').catch(() => {});
+      // ---- 進化V：デス・フェニックスはドラゴン・ゾンビとファイアー・バードの2体を選んで重ねる ----
+      const clearFx = async () => { while (await P3.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P3.click('.effect-panel button:has-text("この効果を使わない")'); await P3.waitForTimeout(250); } };
+      await clearFx();
+      await fetchCard(P3, 'ピッピ・クッピー', 'battle'); await P3.waitForTimeout(500); await clearFx();
+      await fetchCard(P3, 'デス・フェニックス', 'hand');
+      await P3.click('.side.me .hand-zone .bcard:has-text("デス・フェニックス") >> nth=0'); await P3.waitForSelector('#bmenu');
+      const evoOff = !(await P3.isEnabled('#bmenu button:has-text("進化する")'));
+      await P3.keyboard.press('Escape'); await P3.click('body', { position: { x: 5, y: 5 } }).catch(() => {}); await P3.waitForTimeout(200);
+      await fetchCard(P3, '黒神龍ギランド', 'battle'); await P3.waitForTimeout(500); await clearFx();
+      await menu(P3, '.side.me .hand-zone .bcard:has-text("デス・フェニックス") >> nth=0', '進化する');
+      const bar1 = await P3.textContent('.pick-bar');
+      await P3.click('.side.me .battle-zone .bcard:has-text("ギランド") >> nth=0'); await P3.waitForTimeout(200);
+      const bar2 = await P3.textContent('.pick-bar');
+      await P3.click('.side.me .battle-zone .bcard:has-text("ピッピ・クッピー") >> nth=0'); await P3.waitForTimeout(400);
+      if (await P3.isVisible('#modal button:has-text("コストを支払わずに")')) await P3.click('#modal button:has-text("コストを支払わずに")');
+      await P3.waitForTimeout(800);
+      const dfUnder = await P3.evaluate(() => { const { state: s, me } = window.__dmState(); const d = s.players[me].battle.find((x) => s.nameOf(x.id).includes('デス・フェニックス')); return d ? d.under.map((x) => s.nameOf(x.id)).sort().join('、') : ''; });
+      check(evoOff && bar1.includes('1体目') && bar2.includes('2体目') && dfUnder.includes('ギランド') && dfUnder.includes('ピッピ・クッピー'), `進化V：2体そろうまで進化できず、2体を選ぶとデス・フェニックスの下に重なる（${evoOff}／${dfUnder}）`);
+      await clearFx();
+      await P3.waitForTimeout(1500);
+      check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '進化Vの後も2人の盤面が一致');
 
     }
   } catch (e) {
