@@ -5618,7 +5618,12 @@ body.duel .app > p.note{display:none}
       const blocker = pd.blocker ? DMBattle.find(s, pd.blocker) : null;
       const foe = blocker || tgt;
       if (me !== pd.by) body = h('div.note', null, `${ap.name} が${foe ? 'バトル' : 'ブレイク'}を処理しています…`);
-      else if (autoBattle(s, pd)) body = h('div.note', null, foe ? 'バトルの結果を処理しています…' : 'ダイレクトアタック！');
+      else if (autoBattle(s, pd)) {
+        body = h('div.note', null, foe ? 'バトルの結果を処理しています…' : 'ダイレクトアタック！');
+        // 自動で確定するバトルが、効果の処理などで止まったままにならないよう、ここでも確かめる（止まって見えたら押せる）
+        setTimeout(maybeAutoResolve, 300);
+        if (foe) body = [body, h('button.btn.mini-btn', { style: 'margin-top:6px', onclick: () => { bt.autoResolved = null; maybeAutoResolve(); }, title: '効果の処理などで止まって見える時に、バトルの結果をもう一度確定します' }, '進まない時：バトルを確定する')];
+      }
       else if (foe) {
         // バトル：パワーを比べる（数値は効果に合わせて直せる）
         const d = bt.battleDraft && bt.battleDraft.key === pd.k + '/' + foe.card.k ? bt.battleDraft
@@ -7895,7 +7900,7 @@ body.duel .app > p.note{display:none}
         if (item.step < effs.length) { render(); return; } // 次の効果は「実行」を押して進める
       }
       finishItem(item);
-    } finally { bt.effBusy = false; render(); }
+    } finally { bt.effBusy = false; render(); setTimeout(() => { maybeAttackGo(); maybeAutoResolve(); }, 0); }
   }
   /** 選ぶもののない効果か（「〜てもよい」でなく、手順がすべて選ぶものなしで実行できる） */
   function isImmediate(item) {
@@ -7935,7 +7940,8 @@ body.duel .app > p.note{display:none}
     } finally { bt.immediateBusy = false; }
     setTimeout(runImmediate, 50);
   }
-  function finishItem(item) { bt.effQueue = bt.effQueue.filter((x) => x !== item); setTimeout(maybeAttackGo, 0); }
+  // 効果の処理が終わったら、止めていた攻撃・バトルの確定・置き換えの確認を進める（盤面の更新を待たない。マインド・キャプチャーで止まっていた）
+  function finishItem(item) { bt.effQueue = bt.effQueue.filter((x) => x !== item); setTimeout(() => { maybeAttackGo(); maybeAutoResolve(); maybeOffer(); }, 0); }
 
   /** サイレントスキル：ターン開始時、タップされたままのSS持ちクリーチャーごとに「使う／アンタップ」を選ぶ */
   function silentSkillPanel() {
