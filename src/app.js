@@ -1361,6 +1361,29 @@
       setTimeout(() => ov.remove(), 520);
     }, 2300);
   }
+  /** 不具合報告用のログ：操作の記録（盤面を最初から再生できる）と、その時の画面の状態・設定・版を JSON で書き出す */
+  function exportBugLog() {
+    const s = bt.state, me = bt.net && bt.net.uid;
+    const meta = document.querySelector('meta[name="dm-build"]');
+    const brief = (x) => { try { return JSON.parse(JSON.stringify(x)); } catch (e) { return String(x); } };
+    const data = {
+      kind: 'dm-classic05-bug-log', v: 1, exportedAt: new Date().toISOString(), build: meta ? meta.content : null, userAgent: navigator.userAgent,
+      room: bt.room ? { code: bt.room.code, meta: bt.room.meta } : null, me, players: brief(bt.players),
+      actions: brief(bt.actions || []),
+      client: {
+        effQueue: (bt.effQueue || []).map((x) => ({ cardId: x.cardId, name: (card(x.cardId) || {}).name, timing: x.timing, line: x.line && (x.line.orig || x.line.text), step: x.step, k: x.k })),
+        effBusy: !!bt.effBusy, hints: (bt.hints || []).map((x) => ({ cardId: x.cardId, timing: x.timing, lines: x.lines })),
+        pick: brief(bt.pick), modal: bt.modal ? { kind: bt.modal.kind } : null, modalOpen: $('#modal').classList.contains('on'), modalText: $('#modal').classList.contains('on') ? $('#modal').textContent.slice(0, 500) : null,
+        attackFx: brief(bt.attackFx), autoResolved: bt.autoResolved || null, locked: effLock(),
+        settings: { effMode: effMode(), manual: manualOn(), endTurnConfirm: localStorage.getItem('dm-endturn-confirm') },
+      },
+      state: s ? { turn: s.turn, active: s.active, step: brief(s.step), pending: brief(s.pending), asks: brief(s.asks), offers: brief(s.offers), busy: s.busy || null, winner: s.winner || null, digest: DMBattle.digest(s), log: s.log.slice(-60).map((l) => l.text) } : null,
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+    const a = h('a', { href: url, download: `dm-bug-log_${bt.room ? bt.room.code : 'room'}_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json` });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast('不具合報告用のログを書き出しました（ダウンロードしたファイルを送ってください）');
+  }
   /** 相手のターン中に自分の効果を処理しているかを盤面に記録する（相手の画面で操作を止めるため） */
   function syncBusy() {
     const s = bt.state;
@@ -1372,7 +1395,7 @@
   function openMenu(e, title, items) {
     e.stopPropagation();
     // 効果の処理中は、見るだけの項目のほかはグレーアウト（効果の対象がなくなるのを防ぐ。「手動で処理する」「この効果を使わない」で抜けられる）
-    if (effLock() && !$('#modal').classList.contains('on')) items = items.map((it) => (Array.isArray(it) && !/^(?:詳細|見る|.*を見る)/.test(it[0]) ? [it[0], it[1], true] : it));
+    if (effLock() && !$('#modal').classList.contains('on')) items = items.map((it) => (Array.isArray(it) && !/^(?:詳細|見る|.*を見る|招待URL|不具合報告用のログ|退出)/.test(it[0]) ? [it[0], it[1], true] : it));
     // 手動操作がオフで消えた項目のあとに残る区切り線を整理し、何も残らなければメニューを出さない
     items = items.filter(Boolean).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
     if (!items.some((it) => it !== '-')) { if (!manualOn() && !title) toast('手動モードがオフです（「ターン終了」の下の「手動操作」で切り替えられます）'); return; }
@@ -4790,6 +4813,7 @@
       [`${localStorage.getItem('dm-endturn-confirm') === 'off' ? '☐' : '☑'} ターン終了の前に確認する（攻撃できるクリーチャー）`, () => { localStorage.setItem('dm-endturn-confirm', localStorage.getItem('dm-endturn-confirm') === 'off' ? 'on' : 'off'); }],
       [memberText(s), () => {}, true],
       [`同期チェック：${DMBattle.digest(s)}`, () => {}, true],
+      ['不具合報告用のログを書き出す', exportBugLog],
       '-',
       seated && started ? ['投了', async () => { if (await askConfirm('投了します。', '投了する')) send({ t: 'surrender' }); }, !!s.winner] : null,
       ['退出', leaveRoom],

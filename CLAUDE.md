@@ -23,6 +23,7 @@ GitHub Pages で公開（リポジトリ val1911/dm-classic05）。対戦相手�
 - `src/app.css`、`src/index.template.html` → `tools/build-html.js` で **`dist/index.html` と `index.html` に1ファイルへまとめる**。
 - `data/cards.json`：カードのデータ（能力の文の行 `text`、ルビ）。キーワード能力のフラグはなく、能力の文の行から読み取る。
 - `data/effects.json`：効果のデータ（カードの文を読み取った結果。`tools/build-effects.js` で作る）。形は `docs/effect-data.md`。VRChat 版でも使う。
+- 不具合報告用のログ：対戦の ☰ メニュー「不具合報告用のログを書き出す」で JSON を書き出せる。`node tools/replay-log.js ログ.json [何手目まで]` で盤面を最初から再生して様子を出す（`build` は index.html の `dm-build` の値）。
 - `docs/automation-status.md`：効果の自動処理の状況（`node tools/automation-audit.js` で作り直す）。
 - キーワード能力の区分は dmwiki も参照する：https://dmwiki.net/%E3%82%AD%E3%83%BC%E3%83%AF%E3%83%BC%E3%83%89%E8%83%BD%E5%8A%9B
 

@@ -265,6 +265,14 @@ function serve() {
     check(await P.isVisible('#tip.on'), '対戦中も手札にマウスを乗せると効果の吹き出しが出る');
     if (process.env.SHOT) await P.screenshot({ path: process.env.SHOT });
     await P.mouse.move(1, 1);
+    // 不具合報告用のログを書き出す：ダウンロードされ、記録から同じ盤面を再生できる
+    await O.click('.log-head button:has-text("メニュー")');
+    const [dl] = await Promise.all([O.waitForEvent('download', { timeout: 5000 }).catch(() => null), O.click('#bmenu button:has-text("不具合報告用のログを書き出す")')]);
+    let logOk = false;
+    if (dl) { const fp = await dl.path(); const j = JSON.parse(require('fs').readFileSync(fp, 'utf8')); const { execFileSync } = require('child_process'); const fs2tmp = '/tmp/dm-bug-log-e2e.json'; require('fs').writeFileSync(fs2tmp, JSON.stringify(j));
+      const out = execFileSync('node', [require('path').join(__dirname, '../tools/replay-log.js'), fs2tmp]).toString();
+      const m = out.match(/同期チェック (\S+)（書き出し時 (\S+)）/); logOk = j.kind === 'dm-classic05-bug-log' && j.actions.length > 5 && !!j.build && !!m && m[1] === m[2]; }
+    check(logOk, '不具合報告用のログを書き出せ、記録から同じ盤面を再生できる');
     await O.click('.log-head button:has-text("メニュー")'); await O.click('#bmenu button:has-text("投了")'); await O.click('#modal button:has-text("投了する")'); await P.waitForTimeout(250);
     check(await P.isVisible('.result-panel'), '投了で結果が出る');
     await P.hover('.side.opp .hand-zone .bcard >> nth=0'); await P.waitForTimeout(150);
