@@ -475,7 +475,7 @@ function serve() {
     } else console.log('（S・トリガーXの確認は、クイック・ディフェンスが最初からシールドかマナにあったので省略）');
     // ---- 誘発の主語・数え方（2回目の見直しで直した行）：単車男は自分が出ても墓地へ行かず、他のクリーチャーが出たら墓地へ。ゲット・レディは相手と同じ枚数まで引く ----
     {
-      const SM_DECK = { 'DM-08-032': 4, 'DM-14-026': 4, 'DM-01-116': 4, 'DM-01-060': 4, 'DM-04-034': 4, 'DM-01-094': 4, 'DM-09-022': 4, 'DM-11-048': 4, 'DM-04-033': 4, 'DM-13-037': 2, 'DM-10-047': 2 };
+      const SM_DECK = { 'DM-08-032': 4, 'DM-14-026': 4, 'DM-01-116': 4, 'DM-01-060': 4, 'DM-04-034': 4, 'DM-01-094': 4, 'DM-09-022': 4, 'DM-11-048': 4, 'DM-02-060': 4, 'DM-13-037': 2, 'DM-10-047': 2 };
       for (const pg of [A, B]) {
         await pg.evaluate((cards) => { const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1')); d.decks.push({ id: 'sm-test', name: '主語テスト', cards, createdAt: 0, updatedAt: 0 }); localStorage.setItem('dm-pack-sim/v1', JSON.stringify(d)); }, SM_DECK);
         await pg.goto(base + '?net=local'); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('button:has-text("部屋を作る")');
@@ -529,6 +529,17 @@ function serve() {
       await P3.waitForTimeout(1200); if (process.env.SHOT) await P3.screenshot({ path: process.env.SHOT });
       await P3.waitForTimeout(2800);
       check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'クイーン・メイデンの後も2人の盤面が一致');
+      // ---- レインボー・ストーン：山札の一覧から1枚選んでマナゾーンへ（バトルゾーンのカードを選ばせない） ----
+      while (await P3.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P3.click('.effect-panel button:has-text("この効果を使わない")'); await P3.waitForTimeout(250); }
+      await fetchCard(P3, 'レインボー・ストーン', 'hand');
+      const mana0 = await P3.evaluate(() => { const { state: s, me } = window.__dmState(); return s.players[me].mana.length; });
+      await P3.click('.side.me .hand-zone .bcard:has-text("レインボー・ストーン") >> nth=0'); await P3.waitForSelector('#bmenu');
+      await P3.click('#bmenu button:has-text("呪文を唱える")'); await P3.click('#modal button:has-text("コストを支払わずに")'); await P3.waitForTimeout(800);
+      if (!(await P3.isVisible('#modal.on .pay-item'))) { if (await P3.isVisible('.effect-panel button:has-text("実行")')) await P3.click('.effect-panel button:has-text("実行")'); await P3.waitForTimeout(500); }
+      const pickTxt = await P3.isVisible('#modal.on') ? await P3.textContent('#modal') : '';
+      await P3.click('#modal .pay-item >> nth=0'); await P3.click('#modal button:has-text("決定")'); await P3.waitForTimeout(900);
+      const mana1 = await P3.evaluate(() => { const { state: s, me } = window.__dmState(); return s.players[me].mana.length; });
+      check(pickTxt.includes('山札から') && mana1 === mana0 + 1, `レインボー・ストーン：山札の一覧から選んだカードがマナゾーンに置かれる（マナ ${mana0} → ${mana1}）`);
       // 効果の処理を「案内だけ」にすると効果は案内だけになる。手動操作の欄の「効果の処理」でいつでも切り替えられる
       if (!(await P3.isVisible('.eff-mode'))) await P3.click('button.manual-toggle');
       await P3.click('.eff-mode button:has-text("案内だけ")'); await P3.waitForTimeout(200);

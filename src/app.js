@@ -1372,7 +1372,7 @@
   function openMenu(e, title, items) {
     e.stopPropagation();
     // 効果の処理中は、見るだけの項目のほかはグレーアウト（効果の対象がなくなるのを防ぐ。「手動で処理する」「この効果を使わない」で抜けられる）
-    if (effLock()) items = items.map((it) => (Array.isArray(it) && !/^(?:詳細|見る|.*を見る)/.test(it[0]) ? [it[0], it[1], true] : it));
+    if (effLock() && !$('#modal').classList.contains('on')) items = items.map((it) => (Array.isArray(it) && !/^(?:詳細|見る|.*を見る)/.test(it[0]) ? [it[0], it[1], true] : it));
     // 手動操作がオフで消えた項目のあとに残る区切り線を整理し、何も残らなければメニューを出さない
     items = items.filter(Boolean).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
     if (!items.some((it) => it !== '-')) { if (!manualOn() && !title) toast('手動モードがオフです（「ターン終了」の下の「手動操作」で切り替えられます）'); return; }
@@ -3768,6 +3768,26 @@
       case 'oppDiscardAll': return { desc: '相手の手札をすべて捨てさせる', run: async () => { send({ t: 'discardAll', target: opp }); return true; } };
       case 'peekDiscard': return { desc: '相手の手札を見て選ぶ（一覧から「捨てさせる」）', run: async () => { send({ t: 'peekHand', target: opp }); bt.modal = { kind: 'oppHand', uid: opp }; render(); return true; } };
       case 'search': if (R.playLock(s, { type: '', civ: [], text: [] }, me, 'look')) return { desc: R.playLock(s, { type: '', civ: [], text: [] }, me, 'look'), run: async () => { toast(R.playLock(bt.state, { type: '', civ: [], text: [] }, me, 'look')); return true; } };
+        { // 「自分の山札を見る。その中から〇〇を1枚選び、手札に加える（マナゾーンに置く）」：山札の一覧から選んで、そのまま行き先へ動かす
+          const sm = text.match(/その中から(.+?)を([0-9]+)(?:枚|体)(?:まで)?(?:選|表向き)/);
+          const dest = /手札に加え/.test(text) ? ['hand', '手札に加える'] : /マナゾーンに置/.test(text) ? ['mana', 'マナゾーンに置く'] : null;
+          if (sm && dest && !/相手の山札|自分または相手/.test(text) && !/から進化する/.test(sm[1])) {
+            const n = +sm[2], what = sm[1], may = /てもよい|てよい/.test(text), show = /相手に見せ|表向き/.test(text);
+            const ftg = parseTarget(what + 'を' + n + '枚');
+            const nameM = what.match(/《(.+?)》/);
+            const ok = (c) => { const x = card(c.id); return (!nameM || x.name === nameM[1]) && (!/多色/.test(what) || x.civ.length > 1) && (!/クロスギア/.test(what) || x.type === 'クロスギア') && (!/クリーチャー/.test(what) || x.type.includes('クリーチャー')) && (!/呪文/.test(what) || x.type === '呪文') && (!/進化/.test(what) || x.type.includes('進化')) && (!ftg.civ || x.civ.includes(ftg.civ)) && (!ftg.races || !ftg.races.length || ftg.races.some((r) => x.races.includes(r))) && (!ftg.maxCost || x.cost <= +ftg.maxCost); };
+            return { desc: `自分の山札から${what}を${n}枚${may ? 'まで' : ''}選んで${dest[1]}`, run: async () => {
+              const cs = bt.state.players[me].deck.filter(ok).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'deck', label: '山札', open: true }));
+              send({ t: 'look' });
+              if (!cs.length) { toast(`山札に${what}がありません`); return 'none'; }
+              const ks = await askPick(`山札から${dest[1].replace(/^(.+)$/, '$1')}${what}を選んでください（${n}枚${may ? 'まで' : ''}）`, cs, may ? 0 : Math.min(n, cs.length), Math.min(n, cs.length));
+              if (!ks) return false;
+              if (show && ks.length) send({ t: 'chat', text: `山札から見せて${dest[1]}：${ks.map((k) => '「' + card(DMBattle.find(bt.state, k).card.id).name + '」').join('')}` });
+              for (const k of ks) { mv(k, dest[0]); await sleep(60); }
+              return ks.length ? true : 'none';
+            } };
+          }
+        }
         return { desc: '自分の山札を見て選ぶ（一覧からカードを移動）', run: async () => { send({ t: 'look' }); bt.modal = { kind: 'deck' }; render(); return true; } };
       case 'topLook': if (R.playLock(s, { type: '', civ: [], text: [] }, me, 'look')) return { desc: R.playLock(s, { type: '', civ: [], text: [] }, me, 'look'), run: async () => true };
         return { desc: `山札の上から${N}枚を見る`, run: async () => { send({ t: 'look', n: N }); bt.modal = { kind: 'deckTop', ks: s.players[me].deck.slice(0, N).map((c) => c.k) }; render(); return true; } };

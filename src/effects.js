@@ -144,7 +144,7 @@
       const m = body.match(re);
       if (!m) continue;
       if (type === 'bounce' && effects.some((e) => e.type === 'graveToHand' || e.type === 'manaToHand')) continue;
-      if (type === 'toMana' && effects.some((e) => e.type === 'deckToMana')) continue;
+      if (type === 'toMana' && effects.some((e) => e.type === 'deckToMana' || e.type === 'search')) continue; // 山札から選んでマナへ（レインボー・ストーン）は、探す手順の行き先
       if (type === 'search' && effects.some((e) => e.type === 'topLook')) continue;
       if (type === 'destroy' && effects.some((e) => e.type === 'replaceDestroy')) continue;
       if (type === 'tap' && effects.some((e) => e.type === 'untap')) continue;
