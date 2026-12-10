@@ -1511,8 +1511,19 @@
    * パワーが0以下のクリーチャーは破壊される（古の羅漢バグレンの「タップされている相手のクリーチャーは-1000」など、常在の効果で0以下になった時も）。
    * 破壊したことで他のクリーチャーのパワーが変わることがあるので、0以下がいなくなるまで繰り返す
    */
+  // パワーを0以下にしうるカードか（文に「-数」があるか、元のパワーが0）。毎回すべてのパワーを計算すると遅いので、カードごとに覚えておく
+  const mayZeroCache = new Map();
+  function mayZero(s, id) {
+    if (mayZeroCache.has(id)) return mayZeroCache.get(id);
+    const info = s.infoOf(id);
+    const v = !!info && (!(parseInt(info.power, 10) > 0) || info.text.some((t) => /パワー[^。]*-[0-9]+|-[0-9]+される/.test(t)));
+    mayZeroCache.set(id, v);
+    return v;
+  }
   function zeroPowerCheck(s, aid) {
     if (!s.turn || s.winner) return;
+    // バトルゾーンに、パワーを0以下にしうるカードがなければ調べない
+    if (!s.order.some((u) => s.players[u] && s.players[u].battle.some((c) => mayZero(s, c.id) || (c.gears || []).some((g) => mayZero(s, g.id))))) return;
     for (let guard = 0; guard < 20; guard++) {
       let hit = null;
       for (const u of s.order) for (const c of (s.players[u] || { battle: [] }).battle) {

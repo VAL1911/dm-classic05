@@ -9,7 +9,9 @@ const ROOT = path.join(__dirname, '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.css': 'text/css' };
 
 let failures = 0;
-const check = (cond, label) => { console.log(`${cond ? '✓' : '✗'} ${label}`); if (!cond) failures++; };
+const T0 = Date.now();
+// E2E_TIME=1 で、確認ごとに始めてからの秒数を出す（遅い所を探す時に）
+const check = (cond, label) => { console.log(`${cond ? '✓' : '✗'} ${process.env.E2E_TIME ? `[${((Date.now() - T0) / 1000).toFixed(0)}s] ` : ''}${label}`); if (!cond) failures++; };
 
 function serve() {
   return new Promise((resolve) => {
@@ -30,15 +32,39 @@ function serve() {
 (async () => {
   const server = await serve();
   const base = `http://localhost:${server.address().port}/`;
-  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  // 山札の並び・先攻などを固定する（E2E_SEED=random で毎回ばらばら、E2E_SEED=数 で指定）
+  const SEED = process.env.E2E_SEED === 'random' ? 0 : Number(process.env.E2E_SEED) || 42; // 42：省略する確認がない並び
+  const NETQ = '?net=local' + (SEED ? '&seed=' + SEED : '');
+  console.log('（山札の並び：' + (SEED ? 'seed ' + SEED : 'ばらばら') + '）');
+  // 裏になった画面の描画（requestAnimationFrame）やタイマーが間引かれると、クリックの前の「動きが止まるのを待つ」が毎回数秒かかるので止める
+  const args = ['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'];
+  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH, args } : { args });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 1100 }, acceptDownloads: true });
   const errors = [];
   // 手動操作（カードを好きな場所へ動かすメニュー）は初期はオフ。テストでは使うので、まだ決めていなければオンにしておく
-  const page = async () => { const p = await ctx.newPage(); p.on('pageerror', (e) => errors.push(e.message)); await p.addInitScript(() => { localStorage.setItem('dm-test-free', 'on'); if (localStorage.getItem('dm-manual-ops') === null) localStorage.setItem('dm-manual-ops', 'on'); }); return p; };
+  // 画面ごとの利用者IDも固定する（山札の切り混ぜに使われるため。seed を固定した時だけ）
+  let pageNo = 0, frontPage = null;
+  const page = async () => {
+    const p = await ctx.newPage(); p.on('pageerror', (e) => errors.push(e.message));
+    // 操作する画面を前に出す（裏のタブは描画が間引かれ、クリック前の「動きが止まるのを待つ」が毎回数秒かかる）
+    for (const m of ['click', 'check', 'uncheck', 'fill', 'dblclick', 'hover']) {
+      const f = p[m].bind(p);
+      p[m] = async (...a) => { if (frontPage !== p) { frontPage = p; await p.bringToFront().catch(() => {}); } return f(...a); };
+    }
+    // E2E_TIME=1：2.5秒以上かかった画面の操作を出す（遅い所を探す時に）
+    if (process.env.E2E_TIME) for (const m of ['click', 'waitForSelector', 'waitForFunction', 'isVisible', 'isEnabled', 'textContent', 'evaluate', 'fill', 'check', 'goto', 'reload', 'dispatchEvent', 'screenshot']) {
+      const f = p[m].bind(p);
+      p[m] = async (...args) => { const t = Date.now();
+        try { return await f(...args); } finally { const d = Date.now() - t; if (d > (+process.env.E2E_SLOW || 2500)) console.log(`  SLOW ${m} ${(d / 1000).toFixed(1)}s ${String(args[0]).slice(0, 90)}`); } };
+    }
+    const fixedUid = SEED ? 'local-e2e' + (++pageNo) : '';
+    await p.addInitScript((u) => { localStorage.setItem('dm-test-free', 'on'); if (localStorage.getItem('dm-manual-ops') === null) localStorage.setItem('dm-manual-ops', 'on'); if (u && !sessionStorage.getItem('dm-local-uid')) sessionStorage.setItem('dm-local-uid', u); }, fixedUid);
+    return p;
+  };
   try {
     // ---- 開封・所持・デッキ・レシピ ----
     const A = await page();
-    await A.goto(base + '?net=local');
+    await A.goto(base + NETQ);
     await A.evaluate(() => localStorage.clear()); await A.reload();
     await A.click('#tabs button:has-text("開封")');
     await A.click('button:has-text("開封する")'); await A.waitForTimeout(300);
@@ -162,6 +188,10 @@ function serve() {
     check(await A.textContent('[data-digest]') === await C.textContent('[data-digest]'), '観戦者の盤面も一致');
     await C.close();
     const menu = async (pg, sel, item) => { await pg.waitForFunction(() => !window.__dmState || !window.__dmState().locked, null, { timeout: 8000 }).catch(async () => console.log('LOCKED', await pg.evaluate(() => window.__dmState().why))); await pg.click(sel); await pg.waitForSelector('#bmenu'); await pg.click(`#bmenu button:has-text("${item}")`); await pg.waitForTimeout(150); };
+    // 出ていれば押す（押す前に消えた・描き直された時は、待ち続けずに次へ進む）
+    const clickIf = async (pg, sel, timeout = 3000) => { const b = pg.locator(sel).first(); if (!(await b.isVisible().catch(() => false))) return false; await b.click({ timeout }).catch(() => {}); return true; };
+    // 出ている間、押し続ける（効果の「この効果を使わない」を片付けるなど。最大20回）
+    const drain = async (pg, sel, wait = 200) => { for (let i = 0; i < 20; i++) { if (!(await clickIf(pg, sel))) return; await pg.waitForTimeout(wait); } };
     /** 名前のカードを山札から（シャッフル次第で手札にあれば手札から）バトルゾーンか手札へ。to：'battle'|'hand' */
     const fetchCard = async (pg, nm, to) => {
       const inHand = pg.locator(`.side.me .hand-zone .bcard:has-text("${nm}")`);
@@ -179,11 +209,15 @@ function serve() {
       const where = await pg.evaluate((name) => {
         const { state: s, me } = window.__dmState(), p = s.players[me];
         const at = (zone) => p[zone].findIndex((x) => s.nameOf(x.id) === name);
-        return at('deck') >= 0 ? null : at('mana') >= 0 ? { zone: 'mana' } : at('shield') >= 0 ? { zone: 'shield', i: at('shield') } : null;
+        return at('deck') >= 0 ? null : at('mana') >= 0 ? { zone: 'mana', k: p.mana[at('mana')].k } : at('shield') >= 0 ? { zone: 'shield', i: at('shield') } : null;
       }, nm);
       if (where && where.zone === 'mana') {
         if (await pg.isVisible('.pile-list')) await pg.click('#modal button.btn.primary:has-text("閉じる")');
-        await pg.locator(`.side.me .mana-zone .mana-tile:has-text("${nm}")`).first().click(); await pg.waitForSelector('#bmenu');
+        // マナのタイルは文明の色だけで名前が出ないことがあるので、カードの識別子で探す
+        await pg.locator(`.side.me .mana-zone .mana-tile[data-k="${where.k}"]`).first().click(); await pg.waitForTimeout(200);
+        // マナが少ない時などは、マナゾーンの一覧の窓が開く：その中のカードを押す
+        if (!(await pg.isVisible('#bmenu')) && await pg.isVisible('#modal.on')) await pg.locator(`#modal.on .clickable:has-text("${nm}"), #modal.on .deck-row:has-text("${nm}")`).first().click();
+        await pg.waitForSelector('#bmenu');
         await pg.click('#bmenu button:has-text("手札に戻す")'); await pg.waitForTimeout(200); return fetchCard(pg, nm, to);
       }
       if (where && where.zone === 'shield') {
@@ -246,7 +280,7 @@ function serve() {
     for (let i = 0; i < 10 && !slot; i++) { slot = await O.locator('.side.me .shield-zone .shield-slot').count(); if (!slot) await P.waitForTimeout(50); }
     await P.waitForTimeout(300);
     if (await O.isVisible('.pending-panel button:has-text("ブロックしない")')) { await O.click('.pending-panel button:has-text("ブロックしない")'); await P.waitForTimeout(300); }
-    while (await O.isVisible('.pending-panel button:has-text("使わない")')) { await O.click('.pending-panel button:has-text("使わない") >> nth=0'); await P.waitForTimeout(200); }
+    await drain(O, '.pending-panel button:has-text("使わない") >> nth=0', 200);
     check(await O.locator('.side.me .shield-zone .bcard').count() === 5 - need, `攻撃で選んだシールド${need}枚がブレイクされる`);
     check(slot >= 1 || !need, 'ブレイクしたシールドは、砕け終わるまで場所を空けておく（残りがすぐ並び直さない）');
     check(await mvN(P, 'atk') >= 1 && await mvN(O, 'atk') >= 1 && await mvN(O, 'aim') >= need && await mvN(O, 'crack') >= need && !(await mvN(P, 'dash')), '攻撃が当たると、対象の縁が光り、攻撃したカードがタップして前後し、シールドが砕ける（対象へ飛ぶ動きはない）');
@@ -294,7 +328,7 @@ function serve() {
         d.decks.push({ id: 'fx-test', name: '攻撃時効果テスト', cards, createdAt: 0, updatedAt: 0 });
         localStorage.setItem('dm-pack-sim/v1', JSON.stringify(d)); localStorage.setItem('dm-endturn-confirm', 'off');
       }, FX_DECK);
-      await pg.goto(base + '?net=local'); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('button:has-text("部屋を作る")');
+      await pg.goto(base + NETQ); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('button:has-text("部屋を作る")');
     }
     await A.click('button:has-text("部屋を作る")');
     await A.waitForSelector('.room-code'); const code2 = await A.textContent('.room-code');
@@ -312,11 +346,11 @@ function serve() {
       check((await P2.textContent('.kw-help')).includes('かわりに攻撃を受けられる'), 'カード詳細でキーワード能力（ブロッカー）を押すと、その説明が出る');
     } else check(false, 'カード詳細のキーワード能力が押せる形で出ている');
     await putOut('独神兵ローンスピナー');
-    while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
+    await drain(P2, '.effect-panel button:has-text("この効果を使わない")', 150);
     await putOut('スリーアイズ・ドラゴンフライ');
     check(await P2.locator('.side.me .battle-zone .bcard.tapped:has-text("ローンスピナー")').count() === 1, '他のクリーチャーが出た時の効果（ローンスピナー：このクリーチャーをタップする）が自動で処理される');
     await putOut('汽車男');
-    while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
+    await drain(P2, '.effect-panel button:has-text("この効果を使わない")', 150);
     await P2.click('button:has-text("ターン終了")'); await P2.waitForTimeout(250);
     if (await P2.isVisible('#modal.on')) { await P2.click('#modal button.btn.primary'); await P2.waitForTimeout(250); }
     await O2.click('button:has-text("ターン終了")'); await P2.waitForTimeout(250);
@@ -342,7 +376,7 @@ function serve() {
       'スリーアイズ：他のクリーチャーを墓地に置いて、パワー+2000');
     // W・ブレイカーになったので、もう1枚選んでからブレイクへ進む
     await P2.waitForSelector('#modal .pay-item'); await P2.click('#modal .pay-item >> nth=0'); await P2.click('#modal button:has-text("決定")'); await P2.waitForTimeout(400);
-    while (await O2.isVisible('.pending-panel button:has-text("使わない")')) { await O2.click('.pending-panel button:has-text("使わない") >> nth=0'); await P2.waitForTimeout(200); }
+    await drain(O2, '.pending-panel button:has-text("使わない") >> nth=0', 200);
     check(await O2.locator('.side.me .shield-zone .bcard').count() === sh0 - 2, 'W・ブレイカーを得たので、シールドを2枚ブレイクする');
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '攻撃する時の効果の後も2人の盤面が一致');
 
@@ -394,7 +428,7 @@ function serve() {
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'ギャスカの後も2人の盤面が一致');
     // ---- 出来事に反応する能力（相手の天恵の精霊アステリア：相手がカードを引いたら、同じ枚数引く） ----
     await fetchCard(O2, '天恵の精霊アステリア', 'battle'); await P2.waitForTimeout(300);
-    while (await O2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await O2.click('.effect-panel button:has-text("この効果を使わない")'); await O2.waitForTimeout(150); }
+    await drain(O2, '.effect-panel button:has-text("この効果を使わない")', 150);
     const oHand = await O2.locator('.side.me .hand-zone .bcard').count();
     await menu(P2, '.side.me .pile >> nth=0', '1枚ドロー'); await P2.waitForTimeout(800);
     check(await O2.locator('.side.me .hand-zone .bcard').count() === oHand + 1, '出来事に反応する能力：相手のアステリアが、相手が引いた枚数と同じだけ引く');
@@ -405,7 +439,7 @@ function serve() {
     await putOut('緑神龍ガミラタール');
     // ほかの効果（ローンスピナー）と同時に誘発すると「実行」で順に進める
     for (let i = 0; i < 4 && !(await O2.isVisible('#modal .box:has-text("手札からクリーチャーを1体選び")')); i++) {
-      if (await P2.isVisible('.effect-panel button:has-text("実行")')) await P2.click('.effect-panel button:has-text("実行")');
+      await clickIf(P2, '.effect-panel button:has-text("実行")');
       await P2.waitForTimeout(500);
     }
     await O2.waitForSelector('#modal .box:has-text("手札からクリーチャーを1体選び")');
@@ -415,13 +449,13 @@ function serve() {
       check(await O2.locator('.side.me .battle-zone .bcard').count() === oBattle + 1, '相手に選んでもらう：相手が選んだクリーチャーが相手のバトルゾーンに出る');
     } else { await O2.click('#modal button:has-text("決定")'); await O2.waitForTimeout(300); }
     check(!(await O2.isVisible('#modal .box:has-text("手札からクリーチャーを1体選び")')), '答えたら選択画面が閉じ、もう一度は出ない（出したクリーチャーの効果の画面は別）');
-    while (await O2.isVisible('#modal.on')) { const b = O2.locator('#modal button:has-text("使わない"), #modal button:has-text("やめる")'); if (!(await b.count())) break; await b.first().click(); await O2.waitForTimeout(200); }
+    for (let i = 0; i < 10 && await O2.isVisible('#modal.on'); i++) { const b = O2.locator('#modal button:has-text("使わない"), #modal button:has-text("やめる")'); if (!(await b.count())) break; await b.first().click({ timeout: 3000 }).catch(() => {}); await O2.waitForTimeout(200); }
     for (let i = 0; i < 15 && (await A.textContent('[data-digest]')) !== (await B.textContent('[data-digest]')); i++) await P2.waitForTimeout(200);
     if (process.env.DBG) console.log('DBG-ASK', await P2.evaluate(() => window.__dmState().why));
     check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '相手が選んだ後も2人の盤面が一致');
     // ---- S・トリガーX（クイック・ディフェンス）：ブレイクされたら、ジェネレートして自分のクリーチャー1体にクロスする ----
     // 残っている効果は両方とも使わない（相手の効果の処理が残っていると、ターンの人は操作できない）
-    for (const pg of [P2, O2]) while (await pg.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await pg.click('.effect-panel button:has-text("この効果を使わない")'); await pg.waitForTimeout(250); }
+    for (const pg of [P2, O2]) await drain(pg, '.effect-panel button:has-text("この効果を使わない")', 250);
     await P2.waitForTimeout(500);
     // クイック・ディフェンスを自分のシールドの最後に置く（山札か手札から。山札はシャッフルされているので場所はその時しだい）
     let stxReady = true;
@@ -444,12 +478,12 @@ function serve() {
         if (await row.count()) { await row.first().click(); await P2.waitForSelector('#bmenu'); await P2.click('#bmenu button:has-text("バトルへ")'); await P2.waitForTimeout(150); guardReady = true; }
         await P2.click('#modal button.btn.primary:has-text("閉じる")'); await P2.waitForTimeout(300);
       }
-      while (await P2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P2.click('.effect-panel button:has-text("この効果を使わない")'); await P2.waitForTimeout(150); }
+      await drain(P2, '.effect-panel button:has-text("この効果を使わない")', 150);
     }
     if (stxReady) {
     await P2.click('button:has-text("ターン終了")'); await P2.waitForTimeout(300);
     if (await P2.isVisible('#modal.on')) { await P2.click('#modal button.btn.primary'); await P2.waitForTimeout(300); }
-    while (await O2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await O2.click('.effect-panel button:has-text("この効果を使わない")'); await O2.waitForTimeout(150); }
+    await drain(O2, '.effect-panel button:has-text("この効果を使わない")', 150);
     // 攻撃できるクリーチャー（アステリアは相手プレイヤーを攻撃できない）。前のターンにガミラタールの効果で出したものを使う
     const atkO = O2.locator('.side.me .battle-zone .bcard:not(.tapped):not(:has-text("アステリア"))').first();
     // 山札の並びによっては、攻撃できるクリーチャーがいないことがある（その時は下の確認を省略する）
@@ -462,7 +496,7 @@ function serve() {
     } else {
     await O2.click('.pick-bar button.btn.primary'); await O2.waitForTimeout(500);
     // 攻撃したクリーチャーに攻撃する時の効果があれば使わない（どのクリーチャーで攻撃するかは山札のシャッフルしだい）
-    while (await O2.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await O2.click('.effect-panel button:has-text("この効果を使わない")'); await O2.waitForTimeout(400); }
+    await drain(O2, '.effect-panel button:has-text("この効果を使わない")', 400);
     if (await P2.isVisible('.pending-panel button:has-text("ブロックしない")')) { await P2.click('.pending-panel button:has-text("ブロックしない")'); await O2.waitForTimeout(400); }
     if (guardReady) {
       await P2.waitForSelector('.pending-panel:has-text("シールドを守れます")');
@@ -490,7 +524,7 @@ function serve() {
       const SM_DECK = { 'DM-08-032': 4, 'DM-14-026': 4, 'DM-01-116': 1, 'DM-12-004': 1, 'DM-08-050': 1, 'DM-04-055': 1, 'DM-01-060': 4, 'DM-04-034': 4, 'DM-01-094': 4, 'DM-09-022': 4, 'DM-11-048': 4, 'DM-02-060': 4, 'DM-13-037': 2, 'DM-10-047': 2 };
       for (const pg of [A, B]) {
         await pg.evaluate((cards) => { const d = JSON.parse(localStorage.getItem('dm-pack-sim/v1')); d.decks.push({ id: 'sm-test', name: '主語テスト', cards, createdAt: 0, updatedAt: 0 }); localStorage.setItem('dm-pack-sim/v1', JSON.stringify(d)); }, SM_DECK);
-        await pg.goto(base + '?net=local'); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('button:has-text("部屋を作る")');
+        await pg.goto(base + NETQ); await pg.click('#tabs button:has-text("対戦")'); await pg.waitForSelector('button:has-text("部屋を作る")');
       }
       await A.click('button:has-text("部屋を作る")'); await A.waitForSelector('.room-code'); const code3 = await A.textContent('.room-code');
       await B.goto(base + '?net=local&room=' + code3); await B.waitForSelector('.room-code');
@@ -515,7 +549,7 @@ function serve() {
       check(mh === oh, `数え方：ゲット・レディで相手の手札と同じ枚数まで引く（自分${mh}枚・相手${oh}枚）`);
       check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), '主語・数え方の確認の後も2人の盤面が一致');
       // ---- サウザンド・スピア：パワー4000以下のクリーチャーをすべて破壊する ----
-      for (const pg of [P3]) while (await pg.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await pg.click('.effect-panel button:has-text("この効果を使わない")'); await pg.waitForTimeout(250); }
+      for (const pg of [P3]) await drain(pg, '.effect-panel button:has-text("この効果を使わない")', 250);
       const before = await countIn(P3, 'アクア・ソルジャー', 'battle');
       await fetchCard(P3, 'サウザンド・スピア', 'hand');
       await P3.click('.side.me .hand-zone .bcard:has-text("サウザンド・スピア") >> nth=0'); await P3.waitForSelector('#bmenu');
@@ -523,7 +557,7 @@ function serve() {
       check(before > 0 && await countIn(P3, 'アクア・ソルジャー', 'battle') === 0, `サウザンド・スピア：パワー4000以下のクリーチャーをすべて破壊する（${before}体）`);
       // ---- 永刻のクイーン・メイデン（進化）：出た時にカード名を宣言する ----
       await fetchCard(P3, '冷徹のソーダライト', 'battle'); await P3.waitForTimeout(500);
-      for (const pg of [P3]) while (await pg.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await pg.click('.effect-panel button:has-text("この効果を使わない")'); await pg.waitForTimeout(250); }
+      for (const pg of [P3]) await drain(pg, '.effect-panel button:has-text("この効果を使わない")', 250);
       await fetchCard(P3, '永刻のクイーン・メイデン', 'hand');
       await menu(P3, '.side.me .hand-zone .bcard:has-text("クイーン・メイデン") >> nth=0', '進化する');
       await P3.click('.side.me .bcard.target:has-text("ソーダライト") >> nth=0');
@@ -542,12 +576,12 @@ function serve() {
       await P3.waitForTimeout(2800);
       check(await A.textContent('[data-digest]') === await B.textContent('[data-digest]'), 'クイーン・メイデンの後も2人の盤面が一致');
       // ---- レインボー・ストーン：山札の一覧から1枚選んでマナゾーンへ（バトルゾーンのカードを選ばせない） ----
-      while (await P3.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P3.click('.effect-panel button:has-text("この効果を使わない")'); await P3.waitForTimeout(250); }
+      await drain(P3, '.effect-panel button:has-text("この効果を使わない")', 250);
       await fetchCard(P3, 'レインボー・ストーン', 'hand');
       const mana0 = await P3.evaluate(() => { const { state: s, me } = window.__dmState(); return s.players[me].mana.length; });
       await P3.click('.side.me .hand-zone .bcard:has-text("レインボー・ストーン") >> nth=0'); await P3.waitForSelector('#bmenu');
       await P3.click('#bmenu button:has-text("呪文を唱える")'); await P3.click('#modal button:has-text("コストを支払わずに")'); await P3.waitForTimeout(800);
-      if (!(await P3.isVisible('#modal.on .pay-item'))) { if (await P3.isVisible('.effect-panel button:has-text("実行")')) await P3.click('.effect-panel button:has-text("実行")'); await P3.waitForTimeout(500); }
+      if (!(await P3.isVisible('#modal.on .pay-item'))) { await clickIf(P3, '.effect-panel button:has-text("実行")'); await P3.waitForTimeout(500); }
       const pickTxt = await P3.isVisible('#modal.on') ? await P3.textContent('#modal') : '';
       await P3.click('#modal .pay-item >> nth=0'); await P3.click('#modal button:has-text("決定")'); await P3.waitForTimeout(900);
       const mana1 = await P3.evaluate(() => { const { state: s, me } = window.__dmState(); return s.players[me].mana.length; });
@@ -567,11 +601,11 @@ function serve() {
       check(offOk && mode2 === 'on,off' && mode3 === 'on,on', `効果の処理：案内だけ／毎回確認／自動を、対戦中に手動操作の欄から切り替えられる（${mode2} → ${mode3}）`);
       await P3.click('button:has-text("すべて閉じる")').catch(() => {});
       // ---- 進化V：デス・フェニックスはドラゴン・ゾンビとファイアー・バードの2体を選んで重ねる ----
-      const clearFx = async () => { while (await P3.isVisible('.effect-panel button:has-text("この効果を使わない")')) { await P3.click('.effect-panel button:has-text("この効果を使わない")'); await P3.waitForTimeout(250); } };
+      const clearFx = async () => { await drain(P3, '.effect-panel button:has-text("この効果を使わない")', 250); };
       await clearFx();
       // 使うカードが墓地などに行っていて取り出せないときは省略する（山札の並び次第）
-      const evAt = await P3.evaluate(() => { const { state: s, me } = window.__dmState(), p = s.players[me]; const z = (n) => ['deck', 'hand', 'mana', 'shield'].some((k) => p[k].some((x) => s.nameOf(x.id).includes(n))); return z('デス・フェニックス') && z('ギランド') && z('ピッピ・クッピー'); });
-      if (!evAt) console.log('（進化Vの確認は、使うカードが墓地などにあったので省略）');
+      const evAt = await P3.evaluate(() => { const { state: s, me } = window.__dmState(), p = s.players[me]; const z = (n) => ['deck', 'hand'].some((k) => p[k].some((x) => s.nameOf(x.id).includes(n))); return z('デス・フェニックス') && z('ギランド') && z('ピッピ・クッピー'); });
+      if (!evAt) console.log('（進化Vの確認は、使うカードが山札・手札になかったので省略）');
       else try {
       P3.setDefaultTimeout(10000);
       await fetchCard(P3, 'ピッピ・クッピー', 'battle'); await P3.waitForTimeout(500); await clearFx();
@@ -585,7 +619,7 @@ function serve() {
       await P3.click('.side.me .battle-zone .bcard:has-text("ギランド") >> nth=0'); await P3.waitForTimeout(200);
       const bar2 = await P3.textContent('.pick-bar');
       await P3.click('.side.me .battle-zone .bcard:has-text("ピッピ・クッピー") >> nth=0'); await P3.waitForTimeout(400);
-      if (await P3.isVisible('#modal button:has-text("コストを支払わずに")')) await P3.click('#modal button:has-text("コストを支払わずに")');
+      await clickIf(P3, '#modal button:has-text("コストを支払わずに")');
       await P3.waitForTimeout(800);
       const dfUnder = await P3.evaluate(() => { const { state: s, me } = window.__dmState(); const d = s.players[me].battle.find((x) => s.nameOf(x.id).includes('デス・フェニックス')); return d ? d.under.map((x) => s.nameOf(x.id)).sort().join('、') : ''; });
       check(evoOff && bar1.includes('1体目') && bar2.includes('2体目') && dfUnder.includes('ギランド') && dfUnder.includes('ピッピ・クッピー'), `進化V：2体そろうまで進化できず、2体を選ぶとデス・フェニックスの下に重なる（${evoOff}／${dfUnder}）`);
@@ -600,8 +634,17 @@ function serve() {
     }
   } catch (e) {
     console.error(e); failures++;
+    // 止まった時の様子：画面ごとに、操作の数と最後の操作、止めている理由（2秒おいてもう一度：増え続けるなら描き直しが止まらない）
+    for (let round = 0; round < 2; round++) {
+      for (const [i, pg] of ctx.pages().entries()) {
+        const d = await pg.evaluate(() => { const x = window.__dmState && window.__dmState(); if (!x || !x.state) return null; const st = x.state; return { n: x.n, last: x.last, renders: x.renders, locked: x.locked, why: x.why.slice(0, 200) }; }).catch(() => null);
+        if (d) console.log(`STUCK[${round}] page${i}`, JSON.stringify(d));
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
     if (process.env.FAILSHOT) for (const [i, pg] of ctx.pages().entries()) await pg.screenshot({ path: `${process.env.FAILSHOT}-${i}.png` }).catch(() => {});
   }
+  if (process.env.E2E_TIME) for (const [i, pg] of ctx.pages().entries()) console.log('  PERF page' + i, await pg.evaluate(() => { const x = window.__dmState && window.__dmState(); return x ? JSON.stringify({ n: x.n, renders: x.renders, renderMs: x.renderMs, replayMs: x.replayMs }) : ''; }).catch(() => ''));
   check(errors.length === 0, 'ページでエラーが出ていない' + (errors.length ? '：' + errors.join(' / ') : ''));
   await browser.close(); server.close();
   console.log(failures ? `\n${failures}件の確認が失敗しました` : '\nすべての確認が通りました');

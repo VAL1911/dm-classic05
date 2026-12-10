@@ -32,11 +32,16 @@ GitHub Pages で公開（リポジトリ val1911/dm-classic05）。対戦相手�
 0. カードの文の読み取り（src/effects.js など）を変えたら `node tools/build-effects.js` で `data/effects.json` を作り直す（古いと単体テストが落ちる）
 1. `node tools/build-html.js`（src を変えたら必ず。index.html と dist/index.html も一緒にコミットする）
 2. `node --test tests/*.test.js`（単体テスト。すべて通ること）
-3. 自動テスト（約4〜5分）。最後に「すべての確認が通りました」と出ること。**揺らぎがあるので2回通す**。
+3. 自動テスト（約1分半）。最後に「すべての確認が通りました」と出ること。**念のため2回通す**。
    ```
    CHROME_PATH=/usr/bin/google-chrome NODE_PATH=$(npm root -g) timeout 300 node tests/e2e.js
    ```
-   失敗時の画面は `FAILSHOT=/tmp/fail` をつけると撮れる。
+   - 山札の並びは seed 42 で固定（省略する確認がない並び）。`E2E_SEED=random` で毎回ばらばら、`E2E_SEED=数` で指定。
+     盤面に関わる処理を変えたら、`E2E_SEED=random` でも何回か通すと、並びに頼った見落としに気づける。
+   - 失敗時の画面は `FAILSHOT=/tmp/fail` をつけると撮れる。止まった時は最後に `STUCK` の行（操作の数・止めている理由）が出る。
+   - `E2E_TIME=1` で確認ごとの経過秒と、2.5秒以上かかった操作（`SLOW`）が出る（遅い所を探す時に）。
+   - テスト用の通信（`?net=local`）は、操作を1件ずつ別の項目に書く（同時に書いても消えない）。`?seed=数` で部屋の seed を固定できる。
+   - 画面は操作する前に前に出す（裏のタブは描画が間引かれ、クリックが毎回数秒遅れる）。出ていれば押す操作は `clickIf` / `drain` を使う。
 4. 効果の自動処理を変えたら `node tools/automation-audit.js` で docs を作り直す。docs の「読み落としの疑い」が0行であること（単体テストでも確かめる）。
    疑いの行を確かめて正しく処理していたら、`REVIEWED_OK` に理由と一緒に足す。
 5. コミットして `git -c push.negotiate=true push`。

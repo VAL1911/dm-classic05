@@ -89,22 +89,46 @@ async function firebaseNet() {
 
 // ---------------- local（動作確認用） ----------------
 // 部屋の中身を localStorage に置き、ほかのタブへは storage イベントで知らせる。
+// 操作・参加者は1件ずつ別の項目に書く（部屋をまるごと読んで書き戻すと、2つの画面が同時に書いた時に片方の操作が消えるため）。
+//   dm-room/<code>        … meta
+//   dm-room/<code>/p/<uid> … 参加者
+//   dm-room/<code>/a/<id>  … 操作
 function localNet() {
   let uid = sessionStorage.getItem('dm-local-uid');
   if (!uid) { uid = 'local-' + Math.random().toString(36).slice(2, 10); sessionStorage.setItem('dm-local-uid', uid); }
   const key = (code) => 'dm-room/' + code;
-  const read = (code) => JSON.parse(localStorage.getItem(key(code)) || 'null');
+  const actCache = new Map();
+  const keysOf = (code) => { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(key(code) + '/')) out.push(k); } return out; };
+  const read = (code) => {
+    const base = JSON.parse(localStorage.getItem(key(code)) || 'null');
+    if (!base) return null;
+    const players = {}, actions = [];
+    for (const k of keysOf(code)) {
+      // 操作は書いた後に変わらないので、読んだものは覚えておく（毎回すべてを読み直すと遅くなる）
+      const isAct = k.startsWith(key(code) + '/a/');
+      const v = isAct && actCache.has(k) ? actCache.get(k) : JSON.parse(localStorage.getItem(k) || 'null');
+      if (isAct && v) actCache.set(k, v);
+      if (!v) continue;
+      if (k.startsWith(key(code) + '/p/')) players[k.slice(key(code).length + 3)] = v;
+      else if (k.startsWith(key(code) + '/a/')) actions.push(v);
+    }
+    actions.sort((p, q) => (p.id < q.id ? -1 : 1));
+    return { meta: base.meta, players, actions };
+  };
   const listeners = new Set();
-  const write = (code, room) => { localStorage.setItem(key(code), JSON.stringify(room)); listeners.forEach((f) => f(code)); };
-  addEventListener('storage', (e) => { if (e.key && e.key.startsWith('dm-room/')) listeners.forEach((f) => f(e.key.slice(8))); });
+  const notify = (code) => listeners.forEach((f) => f(code));
+  const setItem = (code, k, v) => { localStorage.setItem(k, JSON.stringify(v)); notify(code); };
+  const removeRoom = (code) => { for (const k of keysOf(code)) localStorage.removeItem(k); localStorage.removeItem(key(code)); };
+  addEventListener('storage', (e) => { if (e.key && e.key.startsWith('dm-room/')) notify(e.key.slice(8).split('/')[0]); });
   let seq = 0;
+  const fixedSeed = (code) => { const b = JSON.parse(localStorage.getItem(key(code)) || 'null'); return !!(b && b.meta && b.meta.fixed); };
 
   function enter(code, name) {
     const r = read(code);
     if (!r) throw new Error('部屋が見つかりません');
-    r.players[uid] = { name, online: true, joinedAt: Date.now() };
-    write(code, r);
-    addEventListener('beforeunload', () => { const x = read(code); if (x?.players[uid]) { x.players[uid].online = false; localStorage.setItem(key(code), JSON.stringify(x)); } });
+    const pk = key(code) + '/p/' + uid;
+    setItem(code, pk, { name, online: true, joinedAt: Date.now() });
+    addEventListener('beforeunload', () => { const v = JSON.parse(localStorage.getItem(pk) || 'null'); if (v) localStorage.setItem(pk, JSON.stringify({ ...v, online: false })); });
     const subs = [];
     return {
       code, meta: r.meta,
@@ -112,31 +136,32 @@ function localNet() {
         // Firebase と同じく、undefined を含む操作は書き込めない（テストで見落とさないように）
         const bad = findUndefined(a);
         if (bad) return Promise.reject(new Error(`set failed: value argument contains undefined in property '${bad}'`));
-        const x = read(code);
-        const id = String(Date.now()).padStart(15, '0') + '-' + String(seq++).padStart(4, '0') + '-' + uid;
-        x.actions.push({ id, ...a, by: uid, at: Date.now() });
-        x.actions.sort((p, q) => (p.id < q.id ? -1 : 1));
-        write(code, x);
+        if (!localStorage.getItem(key(code))) return Promise.resolve();
+        // seed を固定した自動テストでは、時刻のかわりに操作の通し番号を使う（操作のIDも切り混ぜに使われるため）
+        const id = (fixedSeed(code) ? String(keysOf(code).filter((k) => k.startsWith(key(code) + '/a/')).length) : String(Date.now())).padStart(15, '0') + '-' + String(seq++).padStart(4, '0') + '-' + uid;
+        setItem(code, key(code) + '/a/' + id, { id, ...a, by: uid, at: Date.now() });
         return Promise.resolve();
       },
       onAction(cb) {
         const seen = new Set();
-        const f = (c) => { if (c !== code || !read(code)) return; for (const a of read(code).actions) if (!seen.has(a.id)) { seen.add(a.id); cb(a); } };
+        const f = (c) => { if (c !== code) return; const r = read(code); if (!r) return; for (const a of r.actions) if (!seen.has(a.id)) { seen.add(a.id); cb(a); } };
         listeners.add(f); subs.push(f); f(code);
       },
       onPlayers(cb) { const f = (c) => { const r = c === code && read(code); if (r) cb(r.players); }; listeners.add(f); subs.push(f); f(code); },
       onClosed(cb) { const f = (c) => { if (c === code && !read(code)) cb(); }; listeners.add(f); subs.push(f); },
-      async leave() { subs.forEach((f) => listeners.delete(f)); const x = read(code); x.players[uid].online = false; write(code, x); },
-      async close() { subs.forEach((f) => listeners.delete(f)); localStorage.removeItem(key(code)); forgetRoom(code); },
+      async leave() { subs.forEach((f) => listeners.delete(f)); const v = JSON.parse(localStorage.getItem(pk) || 'null'); if (v) setItem(code, pk, { ...v, online: false }); },
+      async close() { subs.forEach((f) => listeners.delete(f)); removeRoom(code); forgetRoom(code); },
     };
   }
   return {
     kind: 'local', uid,
-    cleanup: (days = 3) => cleanupWith(async (code) => localStorage.removeItem(key(code)), days),
+    cleanup: (days = 3) => cleanupWith(async (code) => removeRoom(code), days),
     async createRoom(name, opts = {}) {
       const code = newCode();
       rememberRoom(code);
-      write(code, { meta: { host: uid, seed: (Math.random() * 2 ** 32) >>> 0, mode: opts.mode === 'owned' ? 'owned' : 'free', createdAt: Date.now() }, players: {}, actions: [] });
+      // 自動テスト用：テスト用の通信（?net=local）だけ、?seed=数 で山札の並びなどを固定できる
+      const fixed = Number(new URLSearchParams(location.search).get('seed'));
+      setItem(code, key(code), { meta: { host: uid, seed: Number.isInteger(fixed) && fixed > 0 ? fixed >>> 0 : (Math.random() * 2 ** 32) >>> 0, mode: opts.mode === 'owned' ? 'owned' : 'free', createdAt: Date.now(), ...(Number.isInteger(fixed) && fixed > 0 ? { fixed: true } : {}) } });
       return enter(code, name);
     },
     async joinRoom(code, name) { return enter(normalizeCode(code), name); },
