@@ -1644,3 +1644,24 @@ test('パワー0以下：ブロックしたクリーチャーがタップされ�
   assert.strictEqual(s.players[r.O].shield.length, sh, 'シールドはブレイクされない');
   assert.strictEqual(B.find(s, bd).zone, 'battle');
 });
+
+test('S・トリガーの確認中（攻撃の途中）はターンを終えられない', () => {
+  const r = stRoom(['汽車男', 'エクスプロージョン・リザード', '青銅の鎧', 'アクア・ソルジャー', 'デーモン・ハンド', 'アクア・ガード', 'ボルシャック・ドラゴン', 'ピーカプ・リザード', 'フェアリー・ライフ', '北風の騎手フォッカー']);
+  const k = r.put(r.P, '汽車男');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  // 相手のシールドに S・トリガーのカード（エクスプロージョン・リザード）を置いておく
+  const po = r.S().players[r.O];
+  const ex = [...po.hand, ...po.deck].find((x) => byId[x.id].name === 'エクスプロージョン・リザード');
+  r.add(r.O, 'move', { k: ex.k, to: 'shield' });
+  const sh = ex.k;
+  let s = r.add(r.P, 'attack', { k, target: 'player', breaks: [sh] });
+  const turn = s.turn;
+  assert.strictEqual(s.pending && s.pending.stage, 'trigger', 'S・トリガーの確認中');
+  s = r.add(r.P, 'end');
+  assert.strictEqual(s.turn, turn, 'S・トリガーの確認中はターンが変わらない');
+  assert.ok(s.pending, '攻撃の途中のまま');
+  s = r.add(r.O, 'trigger', { k: sh, use: false });
+  assert.ok(!s.pending);
+  s = r.add(r.P, 'end');
+  assert.strictEqual(s.turn, turn + 1, '確認が終われば、ターンを終えられる');
+});

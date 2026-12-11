@@ -1747,6 +1747,9 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         if (!s.exReady || s.exReady.uid !== a.by) return warn('このターンは追加ターンを得ていません');
         if (s.offers.some((o) => o.uid !== a.by && offerIntact(s, o))) return warn('相手が確認に答えるまで、ターンを終えられません');
+        // 攻撃の途中（ブロック・S・トリガーの確認・バトルの結果待ち）や、相手に選ばせている途中はターンを終えられない
+        if (s.pending) return warn(s.pending.stage === 'trigger' ? '相手がS・トリガーを使うか答えるまで、ターンを終えられません' : '攻撃の処理が終わるまで、ターンを終えられません');
+        if (s.asks.some((x) => x.by === a.by && !x.done)) return warn('相手が選び終わるまで、ターンを終えられません');
         s.offers = [];
         const src = s.exReady.name;
         revertTransforms(s);
@@ -1762,6 +1765,9 @@
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
         // 相手がまだ答えていない「〜してもよい」の確認があれば、ターンを終えずに待つ
         if (s.offers.some((o) => o.uid !== a.by && offerIntact(s, o))) return warn('相手が確認に答えるまで、ターンを終えられません');
+        // 攻撃の途中（ブロック・S・トリガーの確認・バトルの結果待ち）や、相手に選ばせている途中はターンを終えられない
+        if (s.pending) return warn(s.pending.stage === 'trigger' ? '相手がS・トリガーを使うか答えるまで、ターンを終えられません' : '攻撃の処理が終わるまで、ターンを終えられません');
+        if (s.asks.some((x) => x.by === a.by && !x.done)) return warn('相手が選び終わるまで、ターンを終えられません');
         s.offers = []; // 自分が答えていない「かわりに〜してもよい」は、ターンが終わったら使わなかったことにする
         revertTransforms(s); // 変身は「ターンの終わりまで」
         p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.mainThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);

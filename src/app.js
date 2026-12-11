@@ -2330,6 +2330,7 @@
   async function endTurnFlow(kind, before) {
     const waitOffer = (bt.state.offers || []).find((o) => o.uid !== bt.net.uid && R.offerIntact(bt.state, o));
     if (waitOffer) return toast(`${bt.state.players[waitOffer.uid].name} が「${card(waitOffer.snap.id).name}」の確認に答えるまで待ってください`);
+    if (bt.state.pending) return toast(bt.state.pending.stage === 'trigger' ? '相手がS・トリガーを使うか答えるまで待ってください' : '攻撃の処理が終わるまで待ってください');
     if (!(await mustAttackOK())) return;
     if (before && !(await before())) return;
     bt.endingTurn = true;
@@ -4834,7 +4835,7 @@
     const duel = started; // 対戦中：盤面だけを画面いっぱいに出す（観戦者も同じ形）
     // 操作ボタン：対戦中は自分の山札・墓地の列に縦に並べる
     const controls = started && seated ? h('div.controls', null,
-      h('button.btn.primary', { disabled: !myTurn || effLock(), onclick: () => endTurnFlow('end', confirmEndTurn), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
+      h('button.btn.primary', { disabled: !myTurn || effLock() || !!s.pending || s.asks.some((x) => x.by === me && !x.done), onclick: () => endTurnFlow('end', confirmEndTurn), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
       s.exReady && s.exReady.uid === me && myTurn ? h('button.btn.ex', {
         disabled: effLock(),
         onclick: () => endTurnFlow('extraTurn', () => askConfirm(`このターンを終えて、EXターン（追加ターン）を始めます。\n自分のカードをすべてアンタップして1枚ドローします（「${s.exReady.name}」）。`, 'EXターン開始')),
