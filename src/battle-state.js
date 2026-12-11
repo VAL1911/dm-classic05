@@ -1555,7 +1555,9 @@
     s.results.push({ game: s.game, winner: s.winner === 'draw' ? '引き分け' : w ? w.name : '?', winnerUid: s.winner });
     s.seed = (s.seed ^ strHash(a.id)) >>> 0;
     s.game++;
-    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], asks: [], exReady: null, rematch: [] });
+    Object.assign(s, { order: [], players: {}, turn: 0, active: null, firstPlayer: null, winner: null, pending: null, ssPending: null, brokeThisTurn: {}, attackedThisTurn: [], attackersThisTurn: {}, forced: [], scheduled: [], playerFx: [], asks: [], exReady: null, rematch: [],
+      // 前の対戦の最後のターンの記録を持ち越さない（残っているとマナチャージステップが終わった扱いになる）
+      mainThisTurn: {}, castThisTurn: {}, castCount: {}, summonThisTurn: {}, drawCount: {}, offers: [], busy: null });
     s.log.push({ at: a.at, text: `── 第${s.game}戦 ──　2人ともデッキを選んで着席してください`, game: s.game, turn: 0, sep: true });
   }
   function applyAction(s, a) {

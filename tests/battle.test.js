@@ -1665,3 +1665,22 @@ test('S・トリガーの確認中（攻撃の途中）はターンを終えら�
   s = r.add(r.P, 'end');
   assert.strictEqual(s.turn, turn + 1, '確認が終われば、ターンを終えられる');
 });
+
+test('再戦：前の対戦の最後のターンの記録を持ち越さず、新しい対戦の1ターン目にマナチャージできる', () => {
+  const r = room(DECK);
+  const deck = DECK.map((n) => byName(n).id).flatMap((id) => [id, id, id, id]);
+  // 1戦目：先攻がマナチャージして呪文などを使い（メインステップに進む）、攻撃した後に相手が投了
+  let s = r.R();
+  const P = r.P;
+  s = r.add(P, 'charge', { k: s.players[P].hand[0].k });
+  s = r.add(P, 'move', { k: s.players[P].hand[0].k, to: 'battle', main: true, free: true });
+  s = r.add(r.O, 'surrender');
+  r.add(r.P, 'rematch'); r.add(r.O, 'rematch');
+  r.add('u1', 'sit', { name: 'A', deckName: 'd', cards: deck });
+  s = r.add('u2', 'sit', { name: 'B', deckName: 'd', cards: deck });
+  assert.strictEqual(s.game, 2);
+  assert.ok(!Object.keys(s.mainThisTurn || {}).length && !Object.keys(s.attackersThisTurn || {}).length, '前の対戦の記録が残っていない');
+  const a = s.active;
+  s = r.add(a, 'charge', { k: s.players[a].hand[0].k });
+  assert.strictEqual(s.players[a].mana.length, 1, '1ターン目にマナチャージできる');
+});
