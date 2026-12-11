@@ -2989,6 +2989,17 @@
       mv(ks[0], 'hand'); await sleep(80);
       await toBottomInOrder(top.filter((c) => c.k !== ks[0]));
     }],
+    // アクアン・エリアス：上からN枚を表向きにし、指定の文明（光と闇）のカードをすべて手札へ、それ以外を墓地へ
+    [/^このクリーチャー(?:が|を)(?:バトルゾーンに)?出(?:た|した)時、自分の山札の上から([0-9]+)枚を表向きにしてもよい。その中から(光|水|闇|火|自然)のカードと(光|水|闇|火|自然)のカードをすべて(?:自分の)?手札に加え、(?:残り|それ以外)を(?:自分の)?墓地に置く/, '山札の上から表向きにし、指定の文明のカードを手札へ・残りを墓地へ', async (src, ctx, text) => {
+      const m = text.match(/上から([0-9]+)枚を表向き.*その中から(光|水|闇|火|自然)のカードと(光|水|闇|火|自然)のカード/);
+      const n = +m[1], civs = [m[2], m[3]], me = bt.net.uid, before = bt.state.players[me].reveal.length;
+      // 「表向きにしてもよい」
+      if (!(await askOption(`山札の上から${n}枚を表向きにしますか？（${civs.join('と')}のカードは手札へ、それ以外は墓地へ）`, [['表向きにする', 1], ['しない', 0]]))) return 'none';
+      send({ t: 'revealTop', n }); await sleep(150);
+      const shown = bt.state.players[me].reveal.slice(before);
+      for (const c of shown.filter((c) => card(c.id).civ.some((v) => civs.includes(v)))) { mv(c.k, 'hand'); await sleep(60); }
+      for (const c of shown.filter((c) => !card(c.id).civ.some((v) => civs.includes(v)))) { mv(c.k, 'grave'); await sleep(60); }
+    }],
     // 守護と偶然の象徴：上から4枚を表向きにし、ブロッカーを手札へ、残りを好きな順で山札の下へ
     [/^自分の山札の上から4枚を表向きにする。その中から「ブロッカー」を持つカードを自分の手札に加え、他の3枚を好きな順番で自分の山札の一番下に戻す/, '山札の上から4枚を表向きにし、ブロッカーを手札へ、残りを好きな順で山札の下へ', async () => {
       const me = bt.net.uid, before = bt.state.players[me].reveal.length;
@@ -3648,7 +3659,7 @@
   function specialPlan(text, src, ctx) {
     const sp = specialOf(text);
     if (!sp) return null;
-    return { desc: typeof sp[1] === 'function' ? sp[1](ctx || {}) : sp[1], auto: true, run: async () => (await sp[2](src, ctx || {})) !== false };
+    return { desc: typeof sp[1] === 'function' ? sp[1](ctx || {}) : sp[1], auto: true, run: async () => (await sp[2](src, ctx || {}, text)) !== false };
   }
   const oppOf = () => bt.state.order.find((u) => u !== bt.net.uid);
   /** シールドをすべて見る（自分だけに見える。元の場所に戻す） */
