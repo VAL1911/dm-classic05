@@ -3454,7 +3454,9 @@
       if (ks.length) mv(ks[0], 'shield'); }],
     [/^このクリーチャーがバトルゾーンに出た時、バトルゾーンにある自分のクリーチャー1体につきシールドを1つ選び、表向きにしてもよい/, '自分のクリーチャー1体につきシールドを1つ表向きにしてもよい', async () => {
       const me = bt.net.uid, st = bt.state, n = st.players[me].battle.filter((c) => R.isCreature(card(c.id))).length;
-      const cs = st.players[me].shield.filter((x) => !x.up).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'shield', label: 'シールド' }));
+      // 選べるのは自分のシールドに限らない（相手のシールドも選べる）
+      const cs = st.order.flatMap((u) => st.players[u].shield.map((x, i) => ({ x, i })).filter(({ x }) => !x.up)
+        .map(({ x, i }) => ({ k: x.k, id: x.id, uid: u, zone: 'shield', label: `${u === me ? '自分' : '相手'}のシールド ${i + 1}枚目` })));
       if (!cs.length || !n) return;
       const ks = await askPick(`表向きにするシールドを選んでください（${Math.min(n, cs.length)}つまで。しなくてもよい）`, cs, 0, Math.min(n, cs.length)); if (!ks) return false;
       for (const k of ks) { send({ t: 'shieldUp', k }); await sleep(60); } }],

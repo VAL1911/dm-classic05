@@ -1712,3 +1712,10 @@ test('紅神龍ジャガルザー：TRの「自分のクリーチャーすべて
   assert.ok(!B.rules.sick(s, card(jg)), 'ジャガルザー自身もスピードアタッカー');
   assert.ok(!B.rules.sick(s, card(other)), '他のクリーチャーもスピードアタッカー');
 });
+
+test('処罰の精霊ウラルス：相手のシールドも表向きにできる', () => {
+  const r = stRoom(SHL); const sh = r.S().players[r.O].shield[0].k;
+  const s = r.add(r.P, 'shieldUp', { k: sh });
+  assert.ok(B.find(s, sh).card.up, '相手のシールドが表向きになる');
+  assert.ok(s.log.at(-1).text.includes('シールドを1枚表向きにした'));
+});
