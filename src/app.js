@@ -2925,9 +2925,9 @@
     }],
     // エマージェンシー・タイフーン：2枚まで引き、その後手札を1枚捨てる
     [/^カードを2枚まで引き、その後、自分の手札を1枚捨てる/, 'カードを2枚まで引き、手札を1枚捨てる', async () => {
-      const n = await askDrawUpTo(2);
+      const n = await drawEach(2);
       if (n === null) return false;
-      if (n) { send({ t: 'draw', n }); await sleep(120); }
+      if (n) await sleep(120);
       const ks = await pickZone('hand', 'mine', '捨てる手札を1枚選んでください', 1, 1);
       for (const k of ks || []) mv(k, 'grave');
     }],
@@ -3052,21 +3052,21 @@
     [/^このクリーチャーが攻撃するとき、バトルゾーンにある自分の他のタップされたクリーチャー1体につき1枚、カードを引いてもよい/, '自分の他のタップされたクリーチャーの数まで引く', async (src) => {
       const n = countMine((c) => c.k !== src.k && c.tapped);
       if (!n) { toast('自分の他のタップされたクリーチャーがいません'); return; }
-      const d = await askDrawUpTo(n); if (d === null) return false; if (d) send({ t: 'draw', n: d });
+      if ((await drawEach(n)) === null) return false;
     }],
     // 剛撃戦攻ドルゲーザ：アースイーター1体につき1枚、その後ジャイアント1体につき1枚引く
     [/^このクリーチャーが出た時、自分のアースイーター・クリーチャー1体につき、カードを1枚引いてもよい。その後、自分のジャイアント・クリーチャー1体につき、カードを1枚引いてもよい/, 'アースイーターの数まで引き、その後ジャイアントの数まで引く', async () => {
       const race = (r) => countMine((c) => (card(c.id).races || []).some((x) => x.includes(r)));
       const a = race('アースイーター');
-      if (a) { const d = await askDrawUpTo(a, 'アースイーター'); if (d === null) return false; if (d) { send({ t: 'draw', n: d }); await sleep(120); } }
+      if (a) { const d = await drawEach(a, 'アースイーター'); if (d === null) return false; if (d) await sleep(120); }
       const g = race('ジャイアント');
-      if (g) { const d = await askDrawUpTo(g, 'ジャイアント'); if (d) send({ t: 'draw', n: d }); }
+      if (g) await drawEach(g, 'ジャイアント');
     }],
     // スピリチュアル・ウォーター：相手のタップされているクリーチャー1体につき1枚引く
     [/^バトルゾーンにある相手のタップされているクリーチャー1体につき、カードを1枚引いてもよい/, '相手のタップされているクリーチャーの数まで引く', async () => {
       const opp = oppOf(), n = bt.state.players[opp].battle.filter((c) => R.isCreature(card(c.id)) && c.tapped).length;
       if (!n) { toast('相手のタップされているクリーチャーがいません'); return; }
-      const d = await askDrawUpTo(n); if (d === null) return false; if (d) send({ t: 'draw', n: d });
+      if ((await drawEach(n)) === null) return false;
     }],
     // クール・リアクション：文明を選び、相手のその文明のクリーチャー1体につき1枚引く
     [/^文明をひとつ選ぶ。バトルゾーンにある相手の、選んだ文明と同じ文明のクリーチャー1体につき1枚、カードを引く/, '文明を選び、相手のその文明のクリーチャーの数だけ引く', async () => {
@@ -3081,7 +3081,7 @@
       for (const k of ks) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
       await sleep(120);
       const n = ks.filter((k) => { const f = DMBattle.find(bt.state, k); return !f || f.zone !== 'battle'; }).length;
-      if (n) { const d = await askDrawUpTo(n); if (d) send({ t: 'draw', n: d }); }
+      if (n) await drawEach(n);
     }],
     // 邪魂転生：自分のクリーチャーを好きな数破壊し、破壊した1体につき2枚引く
     [/^自分のクリーチャーを好きな数破壊する。その後、こうして破壊したクリーチャー1体につき、カードを2枚引く/, '自分のクリーチャーを好きな数破壊し、1体につき2枚引く', async () => {
@@ -3310,8 +3310,7 @@
       const races = new Set(myCreatures().flatMap((c) => card(c.id).races).filter((r) => r !== 'ミステリー・トーテム'));
       const n = races.size;
       if (!n) { toast('数える種族がありません'); return; }
-      const k = await askOption(`種族は${n}種類です。何枚引きますか？`, [...Array.from({ length: n }, (_, i) => [`${n - i}枚`, n - i]), ['引かない', 0]]);
-      if (k === null) return false; if (k > 0) send({ t: 'draw', n: k }); }],
+      if ((await drawEach(n, `種族（${n}種類）`)) === null) return false; }],
     [/^このクリーチャーが出た時、自分の手札をすべて捨てる/, '自分の手札をすべて捨てる', async () => {
       for (const x of bt.state.players[bt.net.uid].hand.slice()) { mv(x.k, 'grave'); await sleep(40); } }],
     [/^このクリーチャーが出た時、進化ではないドラゴン・クリーチャーを1体、自分のマナゾーンから出してもよい/, 'マナゾーンから進化ではないドラゴンを1体出す（出さなくてもよい）', async () => {
@@ -3647,7 +3646,20 @@
   const pickOppCreatures = (msg, max, forTap) => { const s = bt.state, me = bt.net.uid; return pickCreatures(msg, (c, u) => u !== me && !R.untargetable(s, c, me, forTap), 0, max); };
   const countMine = (pred) => myCreatures().filter(pred).length;
   /** 「n枚まで引いてもよい」：引く枚数（0 も選べる）。やめたら null */
-  const askDrawUpTo = (n, what) => askOption(`カードを何枚引きますか？（${what ? what + 'の数で' : ''}${n}枚まで）`, [['引かない', 0], ...Array.from({ length: Math.min(n, 10) }, (_, i) => [`${i + 1}枚`, i + 1])]).then((v) => (v === null || v === undefined ? null : v));
+  /**
+   * 「〜1体につき1枚、カードを引いてもよい」「N枚まで引く」：1枚ずつ、引くかどうかを選ぶ（引いたカードを見てから次を決められる）。
+   * 引いた枚数を返す（最初の確認を閉じた時は null）
+   */
+  async function drawEach(n, what) {
+    let got = 0;
+    for (let i = 0; i < n; i++) {
+      const v = await askOption(`カードを1枚引きますか？（${what ? what + 'の数で' : ''}${n}枚まで・${got}枚引いた）`, [['1枚引く', 1], [got ? 'ここでやめる' : '引かない', 0]]);
+      if (v === null) return got ? got : null;
+      if (!v) break;
+      send({ t: 'draw', n: 1 }); got++; await sleep(200);
+    }
+    return got;
+  }
   /** 選んだ順に山札の一番下へ置く（山札・公開ゾーンのカード） */
   async function toBottomInOrder(cs) {
     if (!cs.length) return;
@@ -3848,7 +3860,7 @@
         }
       }
       // falls through
-      case 'draw0': return { desc: `カードを${N}枚${tg.upTo ? 'まで' : ''}引く`, run: async () => { let n = N; if (/まで/.test(text)) { n = await askNumber(`何枚引きますか？（${N}枚まで）`, N, N); if (!n) return false; } send({ t: 'draw', n }); return true; } };
+      case 'draw0': return { desc: `カードを${N}枚${tg.upTo ? 'まで' : ''}引く`, run: async () => { let n = N; if (/まで/.test(text)) { const d = await drawEach(N); return d === null ? false : d ? true : 'none'; } send({ t: 'draw', n }); return true; } };
       case 'deckToMana': { const n = (text.match(/上から([0-9]+)枚/) || [])[1] || 1; return { desc: `山札の上から${n}枚をマナゾーンへ`, run: async () => { send({ t: 'deckTop', to: 'mana', n: +n }); return true; } }; }
       case 'deckToShield': { const n = (text.match(/上から([0-9]+)枚/) || [])[1] || 1; return { desc: `山札の上から${n}枚をシールドへ`, run: async () => { send({ t: 'deckTop', to: 'shield', n: +n }); return true; } }; }
       case 'deckToGrave': { const n = (text.match(/上から([0-9]+)枚/) || [])[1] || 1; return { desc: `山札の上から${n}枚を墓地へ`, run: async () => { send({ t: 'deckTop', to: 'grave', n: +n }); return true; } }; }

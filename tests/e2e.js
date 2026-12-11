@@ -630,6 +630,33 @@ function serve() {
         await P3.screenshot({ path: '/tmp/evov-fail.png' }).catch(() => {});
         check(false, '進化V：画面の操作が止まった（' + String(e.message).split('\n')[0] + '）');
       } finally { P3.setDefaultTimeout(30000); }
+      // ---- 「N枚まで引く」は1枚ずつ引くかを選ぶ（エマージェンシー・タイフーン：2枚まで引き、その後手札を1枚捨てる） ----
+      const etAt = await P3.evaluate(() => { const { state: s, me } = window.__dmState(), p = s.players[me]; return ['deck', 'hand'].some((k) => p[k].some((x) => s.nameOf(x.id) === 'エマージェンシー・タイフーン')) && p.deck.length >= 3; });
+      if (!etAt) console.log('（1枚ずつ引く確認は、エマージェンシー・タイフーンが山札・手札になかったので省略）');
+      else try {
+        P3.setDefaultTimeout(10000);
+        await drain(P3, '.effect-panel button:has-text("この効果を使わない")', 250);
+        await fetchCard(P3, 'エマージェンシー・タイフーン', 'hand');
+        const before = await P3.evaluate(() => { const { state: s, me } = window.__dmState(); return { hand: s.players[me].hand.length, deck: s.players[me].deck.length }; });
+        await menu(P3, '.side.me .hand-zone .bcard:has-text("エマージェンシー") >> nth=0', '呪文を唱える');
+        await clickIf(P3, '#modal button:has-text("コストを支払わずに")');
+        await P3.waitForSelector('#modal.on button:has-text("1枚引く")');
+        const q1 = await P3.textContent('#modal.on');
+        await P3.click('#modal.on button:has-text("1枚引く")'); await P3.waitForTimeout(400);
+        await P3.waitForSelector('#modal.on button:has-text("ここでやめる")');
+        const q2 = await P3.textContent('#modal.on');
+        await P3.click('#modal.on button:has-text("ここでやめる")'); await P3.waitForTimeout(400);
+        // 手札を1枚捨てる
+        await P3.waitForSelector('#modal.on .pay-item');
+        await P3.locator('#modal.on .pay-item').first().click(); await P3.click('#modal.on button.btn.primary'); await P3.waitForTimeout(500);
+        const after = await P3.evaluate(() => { const { state: s, me } = window.__dmState(); return { hand: s.players[me].hand.length, deck: s.players[me].deck.length }; });
+        // 唱えた呪文で手札-1、1枚引いて+1、1枚捨てて-1
+        check(q1.includes('0枚引いた') && q2.includes('1枚引いた') && before.deck - after.deck === 1 && before.hand - after.hand === 1,
+          `「2枚まで引く」は1枚ずつ引くか選べ、1枚でやめられる（山札 ${before.deck}→${after.deck}、手札 ${before.hand}→${after.hand}）`);
+      } catch (e) {
+        await P3.screenshot({ path: '/tmp/draweach-fail.png' }).catch(() => {});
+        check(false, '1枚ずつ引く：画面の操作が止まった（' + String(e.message).split('\n')[0] + '）');
+      } finally { P3.setDefaultTimeout(30000); }
 
     }
   } catch (e) {
