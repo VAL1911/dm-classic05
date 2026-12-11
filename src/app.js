@@ -3853,7 +3853,12 @@
       case 'topLook': if (R.playLock(s, { type: '', civ: [], text: [] }, me, 'look')) return { desc: R.playLock(s, { type: '', civ: [], text: [] }, me, 'look'), run: async () => true };
         return { desc: `山札の上から${N}枚を見る`, run: async () => { send({ t: 'look', n: N }); bt.modal = { kind: 'deckTop', ks: s.players[me].deck.slice(0, N).map((c) => c.k) }; render(); return true; } };
       case 'revealTop': return { desc: `山札の上から${N}枚を表向きにする`, run: async () => { send({ t: 'revealTop', n: N }); return true; } };
-      case 'oppDeck': return { desc: '相手の山札を見る', run: async () => { send({ t: 'look', target: opp }); bt.modal = { kind: 'oppDeck', uid: opp }; render(); return true; } };
+      case 'oppDeck': {
+        // 「相手の山札の上から1枚目を見る。その後、それを元に戻す」（タイム・スカウト）：上からN枚だけを見る（並べ替え・シャッフルはしない）
+        const tm = text.match(/相手の山札の上から([0-9]+)枚(?:目)?を見/);
+        if (tm) { const n = +tm[1]; return { desc: `相手の山札の上から${n}枚を見る`, run: async () => { send({ t: 'look', target: opp, n }); bt.modal = { kind: 'oppDeck', uid: opp, n }; render(); return true; } }; }
+        return { desc: '相手の山札を見る', run: async () => { send({ t: 'look', target: opp }); bt.modal = { kind: 'oppDeck', uid: opp }; render(); return true; } };
+      }
       case 'shuffle': return /相手/.test(text) && !/自分の山札/.test(text) ? null : { desc: '自分の山札をシャッフル', run: async () => { send({ t: 'shuffle' }); return true; } };
       case 'destroy': return pickAnd(['battle'], '破壊', (k) => mv(k, 'grave', { as: 'destroy' }));
       case 'breakShield': {
@@ -4411,7 +4416,7 @@
     } else if (m.kind === 'oppDeck') {
       const pl = s.players[m.uid];
       list = m.n ? pl.deck.slice(0, m.n) : byDeckOrder(pl.deck);
-      title = m.n ? `${pl.name}の山札の一番上` : `${pl.name}の山札（${pl.deck.length}枚・デッキの並び順で表示）`;
+      title = m.n ? (m.n === 1 ? `${pl.name}の山札の一番上` : `${pl.name}の山札の上から${m.n}枚`) : `${pl.name}の山札（${pl.deck.length}枚・デッキの並び順で表示）`;
       note = 'この一覧はあなたの画面にだけ表示されています。';
       ops = (c) => (m.n ? [] : [['墓地に置かせる', () => send({ t: 'discard', k: c.k })]]);
       footer = m.n ? [['閉じる', () => finish(), true]] : [['シャッフルして閉じる', () => finish(() => send({ t: 'shuffle', target: m.uid })), true], ['閉じる', () => finish()]];
