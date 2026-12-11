@@ -3832,7 +3832,23 @@
       },
     });
     switch (e.type) {
-      case 'draw': return { desc: `カードを${N}枚${tg.upTo ? 'まで' : ''}引く`, run: async () => { let n = N; if (/まで/.test(text)) { n = await askNumber(`何枚引きますか？（${N}枚まで）`, N, N); if (!n) return false; } send({ t: 'draw', n }); return true; } };
+      case 'draw': {
+        // 「バトルゾーンにある相手のクリーチャーの数と同じ枚数のカードを引く」（プラズマ・チェイサー・ディープ・オペレーション）
+        // 「バトルゾーンにあるサバイバーの数と同じ枚数」（ゼータ・トゥレイト）：処理する時点の数を数える
+        const cm = text.match(/バトルゾーンにある(相手の|自分の)?(サバイバー|クリーチャー)の数と同じ枚数のカードを引/);
+        if (cm) {
+          const count = () => { const st = bt.state, who = cm[1] === '相手の' ? [opp] : cm[1] === '自分の' ? [me] : st.order;
+            return who.reduce((n, u) => n + st.players[u].battle.filter((c) => R.isCreature(card(c.id)) && (cm[2] !== 'サバイバー' || card(c.id).races.some((r) => r.includes('サバイバー')))).length, 0); };
+          const what = `${cm[1] || ''}${cm[2]}の数`;
+          return { desc: `${what}と同じ枚数のカードを引く`, run: async () => {
+            const n = count();
+            if (!n) { toast(`${what}が0なので、カードは引きません`); return 'none'; }
+            send({ t: 'draw', n }); return true;
+          } };
+        }
+      }
+      // falls through
+      case 'draw0': return { desc: `カードを${N}枚${tg.upTo ? 'まで' : ''}引く`, run: async () => { let n = N; if (/まで/.test(text)) { n = await askNumber(`何枚引きますか？（${N}枚まで）`, N, N); if (!n) return false; } send({ t: 'draw', n }); return true; } };
       case 'deckToMana': { const n = (text.match(/上から([0-9]+)枚/) || [])[1] || 1; return { desc: `山札の上から${n}枚をマナゾーンへ`, run: async () => { send({ t: 'deckTop', to: 'mana', n: +n }); return true; } }; }
       case 'deckToShield': { const n = (text.match(/上から([0-9]+)枚/) || [])[1] || 1; return { desc: `山札の上から${n}枚をシールドへ`, run: async () => { send({ t: 'deckTop', to: 'shield', n: +n }); return true; } }; }
       case 'deckToGrave': { const n = (text.match(/上から([0-9]+)枚/) || [])[1] || 1; return { desc: `山札の上から${n}枚を墓地へ`, run: async () => { send({ t: 'deckTop', to: 'grave', n: +n }); return true; } }; }
