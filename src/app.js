@@ -2979,8 +2979,9 @@
       if (bt.state.players[me].reveal.length) send({ t: 'moveAll', from: 'reveal', to: 'grave' });
     }],
     // フェアリー・キャンドル・ストーク・クロウラー・サブマリン・プロジェクト：上から4枚を見て1枚を手札、残りを好きな順で山札の下へ
+    // 見たカードは自分にだけ表向きで出す（open）。相手のログには枚数だけが出る
     [/^(?:このクリーチャーがブロックした(?:とき|時)、)?自分の山札の上から4枚を見る。その中から1枚選んで自分の手札に加え、他の3枚を好きな順で自分の山札の一番下に戻す/, '山札の上から4枚を見て1枚を手札へ、残りを好きな順で山札の下へ', async () => {
-      const me = bt.net.uid, top = bt.state.players[me].deck.slice(0, 4).map((c, i) => ({ k: c.k, id: c.id, uid: me, zone: 'deck', label: `上から${i + 1}枚目` }));
+      const me = bt.net.uid, top = bt.state.players[me].deck.slice(0, 4).map((c, i) => ({ k: c.k, id: c.id, uid: me, zone: 'deck', label: `上から${i + 1}枚目`, open: true }));
       if (!top.length) { toast('山札がありません'); return; }
       send({ t: 'look', n: top.length });
       const ks = await askPick('手札に加えるカードを1枚選んでください', top, 1, 1);
