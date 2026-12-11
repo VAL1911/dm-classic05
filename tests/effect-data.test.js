@@ -54,3 +54,10 @@ test('カードの文のかぎかっこは全角（「」）にそろえる（�
   P.useRaces(cards.flatMap((c) => c.races));
   assert.strictEqual(P.parseTarget(cards.find((c) => c.name === '腐敗勇騎ガレック').text[0]).blocker, true, '「ブロッカー」を持つクリーチャーだけが対象');
 });
+
+test('parseTarget：効果の元のクリーチャーとくらべたパワー', () => {
+  const P = globalThis.DMParse;
+  assert.strictEqual(P.parseTarget('TT−これをクロスしたクリーチャーとパワーが同じかそれより小さいクリーチャーをすべて破壊する。').vsSrcPower, 'le');
+  assert.strictEqual(P.parseTarget('このクリーチャーが攻撃する時、パワーがこのクリーチャーより小さい相手のクリーチャーを1体破壊する。').vsSrcPower, 'lt');
+  assert.strictEqual(P.parseTarget('相手のクリーチャーを1体破壊する。').vsSrcPower, undefined);
+});

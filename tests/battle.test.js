@@ -1684,3 +1684,13 @@ test('再戦：前の対戦の最後のターンの記録を持ち越さず、�
   s = r.add(a, 'charge', { k: s.players[a].hand[0].k });
   assert.strictEqual(s.players[a].mana.length, 1, '1ターン目にマナチャージできる');
 });
+
+test('ハングリー・ガントレット：クロスギア自身はTT能力を使えない（クロスしたクリーチャーをタップして使う）', () => {
+  const r = stRoom(['ハングリー・ガントレット', ...DECK.slice(0, 9)]); const g = r.put(r.P, 'ハングリー・ガントレット'); const cr = r.put(r.P, '青銅の鎧');
+  let s = r.add(r.P, 'tap', { k: g, v: true, as: 'tt' });
+  assert.ok(!r.card(g).tapped, 'クロスギア自身ではTT能力を使えない');
+  s = r.add(r.P, 'cross', { k: g, onto: cr });
+  assert.ok(SR.grantedTT(s, r.card(cr)).some((x) => x.src.k === g), 'クロスしたクリーチャーはTT能力を使える');
+  s = r.add(r.P, 'tap', { k: cr, v: true, as: 'tt', via: g });
+  assert.ok(r.card(cr).tapped);
+});

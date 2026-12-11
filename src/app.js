@@ -2522,6 +2522,15 @@
   const AUTO_TIMINGS = new Set(['spell', 'enter', 'otherEnter', 'attack', 'destroyed', 'block', 'blocked', 'unblocked', 'tapAbility', 'onShieldBreak', 'attacked', 'silentSkill', 'raceAttack', 'raceBlock', 'raceDestroyed', 'raceUnblocked', 'oppAttack']);
   const autoOn = () => localStorage.getItem('dm-auto-effects') !== 'off';
 
+  /** 効果の元のパワー。クロスギアなら、それをクロスしているクリーチャーのパワー（バトルゾーンにいなければ null） */
+  function srcPower(srcK) {
+    const s = bt.state;
+    for (const u of s.order) for (const b of s.players[u].battle) {
+      if (b.k === srcK && card(b.id).type !== 'クロスギア') return R.power(s, b);
+      if ((b.gears || []).some((g) => g.k === srcK)) return R.power(s, b);
+    }
+    return null;
+  }
   /** 条件に合うカード（zones のカードから） */
   function candidates(tg, zones, srcK) {
     const s = bt.state, me = bt.net.uid, out = [];
@@ -2538,6 +2547,10 @@
         if (tg.maxPower && R.power(s, c) > +tg.maxPower) continue;
         if (tg.minPower && R.power(s, c) < +tg.minPower) continue;
         if (tg.eqPower && R.power(s, c) !== +tg.eqPower) continue;
+        if (tg.vsSrcPower) {
+          const pw = srcPower(srcK);
+          if (pw == null || (tg.vsSrcPower === 'lt' ? R.power(s, c) >= pw : R.power(s, c) > pw)) continue;
+        }
         if (tg.civs && tg.civs.length ? !tg.civs.some((cv) => x.civ.includes(cv)) : tg.civ && !x.civ.includes(tg.civ)) continue;
         if (tg.tapped && !c.tapped) continue;
         if (tg.untapped && c.tapped) continue;
@@ -3962,7 +3975,7 @@
   }
   function describeTarget(tg) {
     return [tg.owner === 'opp' ? '相手の' : tg.owner === 'self' ? '自分の' : '', tg.civs && tg.civs.length ? tg.civs.join('または') + 'の' : tg.civ ? tg.civ + 'の' : '',
-      tg.minCost ? `コスト${tg.minCost}以上の` : '', tg.maxCost ? `コスト${tg.maxCost}以下の` : '', tg.races && tg.races.length ? tg.races.join('・') + 'の' : '', tg.maxPower ? `パワー${tg.maxPower}以下の` : '', tg.tapped ? 'タップされている' : '', tg.untapped ? 'タップされていない' : '',
+      tg.minCost ? `コスト${tg.minCost}以上の` : '', tg.maxCost ? `コスト${tg.maxCost}以下の` : '', tg.races && tg.races.length ? tg.races.join('・') + 'の' : '', tg.maxPower ? `パワー${tg.maxPower}以下の` : '', tg.vsSrcPower === 'lt' ? 'パワーがこのクリーチャーより小さい' : tg.vsSrcPower === 'le' ? 'パワーがクロスしたクリーチャー以下の' : '', tg.tapped ? 'タップされている' : '', tg.untapped ? 'タップされていない' : '',
       tg.blocker ? 'ブロッカーの' : '', tg.nonEvo ? '進化ではない' : '', tg.spell ? '呪文' : 'カード', tg.all ? 'すべて' : `${tg.n}${tg.upTo ? '枚まで' : '枚'}`].join('');
   }
 
@@ -4218,7 +4231,7 @@
       !gear ? MAN(['一時効果を付ける…（このターン）', () => buffDialog(c)]) : null,
       R.tmp(s, c) ? MAN(['一時効果を外す', () => send({ t: 'buff', k: c.k, clear: true })]) : null,
       ...(mine ? R.grantedTT(s, c).map(({ src }) => { const why = R.playLock(s, x, bt.net.uid, 'tt') || cantAttackReason(c); const ok = !why || why === '攻撃できないクリーチャーです'; return [`TT能力を使う（「${card(src.id).name}」の能力）${ok ? '' : `（${why}）`}`, () => send({ t: 'tap', k: c.k, v: true, as: 'tt', via: src.k }), !ok]; }) : []),
-      mine && linesAt(x, 'tapAbility').length ? (() => { const why = R.playLock(s, x, bt.net.uid, 'tt') || cantAttackReason(c); return [why && why !== '攻撃できないクリーチャーです' ? `TT能力を使う（${why}）` : 'TT能力を使う（攻撃するかわりにタップ）', () => send({ t: 'tap', k: c.k, v: true, as: 'tt' }), !!why && why !== '攻撃できないクリーチャーです']; })() : null,
+      mine && !gear && linesAt(x, 'tapAbility').length ? (() => { const why = R.playLock(s, x, bt.net.uid, 'tt') || cantAttackReason(c); return [why && why !== '攻撃できないクリーチャーです' ? `TT能力を使う（${why}）` : 'TT能力を使う（攻撃するかわりにタップ）', () => send({ t: 'tap', k: c.k, v: true, as: 'tt' }), !!why && why !== '攻撃できないクリーチャーです']; })() : null,
       '-',
       MAN(['破壊する（墓地へ）', () => mv(c.k, 'grave', { as: 'destroy' })]),
       MAN(['手札に戻す', () => mv(c.k, 'hand')]),

@@ -2252,7 +2252,11 @@
       }
       case 'tap': {
         if (!(f.zone === 'mana' || f.zone === 'battle')) return false;
-        if (a.as === 'tt') { const why = playLock(s, s.infoOf(c.id), a.by, 'tt'); if (why) return warn(why); }
+        if (a.as === 'tt') {
+          // TT能力を使えるのはクリーチャーだけ（クロスギアのTT能力は、クロスしたクリーチャーをタップして使う）
+          if (f.zone !== 'battle' || (s.infoOf(c.id) || {}).type === 'クロスギア') return warn('TT能力はクリーチャーをタップして使います（クロスギア自身はTT能力を使えません）');
+          const why = playLock(s, s.infoOf(c.id), a.by, 'tt'); if (why) return warn(why);
+        }
         c.tapped = !!a.v;
         log(a.as === 'tt' ? `${p.name} が${cn}をタップしてTT能力を使った` : `${p.name} が${whose(f.p)}${cn}を${a.v ? 'タップ' : 'アンタップ'}`, a.as === 'tt' ? { attack: true, ev: { cid: c.id, kind: 'TT', trig: 'タップして使った' } } : undefined); return true;
       }
