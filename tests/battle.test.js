@@ -1694,3 +1694,21 @@ test('ハングリー・ガントレット：クロスギア自身はTT能力を
   s = r.add(r.P, 'tap', { k: cr, v: true, as: 'tt', via: g });
   assert.ok(r.card(cr).tapped);
 });
+
+test('紅神龍ジャガルザー：TRの「自分のクリーチャーすべてに「スピードアタッカー」を与える」は自身にも効く', () => {
+  const r = room(['紅神龍ジャガルザー', ...DECK.slice(0, 9)]);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (nm) => { const c = r.get(s, P, nm); s = r.add(P, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  const card = (k) => B.find(s, k).card;
+  const bol = put('ボルシャック・ドラゴン');
+  s = r.add(P, 'end'); s = r.add(O, 'end');
+  const jg = put('紅神龍ジャガルザー');
+  const other = put('青銅の鎧');
+  assert.ok(B.rules.sick(s, card(jg)), 'TRの前は召喚酔い');
+  s = r.add(P, 'attack', { k: bol, target: 'player', breaks: s.players[O].shield.slice(0, 1).map((c) => c.k) });
+  if (s.pending && s.pending.stage === 'block') s = r.add(O, 'block', { k: null });
+  while (s.pending && s.pending.stage === 'trigger') s = r.add(O, 'trigger', { k: s.pending.broken[0], use: false });
+  assert.ok(!B.rules.sick(s, card(jg)), 'ジャガルザー自身もスピードアタッカー');
+  assert.ok(!B.rules.sick(s, card(other)), '他のクリーチャーもスピードアタッカー');
+});

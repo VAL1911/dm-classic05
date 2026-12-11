@@ -347,8 +347,8 @@
       const m = body.match(/^(?:(.+?)、)?このクリーチャー(?:のパワーは\+[0-9]+され、|は|に)/);
       if (m && /を(?:得|与え)/.test(body) && (!m[1] || condOK(s, m[1], uid, c))) return true;
     }
+    // 「自分のクリーチャーすべてに」は、能力を持つクリーチャー自身も含む（紅神龍ジャガルザー）。「他の」は specMatch で除く
     for (const u of s.order) for (const src of s.players[u].battle) {
-      if (src.k === c.k) continue;
       const info = s.infoOf(src.id);
       if (!info) continue;
       for (const t of info.text) {
