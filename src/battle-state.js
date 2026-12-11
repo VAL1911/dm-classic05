@@ -1370,7 +1370,11 @@
   function evoSlotOk(s, want, t, uid) {
     const ti = s.infoOf(t.id);
     // 式神イノセント：MM−どんな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい
-    if (has(ti, /^MM\s*[−\-ー]\s*どんな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい/) && prefixActive(s, 'MM', uid)) return true;
+    // 無垢の宝剣：好きな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい（前置きなし）
+    for (const line of ti.text) {
+      const m = line.match(/^(?:(MM)\s*[−\-ー]\s*)?(?:どんな|好きな)種族の進化クリーチャーを、このクリーチャーの上に置いてもよい/);
+      if (m && (!m[1] || prefixActive(s, 'MM', uid))) return true;
+    }
     if (want.includes('サバイバー') && (isSurvivor(ti) || battleCards(s, uid).some((o) => has(s.infoOf(o.id), /^自分のクリーチャーはすべて、種族にサバイバーを追加する/)))) return true;
     return want.some((w) => ti.races.some((r) => r.includes(w)));
   }

@@ -1719,3 +1719,16 @@ test('処罰の精霊ウラルス：相手のシールドも表向きにでき�
   assert.ok(B.find(s, sh).card.up, '相手のシールドが表向きになる');
   assert.ok(s.log.at(-1).text.includes('シールドを1枚表向きにした'));
 });
+
+test('進化：無垢の宝剣の上には、好きな種族の進化クリーチャーを置ける', () => {
+  const r = stRoom(['無垢の宝剣', '永刻のクイーン・メイデン', '機神装甲ヴァルカイザー', ...DECK.slice(0, 7)]);
+  const blade = r.put(r.P, '無垢の宝剣'), bronze = r.put(r.P, '青銅の鎧');
+  const S = r.S(), id = (n) => byName(n).id;
+  assert.ok(SR.evoOk(S, id('永刻のクイーン・メイデン'), r.card(blade), r.P), 'スピリット・クォーツの進化を置ける');
+  assert.ok(SR.evoOk(S, id('機神装甲ヴァルカイザー'), r.card(blade), r.P), 'ヒューマノイドの進化も置ける');
+  assert.ok(!SR.evoOk(S, id('永刻のクイーン・メイデン'), r.card(bronze), r.P), 'ほかのクリーチャーの上には置けない');
+  const qm = [...r.S().players[r.P].hand, ...r.S().players[r.P].deck].find((x) => byId[x.id].name === '永刻のクイーン・メイデン');
+  r.add(r.P, 'move', { k: qm.k, to: 'hand' });
+  const s2 = r.add(r.P, 'evolve', { k: qm.k, onto: blade });
+  assert.ok(s2.players[r.P].battle.some((x) => x.k === qm.k), '盤面の操作でも進化できる');
+});
