@@ -1843,7 +1843,7 @@
         return true;
       }
       case 'draw': {
-        const n = Math.max(1, Math.min(10, a.n | 0 || 1));
+        const n = Math.max(1, Math.min(40, a.n | 0 || 1));
         let i = 0;
         for (; i < n && p.deck.length; i++) p.hand.push(p.deck.shift());
         (s.drawCount ||= {})[a.by] = ((s.drawCount || {})[a.by] || 0) + i; // ギガブランド：このターンに引いた枚数
@@ -2548,6 +2548,7 @@
           : a.as === 'cast' ? `呪文${cn}を唱えた（${charger ? 'チャージャー：マナゾーンへ' : '墓地へ'}）`
           : a.as === 'generate' ? `${cn}をジェネレート`
           : a.as === 'destroy' ? `${whose(f.p)}${cn}を破壊`
+          : f.zone === 'shield' && to === 'hand' && a.fx && f.p === a.by ? 'シールドを1枚手札に加えた'
           : f.zone === 'shield' && to === 'hand' ? `${whose(f.p)}シールドを1枚ブレイク（${f.p === a.by ? '' : owner(f.p) + 'の'}手札へ）`
           : `${whose(f.p)}${from}の${label}を${to === 'deck' ? (a.pos === 'bottom' ? '山札の下' : '山札の上') : ZONE_NAME[to]}へ${a.tapped && to === 'mana' ? '（タップして）' : ''}`;
         if (repl && repl.shuffle) dest.deck = shuffled(dest.deck, (s.seed ^ strHash(a.id)) >>> 0);

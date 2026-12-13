@@ -1795,3 +1795,9 @@ test('山札の上からマナへ：10枚を超えても置け、タップして
   assert.strictEqual(s.players[r.P].mana.length, m0 + 12);
   assert.ok(s.players[r.P].mana.slice(-12).every((c) => c.tapped));
 });
+
+test('一度に引ける枚数は10枚を超えてもよい（悪魔の契約で多く墓地に置いたとき）', () => {
+  const r = stRoom(DECK.slice(0, 10)); const h0 = r.S().players[r.P].hand.length;
+  const s = r.add(r.P, 'draw', { n: 12 });
+  assert.strictEqual(s.players[r.P].hand.length, h0 + 12);
+});

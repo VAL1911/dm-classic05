@@ -2938,6 +2938,40 @@
       const bk = sh.length <= n ? sh.map((c) => c.k) : await askPick(`ブレイクする自分のシールドを選んでください（${n}枚）`, sh, n, n);
       if (bk && bk.length) send({ t: 'breakShield', target: me, ks: bk, src: src.k });
     }],
+    // パワーの合計がN以下になるように相手のクリーチャーを好きな数選んで破壊（地獄万力・地獄スクラッパー・インフェルノ・シザース・血風聖霊ザーディア）。
+    // ザーディアは、その後に山札の上から1枚をシールドへ
+    [/相手のクリーチャーを、?パワーの合計が([0-9]+)以下になるよう(?:に)?好きな数選び、破壊する/, (ctx) => 'パワーの合計が上限以下になるように、相手のクリーチャーを好きな数選んで破壊', async (src, ctx, text) => {
+      const lim = +text.match(/パワーの合計が([0-9]+)以下/)[1];
+      const s = bt.state, me = bt.net.uid;
+      for (;;) {
+        const ks = await pickCreatures(`破壊する相手のクリーチャーを選んでください（パワーの合計が${lim}以下になるように・好きな数）`, (c, u) => u !== me && !R.untargetable(s, c, me), 0, 99);
+        if (!ks) return false;
+        const sum = ks.reduce((n, k) => n + R.power(bt.state, DMBattle.find(bt.state, k).card), 0);
+        if (sum > lim) { toast(`パワーの合計が${sum}です。${lim}以下になるように選び直してください`); continue; }
+        for (const k of ks) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
+        break;
+      }
+      if (/その後、自分の山札の上から1枚目を、?裏向きのまま自分のシールドに加える/.test(text)) { await sleep(80); send({ t: 'deckTop', to: 'shield', n: 1 }); }
+    }],
+    // 悪魔の契約：マナゾーンから好きな枚数を墓地に置き、同じ枚数引く
+    [/^好きな枚数のカードを、自分のマナゾーンから墓地に置く。その後、同じ枚数のカードを引く/, 'マナゾーンから好きな枚数を墓地に置き、同じ枚数引く', async () => {
+      const ks = await pickZone('mana', 'mine', '墓地に置くマナゾーンのカードを選んでください（好きな枚数。同じ枚数引く）', 0, 99);
+      if (!ks) return false;
+      for (const k of ks) { mv(k, 'grave'); await sleep(60); }
+      if (ks.length) send({ t: 'draw', n: ks.length });
+    }],
+    // デビル・ドレーン：シールドを好きな数手札に加える（S・トリガーは使えない）
+    [/^自分のシールドを好きな数、自分の手札に加える。ただし、その「S・トリガー」は使えない/, 'シールドを好きな数手札に加える（S・トリガーは使えない）', async () => {
+      const ks = await pickZone('shield', 'mine', '手札に加えるシールドを選んでください（好きな数。S・トリガーは使えません）', 0, 99);
+      if (!ks) return false;
+      for (const k of ks) { mv(k, 'hand'); await sleep(60); }
+    }],
+    // 混沌魚：攻撃する時、自分の他の水のクリーチャーの数まで、好きな枚数引いてよい（1枚ずつ引くか選ぶ）
+    [/^このクリーチャーが攻撃するとき、自分の山札から好きな枚数のカードを引いてよい。ただし、その枚数は、バトルゾーンにある自分の他の水のクリーチャーの数までであること/, '自分の他の水のクリーチャーの数まで、好きな枚数引く', async (src) => {
+      const n = myCreatures().filter((c) => c.k !== src.k && card(c.id).civ.includes('水')).length;
+      if (!n) { toast('自分の他の水のクリーチャーがいないので、引けません'); return; }
+      await drawEach(n, '自分の他の水のクリーチャー');
+    }],
     // ショック・ハリケーン：自分のクリーチャーを好きな数戻し、同じ数まで相手のクリーチャーを戻す
     [/^バトルゾーンにある自分のクリーチャーを好きな数選び、自分の手札に戻す。その後、バトルゾーンにある相手のクリーチャーを同じ数選び、持ち主の手札に戻してもよい/, '自分のクリーチャーを好きな数戻し、同じ数まで相手のクリーチャーを戻す', async () => {
       const me = bt.net.uid;
