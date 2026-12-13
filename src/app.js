@@ -2943,14 +2943,14 @@
     [/相手のクリーチャーを、?パワーの合計が([0-9]+)以下になるよう(?:に)?好きな数選び、破壊する/, (ctx) => 'パワーの合計が上限以下になるように、相手のクリーチャーを好きな数選んで破壊', async (src, ctx, text) => {
       const lim = +text.match(/パワーの合計が([0-9]+)以下/)[1];
       const s = bt.state, me = bt.net.uid;
-      for (;;) {
-        const ks = await pickCreatures(`破壊する相手のクリーチャーを選んでください（パワーの合計が${lim}以下になるように・好きな数）`, (c, u) => u !== me && !R.untargetable(s, c, me), 0, 99);
-        if (!ks) return false;
-        const sum = ks.reduce((n, k) => n + R.power(bt.state, DMBattle.find(bt.state, k).card), 0);
-        if (sum > lim) { toast(`パワーの合計が${sum}です。${lim}以下になるように選び直してください`); continue; }
-        for (const k of ks) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
-        break;
-      }
+      // パワーは選ぶ時点のもの（パワーを上げる効果を含む。パワーアタッカーは攻撃中だけなので含まない）
+      const pw = (k) => { const f = DMBattle.find(bt.state, k); return f ? R.power(bt.state, f.card) : 0; };
+      const cs = s.order.flatMap((u) => u === me ? [] : s.players[u].battle.filter((c) => R.isCreature(card(c.id)) && !R.untargetable(s, c, me)).map((c) => ({ k: c.k, id: c.id, uid: u, zone: 'battle', label: '相手' })));
+      if (!cs.length) { toast('対象になるクリーチャーがいません'); return; }
+      const ks = await askPick(`破壊する相手のクリーチャーを選んでください（パワーの合計が${lim}以下になるように・好きな数）`, cs, 0, cs.length,
+        { gauge: (sel) => ({ label: 'パワーの合計', now: sel.reduce((n, k) => n + pw(k), 0), max: lim }) });
+      if (!ks) return false;
+      for (const k of ks) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
       if (/その後、自分の山札の上から1枚目を、?裏向きのまま自分のシールドに加える/.test(text)) { await sleep(80); send({ t: 'deckTop', to: 'shield', n: 1 }); }
     }],
     // 悪魔の契約：マナゾーンから好きな枚数を墓地に置き、同じ枚数引く
@@ -4071,11 +4071,16 @@
 
   /** 候補の一覧からカードを選ぶ。選んだ k の配列、やめたら null */
   function askPick(...args) { return trackAsk(askPick0(...args)); }
-  function askPick0(msg, cands, min, max) {
+  /**
+   * opts.gauge(sel) → { label, now, max }：選んでいる間の合計を「now/max」で出す（収まっていれば緑、超えたら赤で決定できない）。
+   * パワーの合計がN以下になるように選ぶ（地獄万力など）
+   */
+  function askPick0(msg, cands, min, max, opts = {}) {
     return new Promise((resolve) => {
       let sel = [];
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const draw = () => {
+        const gauge = opts.gauge ? opts.gauge(sel) : null;
         const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
           h('p', { style: 'margin-top:0' }, msg),
           h('div.pay-list', null, cands.map((c) => {
@@ -4093,9 +4098,11 @@
               h('input', { type: 'checkbox', checked: on, onchange: () => { sel = on ? sel.filter((k) => k !== c.k) : [...sel, c.k]; if (sel.length > max) sel.shift(); draw(); } }),
               h('span.cost', null, x.cost), x.name, h('span.note', null, `${c.uid === bt.net.uid ? '自分' : pl.name}の${DMBattle.ZONE_NAME[c.zone]}${c.zone === 'battle' ? '・パワー' + R.power(bt.state, DMBattle.find(bt.state, c.k).card) : ''}${c.tapped ? '・タップ中' : ''}`));
           })),
+          gauge ? h('p.pick-gauge', { style: `margin:10px 0 0;font-weight:bold;font-size:1.1em;color:${gauge.now <= gauge.max ? 'var(--ok, #3fb950)' : 'var(--danger, #f85149)'}` },
+            `${gauge.label}：${gauge.now}/${gauge.max}`) : null,
           h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' },
             h('button.btn', { onclick: () => done(null) }, 'やめる'),
-            h('button.btn.primary', { disabled: sel.length < min || sel.length > max, onclick: () => done(sel) }, `決定（${sel.length}枚）`)));
+            h('button.btn.primary', { disabled: sel.length < min || sel.length > max || (gauge && gauge.now > gauge.max), onclick: () => done(sel) }, `決定（${sel.length}枚）`)));
         $('#modal').replaceChildren(box); $('#modal').classList.add('on');
       };
       draw();
