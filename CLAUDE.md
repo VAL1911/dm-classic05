@@ -15,6 +15,7 @@ GitHub Pages で公開（リポジトリ val1911/dm-classic05）。対戦相手�
 ## セッションの分け方と引き継ぎ（2026-12〜）
 
 - 作業は2つのセッションに分けている：**Web版のメンテナンス**（不具合報告・UI/UX）と **VRChat版の仕様・制作**。会話は共有されないので、決めたことは必ず docs に書く。
+- **依頼を受けて作業を始める前と、push する前に、毎回 `git pull` する**（もう一方のセッションの変更を取り込むため。pull せずに push するとぶつかる）。
 - **ルールの判断・カードの処理の解釈を決めたら `docs/rules-decisions.md` に追記する**（Web版のセッションが書く。VRChat版も同じ判断に従う）。
 - VRChat版の合意・未決は `docs/vrchat-spec.md`。VR体験のために Web版と変えるところは、ここに差分として書く。
 - VRChat版の作業を始める前に `git pull` し、`docs/vrchat-spec.md` と `docs/rules-decisions.md` を読む。
