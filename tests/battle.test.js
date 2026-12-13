@@ -1743,3 +1743,13 @@ test('死蝶将軍レイラ：MM（マナ7枚以上）でパワー+7000と「W�
   assert.strictEqual(SR.power(s, r.card(ly)), p0 + 7000);
   assert.strictEqual(SR.breakers(s, r.card(ly)), 2, 'W・ブレイカーを得る');
 });
+
+test('ルナ・エクリプス：自分の他のクリーチャーが進化してバトルゾーンに出ても手札に戻る', () => {
+  const r = stRoom(['死蝶将軍レイラ', '死皇帝ベルセバ', 'ルナ・エクリプス', ...DECK.slice(0, 7)]);
+  const ly = r.put(r.P, '死蝶将軍レイラ'); const lu = r.put(r.P, 'ルナ・エクリプス');
+  assert.strictEqual(zoneOf(r.S(), lu), 'battle', 'ルナ・エクリプスを最後に出したので場に残る');
+  const be = findIn(r, r.P, '死皇帝ベルセバ'); r.add(r.P, 'move', { k: be, to: 'hand' });
+  const s = r.add(r.P, 'evolve', { k: be, onto: ly });
+  assert.strictEqual(zoneOf(s, be), 'battle', 'ベルセバが進化して出た');
+  assert.strictEqual(zoneOf(s, lu), 'hand', 'ルナ・エクリプスは手札に戻る');
+});

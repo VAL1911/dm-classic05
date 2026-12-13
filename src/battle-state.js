@@ -1400,6 +1400,16 @@
    * t が変身中（アカシック・サード）なら、進化クリーチャーもターンの終わりまで変身先のまま（公式Q&A：進化しても効果を引き継ぐ）。
    * ターンの終わりに進化クリーチャーに戻る
    */
+  /** ルナ・エクリプス：自分の他のクリーチャーをバトルゾーンに出す時、このクリーチャーを手札に戻す（召喚・効果で出す・進化） */
+  function lunaReturn(s, uid, enteringK, aid) {
+    const p = s.players[uid];
+    for (const lu of p.battle.slice()) {
+      if (lu.k === enteringK || !has(s.infoOf(lu.id), /^自分の他のクリーチャーをバトルゾーンに出す時、このクリーチャーを自分の手札に戻す/)) continue;
+      p.battle.splice(p.battle.indexOf(lu), 1); for (const g of lu.gears) p.battle.push(fresh(g));
+      p.hand.push(fresh(lu), ...lu.under.map(fresh)); recordEvent(s, aid, { t: 'leave', k: lu.k, id: lu.id, uid });
+      s.log.push({ by: uid, text: `「${s.nameOf(lu.id)}」は自分の他のクリーチャーがバトルゾーンに出たので手札に戻った` });
+    }
+  }
   function putEvolution(s, uid, x, t, aid, t2) {
     x.under = [fresh(t.card), ...t.card.under.map(fresh), ...(t2 ? [fresh(t2.card), ...t2.card.under.map(fresh)] : [])];
     x.gears = t2 ? [...(t.card.gears || []), ...(t2.card.gears || [])] : t.card.gears;
@@ -1417,6 +1427,8 @@
     }
     const tt = find(s, t.card.k);
     if (tt) tt.list.splice(tt.idx, 1, x); else s.players[uid].battle.push(x);
+    // 進化クリーチャーもバトルゾーンに出るので、ルナ・エクリプスは手札に戻る（進化元になったルナ・エクリプスは下にあるので戻らない）
+    lunaReturn(s, uid, x.k, aid);
   }
   /**
    * いまのステップ：'charge'（マナチャージ）→ 'main'（メイン）→ 'attack'（攻撃）。
@@ -2497,14 +2509,7 @@
           else { x.tapped = to === 'mana' && (!!a.tapped || !!(repl && repl.tapped) || isMulti(s, x.id) || manaEntersTapped(s, f.p)); if (to === 'battle') { x.entered = s.turn; if (x === moving[0] && entersTapped(s, x.id, f.p)) x.tapped = true; } dest[to].push(x); }
         }
         // ルナ・エクリプス：自分の他のクリーチャーをバトルゾーンに出す時、このクリーチャーを手札に戻す
-        if (to === 'battle' && f.zone !== 'battle' && rules.isCreature(s.infoOf(c.id))) {
-          for (const lu of dest.battle.slice()) {
-            if (lu.k === c.k || !has(s.infoOf(lu.id), /^自分の他のクリーチャーをバトルゾーンに出す時、このクリーチャーを自分の手札に戻す/)) continue;
-            dest.battle.splice(dest.battle.indexOf(lu), 1); for (const g of lu.gears) dest.battle.push(fresh(g));
-            dest.hand.push(fresh(lu), ...lu.under.map(fresh)); recordEvent(s, a.id, { t: 'leave', k: lu.k, id: lu.id, uid: f.p });
-            s.log.push({ by: f.p, text: `「${name(lu.id)}」は自分の他のクリーチャーがバトルゾーンに出たので手札に戻った` });
-          }
-        }
+        if (to === 'battle' && f.zone !== 'battle' && rules.isCreature(s.infoOf(c.id))) lunaReturn(s, f.p, c.k, a.id);
         const from = f.parent ? (f.sub === 'under' ? '進化元' : 'クロスギア') : ZONE_NAME[f.zone];
         const shown = PUBLIC[f.zone] || PUBLIC[to] || f.parent;
         const label = shown ? cn : '1枚';
