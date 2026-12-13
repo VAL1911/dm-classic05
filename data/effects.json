@@ -620,7 +620,7 @@
 "DM-09-022":{"keywords":[],"lines":[{"h":"1a2l6yc","kind":"ability","timing":"spell","effects":[{"type":"destroy"}]}]},
 "DM-09-023":{"keywords":["evolution"],"lines":[{"h":"1x7jdt4","kind":"keyword"},{"h":"1n30uot","kind":"ability","timing":"attack","effects":[{"type":"unblockable"}],"conditional":true},{"h":"w3h443","kind":"ability","timing":"blocked","effects":[{"type":"powerUp","n":3000}]}]},
 "DM-09-024":{"keywords":["wbreaker"],"lines":[{"h":"e5rlf7","kind":"ability","timing":"static"},{"h":"13i6k40","kind":"ability","timing":"static","effects":[{"type":"grantKeyword"}]}]},
-"DM-09-025":{"keywords":[],"lines":[{"h":"dle6r8","kind":"ability","timing":"spell","effects":[{"type":"tap"}]}]},
+"DM-09-025":{"keywords":[],"lines":[{"h":"dle6r8","kind":"ability","timing":"spell","effects":[{"type":"deckToMana"}]}]},
 "DM-09-026":{"keywords":["tt"],"lines":[{"h":"uzasmf","kind":"mechanic"},{"h":"51f4p4","kind":"ability","prefix":"TT","timing":"tapAbility","effects":[{"type":"untap"}]}]},
 "DM-09-027":{"keywords":["blocker"],"lines":[{"h":"1lt4dp6","kind":"keyword"},{"h":"r5bvc1","kind":"ability","timing":"static","effects":[{"type":"cannotAttack"}]},{"h":"mqu23l","kind":"ability","timing":"turnEnd","effects":[{"type":"untap"}],"optional":true}]},
 "DM-09-028":{"keywords":["strigger"],"lines":[{"h":"11n1e1","kind":"keyword"},{"h":"jkhds6","kind":"ability","timing":"spell","effects":[{"type":"grantKeyword"}]}]},

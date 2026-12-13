@@ -81,7 +81,7 @@
     ['oppDeck', /相手の山札/],
     ['draw', /カードを([0-9]+)枚(?:まで)?引|枚数のカードを引|カードを引/, 1],
     ['deckToShield', /山札の(?:上から|一番上の).*シールドに加え/],
-    ['deckToMana', /山札の(?:上から|一番上の).*マナゾーンに(?:置|加え)/],
+    ['deckToMana', /山札の(?:上から|一番上の).*マナゾーンに(?:タップして)?(?:置|加え)/],
     ['deckToGrave', /山札の(?:上から|一番上の).*墓地に置/],
     ['shieldPeek', /シールドを([0-9]+)?枚?(?:まで)?(?:選んで)?見/],
     ['shieldToHand', /シールドを.*手札に加え|裏向きのまま選び、自分の手札に加え/],
@@ -149,6 +149,7 @@
       if (type === 'search' && effects.some((e) => e.type === 'topLook')) continue;
       if (type === 'destroy' && effects.some((e) => e.type === 'replaceDestroy')) continue;
       if (type === 'tap' && effects.some((e) => e.type === 'untap')) continue;
+      if (type === 'tap' && effects.some((e) => e.type === 'deckToMana') && /マナゾーンにタップして/.test(body)) continue; // 山札から「マナゾーンにタップして置く」（クリスタル・フュージョン）
       if (type === 'toGrave' && effects.some((e) => /Grave|destroy|Discard|discard/.test(e.type))) continue;
       if (type === 'shieldPeek' && effects.some((e) => e.type === 'shieldToHand' || e.type === 'shieldToGrave')) continue;
       const e = { type };

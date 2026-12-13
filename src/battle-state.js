@@ -2219,7 +2219,7 @@
         return true;
       }
       case 'deckTop': {
-        const to = a.to, n = Math.max(1, Math.min(10, a.n | 0 || 1));
+        const to = a.to, n = Math.max(1, Math.min(40, a.n | 0 || 1));
         if (!ZONES.includes(to) || to === 'deck') return false;
         const moved = p.deck.splice(0, n);
         if (!moved.length) return warn(`${p.name} の山札がありません`);

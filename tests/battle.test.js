@@ -1788,3 +1788,10 @@ test('デモニック・プロテクター：クロスしていたクリーチ�
   assert.ok(evs.some((ev) => ev.t === 'gearDestroyed' && ev.k === g), '出来事が残る');
   assert.strictEqual(zoneOf(s, g), 'battle', 'クロスギアはバトルゾーンに残る');
 });
+
+test('山札の上からマナへ：10枚を超えても置け、タップして置ける（クリスタル・フュージョン）', () => {
+  const r = stRoom(DECK.slice(0, 10)); const m0 = r.S().players[r.P].mana.length;
+  const s = r.add(r.P, 'deckTop', { to: 'mana', n: 12, tapped: true });
+  assert.strictEqual(s.players[r.P].mana.length, m0 + 12);
+  assert.ok(s.players[r.P].mana.slice(-12).every((c) => c.tapped));
+});

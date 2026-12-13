@@ -76,3 +76,7 @@ test('「山札の一番上のカードを自分のマナゾーンに置いて�
   assert.deepStrictEqual(r.effects.map((e) => e.type), ['deckToMana']);
   assert.ok(r.optional);
 });
+test('「マナゾーンにあるカードと同じ枚数のカードを、山札の上からマナゾーンにタップして置く」は山札からマナへ（クリスタル・フュージョン）', () => {
+  const r = E.classifyLine('自分のマナゾーンにあるカードと同じ枚数のカードを、自分の山札の上からマナゾーンにタップして置く。');
+  assert.deepStrictEqual(r.effects.map((e) => e.type), ['deckToMana']);
+});

@@ -3914,7 +3914,17 @@
       }
       // falls through
       case 'draw0': return { desc: `カードを${N}枚${tg.upTo ? 'まで' : ''}引く`, run: async () => { let n = N; if (/まで/.test(text)) { const d = await drawEach(N); return d === null ? false : d ? true : 'none'; } send({ t: 'draw', n }); return true; } };
-      case 'deckToMana': { const n = (text.match(/上から([0-9]+)枚/) || [])[1] || 1; return { desc: `山札の上から${n}枚をマナゾーンへ`, run: async () => { send({ t: 'deckTop', to: 'mana', n: +n }); return true; } }; }
+      case 'deckToMana': {
+        const tapped = /マナゾーンにタップして/.test(text);
+        // 「自分のマナゾーンにあるカードと同じ枚数」（クリスタル・フュージョン）は、処理する時のマナの枚数
+        const sameAsMana = /自分のマナゾーンにあるカードと同じ枚数/.test(text);
+        const n = sameAsMana ? null : +((text.match(/上から([0-9]+)枚/) || [])[1] || 1);
+        return { desc: `山札の上から${sameAsMana ? 'マナゾーンのカードと同じ枚数' : n + '枚'}をマナゾーンへ${tapped ? '（タップして置く）' : ''}`, run: async () => {
+          const k = sameAsMana ? bt.state.players[bt.net.uid].mana.length : n;
+          if (!k) return true;
+          send(tapped ? { t: 'deckTop', to: 'mana', n: k, tapped: true } : { t: 'deckTop', to: 'mana', n: k }); return true;
+        } };
+      }
       case 'deckToShield': { const n = (text.match(/上から([0-9]+)枚/) || [])[1] || 1; return { desc: `山札の上から${n}枚をシールドへ`, run: async () => { send({ t: 'deckTop', to: 'shield', n: +n }); return true; } }; }
       case 'deckToGrave': { const n = (text.match(/上から([0-9]+)枚/) || [])[1] || 1; return { desc: `山札の上から${n}枚を墓地へ`, run: async () => { send({ t: 'deckTop', to: 'grave', n: +n }); return true; } }; }
       case 'randomDiscard': return { desc: `相手の手札を見ないで${N}枚捨てさせる`, run: async () => { send({ t: 'randomDiscard', target: opp, n: N }); return true; } };
