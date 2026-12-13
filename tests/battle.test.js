@@ -438,6 +438,17 @@ test('可能であれば攻撃する・攻撃先の強制・可能であれば�
   const le = put(O, 'ルナ・イーグル');
   assert.strictEqual(B.rules.mustBlock(s, card(le)), true);
   assert.strictEqual(B.rules.mustBlock(s, card(ab)), false);
+  // 攻撃誘導：召喚酔いのクリーチャーは受けない／攻撃するなら指定されたクリーチャーを攻撃する（盤面の処理でも止める）
+  const nb = put(P, '青銅の鎧');
+  assert.deepStrictEqual(B.rules.forcedTargets(s, card(nb)), [], '召喚酔いのクリーチャーは攻撃誘導を受けない');
+  assert.strictEqual(s.active, P);
+  const n0 = s.log.length;
+  s = r.add(P, 'attack', { k: dg, target: 'player', breaks: [] });
+  assert.ok(!card(dg).tapped && /を攻撃しなければなりません/.test(s.log.at(-1).text) && s.log.length === n0 + 1, 'プレイヤーは攻撃できない');
+  s = r.add(P, 'attack', { k: dg, target: ts });
+  assert.ok(!card(dg).tapped, 'ほかのタップされたクリーチャーも攻撃できない');
+  s = r.add(P, 'attack', { k: dg, target: ab });
+  assert.ok(card(dg).tapped && s.pending && s.pending.target === ab, 'アバス・ノナリスは攻撃できる');
 });
 
 test('種族を選ぶ効果：ペトローバの種族・ターンをまたぐ一時効果・パワー以下にブロックされない・破壊時に手札へ', () => {

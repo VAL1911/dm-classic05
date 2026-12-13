@@ -668,6 +668,8 @@
   /** 攻撃しなければならないクリーチャー（アバス・ノナリス、不落の超人、戦いの化身）。攻撃できるものだけ。なければ [] */
   function forcedTargets(s, attacker) {
     const au = ownerOf(s, attacker.k), out = [];
+    // 攻撃誘導を受けないもの：召喚酔い・「攻撃できない」の一時的な例外でプレイヤーだけ攻撃できる、クリーチャーを攻撃できない（dmwiki「攻撃誘導」）
+    if (rules.sick(s, attacker) || rules.cantAttack(s, attacker)) return out;
     for (const u of s.order) {
       if (u === au) continue;
       for (const t of s.players[u].battle) {
@@ -2313,6 +2315,8 @@
         }
         const prot = !t && rules.protectedFrom(s, c, s.order.find((u) => u !== a.by));
         if (prot) return warn(prot);
+        // 攻撃誘導（アバス・ノナリス・不落の超人・戦いの化身）：攻撃するなら、指定されたクリーチャーのどれかを攻撃する（攻撃しないのは自由）
+        { const forced = forcedTargets(s, c); if (forced.length && !(t && forced.includes(t.card.k))) return warn(`${cn}が攻撃するなら、${forced.map((k) => `「${name(find(s, k).card.id)}」`).join('か')}を攻撃しなければなりません`); }
         c.tapped = true;
         // タップしたことでパワーが0以下になった（古の羅漢バグレンなど）：攻撃する前に破壊される
         if (rules.power(s, c) <= 0) {
