@@ -1593,7 +1593,7 @@
   async function mustAttackOK() {
     const left = mustAttackLeft();
     if (!left.length) return true;
-    await askChoice(`次のクリーチャーは「可能であれば攻撃する」ので、攻撃しなければターンを終了できません。\n${left.map((c) => '「' + card(c.id).name + '」').join('、')}\n（タップ能力を使ってタップした場合は、攻撃しなくてかまいません）`, [['ok', '戻る', true]]);
+    await askChoice(`以下のクリーチャーが攻撃していない為、ターンを終了できません。\n${left.map((c) => '「' + card(c.id).name + '」').join('\n')}`, [['ok', '戻る', true]]);
     return false;
   }
 
