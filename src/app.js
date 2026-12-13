@@ -2463,12 +2463,19 @@
           const ks = cs.length === 1 ? [cs[0].k] : await askPick('このターン攻撃させるクリーチャーを選んでください（ポゼスト・マフラー）', cs.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'battle' })), 1, 1);
           for (const k of ks || []) send({ t: 'force', k, turn: bt.state.turn, src: c.id }); } }]);
       }
-      if (has(c, /^各プレイヤーは、自分のターンのはじめにカードをアンタップした時、自分自身のマナゾーンのカードを好きな枚数タップしてもよい/)) after.push([c, { desc: 'マナを2枚タップするごとに、自分のクリーチャーを1体アンタップ', optional: true, run: async () => {
-        const mana = P().mana.filter((x) => !x.tapped), cs = myCreatures().filter((x) => x.tapped).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'battle' }));
-        const n = Math.min(Math.floor(mana.length / 2), cs.length);
-        if (!n) { toast('アンタップできるクリーチャーかマナが足りません'); return; }
-        const ks = await askPick(`アンタップするクリーチャーを選んでください（${n}体まで。1体につきマナを2枚タップ）`, cs, 0, n);
-        for (const [i, k] of (ks || []).entries()) { send({ t: 'tap', k: mana[i * 2].k, v: true }); send({ t: 'tap', k: mana[i * 2 + 1].k, v: true }); send({ t: 'tap', k, v: false }); await sleep(60); } } }]);
+      // ルナ・フォートレス：タップするマナを好きな枚数選び（1枚だけでもよい）、タップした2枚につき1体、アンタップするクリーチャーを選ぶ
+      if (has(c, /^各プレイヤーは、自分のターンのはじめにカードをアンタップした時、自分自身のマナゾーンのカードを好きな枚数タップしてもよい/)) after.push([c, { desc: 'マナを好きな枚数タップし、2枚につき自分のクリーチャーを1体アンタップ', optional: true, run: async () => {
+        const mana = P().mana.filter((x) => !x.tapped).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana' }));
+        if (!mana.length) { toast('タップできるマナがありません'); return; }
+        const tapped = myCreatures().filter((x) => x.tapped).length;
+        const ms = await askPick(`タップするマナを選んでください（好きな枚数。2枚につき自分のクリーチャーを1体アンタップ。タップされている自分のクリーチャー：${tapped}体）`, mana, 0, mana.length);
+        if (!ms || !ms.length) return;
+        for (const k of ms) { send({ t: 'tap', k, v: true }); await sleep(40); }
+        const n = Math.floor(ms.length / 2);
+        const cs = myCreatures().filter((x) => x.tapped).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'battle' }));
+        if (!n || !cs.length) return;
+        const ks = await askPick(`アンタップするクリーチャーを選んでください（${Math.min(n, cs.length)}体まで）`, cs, 0, Math.min(n, cs.length));
+        for (const k of ks || []) { send({ t: 'tap', k, v: false }); await sleep(60); } } }]);
     }
     for (const [c, it] of [...draws, ...after]) add(c, it);
     return items;
