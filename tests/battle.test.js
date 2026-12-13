@@ -1732,3 +1732,14 @@ test('進化：無垢の宝剣の上には、好きな種族の進化クリー�
   const s2 = r.add(r.P, 'evolve', { k: qm.k, onto: blade });
   assert.ok(s2.players[r.P].battle.some((x) => x.k === qm.k), '盤面の操作でも進化できる');
 });
+
+test('死蝶将軍レイラ：MM（マナ7枚以上）でパワー+7000と「W・ブレイカー」を得る', () => {
+  const r = stRoom(['死蝶将軍レイラ', ...DECK.slice(0, 9)]); const ly = r.put(r.P, '死蝶将軍レイラ');
+  assert.strictEqual(SR.breakers(r.S(), r.card(ly)), 1, 'マナ7枚未満ではMMは効かない');
+  const p0 = SR.power(r.S(), r.card(ly));
+  for (const c of r.S().players[r.P].deck.slice(0, 7)) r.add(r.P, 'move', { k: c.k, to: 'mana' });
+  const s = r.S();
+  assert.ok(s.players[r.P].mana.length >= 7);
+  assert.strictEqual(SR.power(s, r.card(ly)), p0 + 7000);
+  assert.strictEqual(SR.breakers(s, r.card(ly)), 2, 'W・ブレイカーを得る');
+});

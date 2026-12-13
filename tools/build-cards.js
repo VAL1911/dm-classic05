@@ -3,7 +3,8 @@ const fs=require('fs'),path=require('path');
 const dir=path.join(__dirname,'../raw');
 const lines=fs.readdirSync(dir).filter(f=>f.endsWith('.tsv')).sort().flatMap(f=>fs.readFileSync(path.join(dir,f),'utf8').split('\n').filter(l=>l.trim()));
 // 出典で半角のかぎかっこ（｢｣）が混じるカードがあるので、全角（「」）にそろえる（能力の文の読み取りが「」を前提にしている）
-const normText=(t)=>t.replace(/｢/g,'「').replace(/｣/g,'」');
+// パワーの「＋」（全角）も半角の「+」にそろえる（死蝶将軍レイラ・宣凶師レンティア）
+const normText=(t)=>t.replace(/｢/g,'「').replace(/｣/g,'」').replace(/＋(?=[0-9])/g,'+');
 const pad=(l)=>{const f=l.split('\t');while(f.length<9)f.push('');return f;};
 // 取得時にブラウザ側で計算したチェックサム（転記ミスの検出用）
 const CHECK={'DM-01..DM-05':[/^DM-0[1-5]/,3770539753],'DM-06..DM-09':[/^DM-0[6-9]/,2941352573],'DM-10..DM-13':[/^DM-1[0-3]/,225774114],'DM-14..DM-16':[/^DM-1[4-6]/,1617257693]};

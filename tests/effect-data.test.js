@@ -48,6 +48,7 @@ test('効果の順番：文に書かれた順に処理する（腐敗勇騎ガ�
 
 test('カードの文のかぎかっこは全角（「」）にそろえる（腐敗勇騎ガレックの｢ブロッカー｣など）', () => {
   assert.ok(!cards.some((c) => c.text.some((t) => /[｢｣]/.test(t))), '半角のかぎかっこが残っていない');
+  assert.ok(!cards.some((c) => c.text.some((t) => /＋[0-9]/.test(t))), 'パワーの全角の＋が残っていない（死蝶将軍レイラ）');
   globalThis.window = globalThis;
   require(path.join(__dirname, '../src/effect-parse.js'));
   const P = globalThis.DMParse;
