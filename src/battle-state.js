@@ -1164,7 +1164,9 @@
   /** バトルゾーンのクリーチャーを墓地へ（破壊）。置き換えがあればそちらへ。ログ用の文を返す */
   /** クリーチャーが破壊された時の、クロスギア・クロスしていたクロスギアの能力（クイック・ディフェンス・アイス・メデューサ）を画面に知らせる */
   function gearAfter(s, c, uid, aid) {
-    for (const g of c.gears) { const t = (s.infoOf(g.id) || { text: [] }).text.find((x) => /^これをクロスしたクリーチャーが破壊された時、自分のクリーチャー1体に、コストを支払わずにこれをクロスしてもよい/.test(x)); if (t) recordEvent(s, aid, { t: 'after', uid, id: g.id, k: g.k, text: t }); }
+    for (const g of c.gears) { const t = (s.infoOf(g.id) || { text: [] }).text.find((x) => /^これをクロスしたクリーチャーが破壊された時、自分のクリーチャー1体に、コストを支払わずにこれをクロスしてもよい/.test(x)); if (t) recordEvent(s, aid, { t: 'after', uid, id: g.id, k: g.k, text: t });
+      // そのほかの「これをクロスしたクリーチャーが破壊された時、〜」（デモニック・プロテクター）は、画面でクロスギアの「破壊された時」として処理する
+      else if ((s.infoOf(g.id) || { text: [] }).text.some((x) => /^これをクロスしたクリーチャーが破壊された時、/.test(x))) recordEvent(s, aid, { t: 'gearDestroyed', uid, id: g.id, k: g.k }); }
     const t = c.gears.length && (s.infoOf(c.id) || { text: [] }).text.find((x) => /^このクリーチャーが破壊された時、このクリーチャーにクロスしてあったクロスギアをすべて、自分の他のクリーチャー1体に、コストを支払わずにクロスしてもよい/.test(x));
     if (t) recordEvent(s, aid, { t: 'after', uid, id: c.id, k: c.k, text: t, gks: c.gears.map((g) => g.k) });
   }

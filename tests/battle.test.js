@@ -1758,3 +1758,13 @@ test('ルナ・エクリプス：自分の他のクリーチャーが進化し�
   assert.strictEqual(zoneOf(s, be), 'battle', 'ベルセバが進化して出た');
   assert.strictEqual(zoneOf(s, lu), 'hand', 'ルナ・エクリプスは手札に戻る');
 });
+
+test('デモニック・プロテクター：クロスしていたクリーチャーが破壊されると、画面に知らせる出来事（gearDestroyed）が残る', () => {
+  const r = stRoom(['デモニック・プロテクター', ...DECK.slice(0, 9)]);
+  const g = r.put(r.P, 'デモニック・プロテクター'); const cr = r.put(r.P, '青銅の鎧');
+  r.add(r.P, 'cross', { k: g, onto: cr });
+  const s = r.add(r.P, 'move', { k: cr, to: 'grave', as: 'destroy' });
+  const evs = Object.values(s.events).flat();
+  assert.ok(evs.some((ev) => ev.t === 'gearDestroyed' && ev.k === g), '出来事が残る');
+  assert.strictEqual(zoneOf(s, g), 'battle', 'クロスギアはバトルゾーンに残る');
+});

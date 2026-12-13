@@ -2132,9 +2132,11 @@
     }
     if (a.t === 'block' && bt.lastAttack) bt.lastAttack.blocker = a.k || null;
     if (a.t === 'block' && bt.lastAttack) {
-      if (a.k) { if (!morphed(a.k)) { addHint(idOf(a.k), 'block', a.by, a.k); raceHints('raceBlock', a.k, a.by); } if (!morphed(bt.lastAttack.k)) addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); }
+      // クロスしたクロスギアの「これをクロスしたクリーチャーがブロックされた／されなかった時」も出す（ネオ・スレッジハンマー）
+      const gearHints = (k, timing, by) => { const f = DMBattle.find(s, k); for (const g of (f && f.card.gears) || []) addHint(g.id, timing, by, g.k); };
+      if (a.k) { if (!morphed(a.k)) { addHint(idOf(a.k), 'block', a.by, a.k); raceHints('raceBlock', a.k, a.by); } if (!morphed(bt.lastAttack.k)) addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); gearHints(bt.lastAttack.k, 'blocked', bt.lastAttack.by); }
       // 相手プレイヤーへの攻撃は、盤面側の出来事（unblocked）で出す
-      else if (!morphed(bt.lastAttack.k) && bt.lastAttack.target !== 'player') addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k);
+      else if (!morphed(bt.lastAttack.k) && bt.lastAttack.target !== 'player') { addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k); gearHints(bt.lastAttack.k, 'unblocked', bt.lastAttack.by); }
     }
     const destroyed = [...(a.t === 'resolve' ? a.destroy || [] : a.t === 'move' && a.as === 'destroy' ? [a.k] : []),
       // パワーが0以下になって破壊された（古の羅漢バグレンなど）
@@ -2143,6 +2145,7 @@
     const offered = (k) => (s.offers || []).some((o) => o.k === k);
     const stayed = (k) => { const f = DMBattle.find(s, k); return !!f && f.zone === 'battle'; }; // ミハイルなどで墓地に置かれなかった
     for (const k of destroyed) if (!offered(k) && !stayed(k)) { addHint(idOf(k), 'destroyed', ownerOf(k), k); raceHints('raceDestroyed', k, ownerOf(k)); }
+    for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'gearDestroyed') addHint(ev.id, 'destroyed', ev.uid, ev.k); // クロスしていたクリーチャーが破壊された時（デモニック・プロテクター）
     if (a.t === 'declineReplace') { const k = String(a.offer).split(':').pop(); addHint(idOf(k), 'destroyed', ownerOf(k), k); raceHints('raceDestroyed', k, ownerOf(k)); }
     if (a.t === 'replaceDestroy' && a.saver && !offered(a.saver)) addHint(idOf(a.saver), 'destroyed', ownerOf(a.saver), a.saver);
     // バトルに勝った時（攻撃したクリーチャーと、ブロックしたか攻撃されたクリーチャーのバトル）
