@@ -12,6 +12,15 @@ GitHub Pages で公開（リポジトリ val1911/dm-classic05）。対戦相手�
 - 判断に迷うカード（キーワードの区分など）は一覧にしてユーザーに判断を聞く。
 - 「1手戻す」の相手承認制は作らない（VC で話しながら遊ぶ前提）。
 
+## セッションの分け方と引き継ぎ（2026-12〜）
+
+- 作業は2つのセッションに分けている：**Web版のメンテナンス**（不具合報告・UI/UX）と **VRChat版の仕様・制作**。会話は共有されないので、決めたことは必ず docs に書く。
+- **ルールの判断・カードの処理の解釈を決めたら `docs/rules-decisions.md` に追記する**（Web版のセッションが書く。VRChat版も同じ判断に従う）。
+- VRChat版の合意・未決は `docs/vrchat-spec.md`。VR体験のために Web版と変えるところは、ここに差分として書く。
+- VRChat版の作業を始める前に `git pull` し、`docs/vrchat-spec.md` と `docs/rules-decisions.md` を読む。
+  カードの処理は `data/effects.json` と `src/battle-state.js` の `rules` を土台にし、文章の解釈ではなくコードとデータで引き継ぐ。
+- Web版で効果の不具合を直したら、VRChat版にも同じ修正が要るか（VRChat側の作業が進んでいれば）を確かめる。
+
 ## ファイルの構成
 
 - `src/battle-state.js`：対戦の盤面。**操作（action）の記録を最初から再生して盤面を作る**（決定的。乱数は seed から）。
