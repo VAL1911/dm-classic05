@@ -1204,6 +1204,11 @@ test('式神シャーマン：クロスした時、山札の上から1枚をタ�
   const r = stRoom(EVX); const sh = r.put(r.P, '式神シャーマン'); const g = r.put(r.P, 'ヘル・ダブルクロー');
   const m0 = r.S().players[r.P].mana.length; const s = r.add(r.P, 'cross', { k: g, onto: sh });
   assert.strictEqual(s.players[r.P].mana.length, m0 + 1); assert.ok(s.players[r.P].mana.at(-1).tapped);
+  // 画面で効果の帯を出すための出来事と、ログの順（クロス → 効果）
+  const aid = Object.keys(s.events).find((id) => s.events[id].some((ev) => ev.t === 'boardFx'));
+  assert.ok(aid && s.events[aid].find((ev) => ev.t === 'boardFx').zone === 'mana', '効果の出来事（boardFx）が残る');
+  const tx = s.log.slice(-2).map((l) => l.text);
+  assert.ok(/にクロス/.test(tx[0]) && /の効果で山札の上から1枚/.test(tx[1]), 'ログはクロスの後に効果');
 });
 test('ルナ・エクリプス：自分の他のクリーチャーを出すと手札に戻る', () => {
   const r = stRoom(EVX); const lu = r.put(r.P, 'ルナ・エクリプス'); r.put(r.P, '青銅の鎧');

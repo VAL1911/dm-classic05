@@ -1046,7 +1046,18 @@
     let srcId = null, label = null, key = null;
     if (isCast) { srcId = DMBattle.find(s, a.k).card.id; label = a.t === 'trigger' ? 'S・トリガー 呪文' : '呪文'; key = 'cast:' + a.id; }
     else if (a.fx && card(a.fx.id)) { srcId = a.fx.id; label = card(a.fx.id).type === '呪文' ? '呪文の効果' : card(a.fx.id).type === 'クロスギア' ? 'クロスギアの効果' : 'クリーチャーの効果'; key = 'fx:' + a.fx.r; }
-    if (!srcId) return;
+    // 盤面の処理に組み込んだ効果（式神シャーマン・ルナ・エクリプスなど）：操作に fx がないので、出来事から帯を出す
+    if (!srcId) {
+      const bf = ((s.events && s.events[a.id]) || []).find((ev) => ev.t === 'boardFx' && card(ev.id));
+      if (!bf) return;
+      fxState.banners = fxState.banners.filter((x) => now - x.t < FX_MS);
+      const lines = bf.text ? [bf.text] : logsOf(a).filter((l) => l.includes(`「${card(bf.id).name}」`));
+      fxState.banners = [...fxState.banners, { key: 'board:' + a.id, cardId: bf.id, label: 'クリーチャーの効果', by: bf.uid, who: s.players[bf.uid] ? s.players[bf.uid].name : '', lines: lines.slice(-4), t: now }].slice(-3);
+      if (bf.k && DMBattle.find(s, bf.k)) fxState.hit[bf.k] = { t: now, id: bf.id };
+      if (bf.zone) fxState.zone[`${bf.uid}:${bf.zone}`] = { t: now, id: bf.id };
+      fxRerender();
+      return;
+    }
     fxState.banners = fxState.banners.filter((x) => now - x.t < FX_MS);
     // 同じ呪文の「唱えた」と、その効果の処理は1つの帯にまとめる。続けて発動した効果は帯を重ねる（3枚まで）
     const b = fxState.banners.find((x) => x.key === key || (x.cardId === srcId && x.by === a.by));

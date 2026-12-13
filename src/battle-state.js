@@ -1408,6 +1408,7 @@
       p.battle.splice(p.battle.indexOf(lu), 1); for (const g of lu.gears) p.battle.push(fresh(g));
       p.hand.push(fresh(lu), ...lu.under.map(fresh)); recordEvent(s, aid, { t: 'leave', k: lu.k, id: lu.id, uid });
       s.log.push({ by: uid, text: `「${s.nameOf(lu.id)}」は自分の他のクリーチャーがバトルゾーンに出たので手札に戻った` });
+      recordEvent(s, aid, { t: 'boardFx', id: lu.id, k: null, uid, zone: 'hand', text: '自分の他のクリーチャーがバトルゾーンに出たので手札に戻った' });
     }
   }
   function putEvolution(s, uid, x, t, aid, t2) {
@@ -2390,12 +2391,14 @@
         f.list.splice(f.idx, 1);
         const g = fresh(c); g.tapped = c.tapped;
         t.card.gears.push(g);
-        // 式神シャーマン：このクリーチャーにクロスする時、山札の上から1枚をタップしてマナへ
+        log(`${p.name} が${cn}を「${name(t.card.id)}」にクロス${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: 'クロス', trig: `「${name(t.card.id)}」にクロス` } });
+        // 式神シャーマン：このクリーチャーにクロスする時、山札の上から1枚をタップしてマナへ（画面の効果の帯は boardFx で出す）
         if (has(s.infoOf(t.card.id), /^このクリーチャーにクロスギアをクロスする時、自分の山札の上から1枚目を、タップして自分のマナゾーンに置く/) && p.deck.length) {
           const m = fresh(p.deck.shift()); m.tapped = true; p.mana.push(m);
-          s.log.push({ by: a.by, text: `「${name(t.card.id)}」の効果で山札の上から1枚をタップしてマナゾーンへ（「${name(m.id)}」）` });
+          log(`「${name(t.card.id)}」の効果で山札の上から1枚をタップしてマナゾーンへ（「${name(m.id)}」）`);
+          recordEvent(s, a.id, { t: 'boardFx', id: t.card.id, k: t.card.k, uid: a.by, zone: 'mana', text: `山札の上から1枚をタップしてマナゾーンへ（「${name(m.id)}」）` });
         }
-        log(`${p.name} が${cn}を「${name(t.card.id)}」にクロス${paid.length ? `（マナ${paid.length}枚をタップ）` : ''}`, { ev: { cid: c.id, kind: 'クロス', trig: `「${name(t.card.id)}」にクロス` } }); return true;
+        return true;
       }
       case 'uncross': {
         if (!f.parent || f.sub !== 'gears') return false;
