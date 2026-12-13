@@ -176,7 +176,7 @@
 "DM-02-055":{"keywords":[],"lines":[{"h":"1dgcjou","kind":"ability","timing":"destroyed","effects":[{"type":"manaToGrave"}]}]},
 "DM-02-056":{"keywords":[],"lines":[{"h":"1d31yad","kind":"ability","timing":"spell","effects":[{"type":"powerUp","n":1000},{"type":"attackUntapped"}]}]},
 "DM-02-057":{"keywords":[],"lines":[{"h":"73wf4","kind":"ability","timing":"static"}]},
-"DM-02-058":{"keywords":[],"lines":[{"h":"6u26","kind":"ability","timing":"attack","effects":[{"type":"toMana"}],"optional":true}]},
+"DM-02-058":{"keywords":[],"lines":[{"h":"6u26","kind":"ability","timing":"attack","effects":[{"type":"deckToMana"}],"optional":true}]},
 "DM-02-059":{"keywords":[],"lines":[{"h":"ui2ugy","kind":"ability","timing":"static","effects":[{"type":"costReduce","n":1}],"conditional":true}]},
 "DM-02-060":{"keywords":[],"lines":[{"h":"15ulpzq","kind":"ability","timing":"spell","effects":[{"type":"search"},{"type":"shuffle"}]}]},
 "DM-03-001":{"keywords":["wbreaker"],"lines":[{"h":"18fe9v8","kind":"keyword"}]},

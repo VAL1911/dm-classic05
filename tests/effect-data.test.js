@@ -71,3 +71,8 @@ test('「〜を出した時、山札の上から1枚目を…シールドに加�
   const t = 'このクリーチャーをバトルゾーンに出した時、自分のシールドが5枚以上あれば、自分の山札の上から1枚目を裏向きのまま自分のシールドに加える。';
   assert.deepStrictEqual(E.classifyLine(t).effects.map((e) => e.type), ['deckToShield']);
 });
+test('「山札の一番上のカードを自分のマナゾーンに置いてもよい」は山札からマナへ（銀の戦斧）', () => {
+  const r = E.classifyLine('このクリーチャーが攻撃する時、自分の山札の一番上のカードを自分のマナゾーンに置いてもよい。');
+  assert.deepStrictEqual(r.effects.map((e) => e.type), ['deckToMana']);
+  assert.ok(r.optional);
+});
