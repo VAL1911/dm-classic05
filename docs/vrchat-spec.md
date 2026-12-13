@@ -3,6 +3,11 @@
 ワールドのギミックとして組み込む対戦台（段階2）の仕様。壁打ちで合意したことを、決まった順に書き足していく。
 Unity の作業は Unity MCP で Claude が行う前提。決める順番はホワイトボード「対戦の流れ」の下半分を参照。
 
+関連する artifact（どちらもユーザーのアカウントにあり、新しいセッションでも URL か ID を渡せば読める）：
+- ホワイトボード「対戦の流れ（Web版の今の動き）」 https://claude.ai/artifact/GtT3ShrDNqKvpQhKLa2XxV （ID: 80a80faa-b9d4-47a1-85f2-d0d840d67062）
+- Sheets「VRChat版：個別の処理140枚の自動・手動の選別」 https://claude.ai/artifact/8SVjmZRuXpG2sUDFQpT2wm （ID: 3c3f4660-a102-4b95-8080-2aefb9b0a96c）
+  - Web版で効果の処理を直したり足したりしたら、この一覧と食い違っていないかも確かめる
+
 ## 前提（決まっていること）
 
 - Webアプリとは通信しない。ワールド内のギミックとして完結する
