@@ -3877,20 +3877,26 @@
       if (e.type === 'toMana' && selfOnly[1] === 'マナゾーンに置') return selfMove('mana', 'マナゾーンに置く');
       if (e.type === 'toGrave' && selfOnly[1] === '墓地に置') return selfMove('grave', '墓地に置く');
     }
-    if (srcInGrave()) {
+    // 墓地に置かれたこのカード自身を動かす（「破壊された時、マナゾーンに置く」など）。手札など、ほかのカードを置く文は除く（スナフ・マッシュルーム）
+    const otherObj = /自分の手札を|手札から|山札|シールドを|相手の/.test(text.replace(/^[^。]*?(?:時|とき)、/, ''));
+    if (srcInGrave() && !otherObj) {
       if (e.type === 'bounce') return selfMove('hand', '手札に戻す');
       if (e.type === 'toMana') return selfMove('mana', 'マナゾーンに置く');
       if (e.type === 'toShieldNew') return selfMove('shield', 'シールドに加える');
     }
+    // 「好きな枚数（数）」は、0枚から候補すべてまで選べる（スナフ・マッシュルーム）
+    // （パワーの合計・「同じ枚数」「につき」など、ほかの数と結びつくものは除く）
+    const anyNum = /好きな(?:枚数|数)/.test(text) && !/合計|同じ枚数|同じ数|につき|ただし/.test(text);
     const N = e.n || tg.n || 1;
+    const NP = anyNum ? 99 : N, upTo = tg.upTo || anyNum;
     const pickAnd = (zones, label, act) => ({
-      desc: `${label}：${describeTarget(tg)}`,
+      desc: `${label}：${anyNum ? describeTarget({ ...tg, n: '', upTo: false }).replace(/枚$/, '') + 'を好きな枚数' : describeTarget(tg)}`,
       // 選ぶものがない：「すべて」か、必ず選ぶ効果で候補が枚数以下
-      get auto() { const n = candidates(tg, zones, src.k).length; return n > 0 && (tg.all || (!tg.upTo && n <= N)); },
+      get auto() { const n = candidates(tg, zones, src.k).length; return n > 0 && (tg.all || (!upTo && n <= NP)); },
       run: async () => {
         const cs = candidates(tg, zones, src.k);
-        if (!cs.length) { toast('対象になるカードがありません'); return tg.upTo ? 'none' : false; }
-        const ks = tg.all || (!tg.upTo && cs.length <= N) ? cs.map((c) => c.k) : await askPick(`${label}するカードを選んでください（${tg.upTo ? `${N}枚まで` : `${N}枚`}）`, cs, tg.upTo ? 0 : Math.min(N, cs.length), Math.min(N, cs.length));
+        if (!cs.length) { toast('対象になるカードがありません'); return upTo ? 'none' : false; }
+        const ks = tg.all || (!upTo && cs.length <= NP) ? cs.map((c) => c.k) : await askPick(`${label}するカードを選んでください（${anyNum ? '好きな枚数' : upTo ? `${NP}枚まで` : `${NP}枚`}）`, cs, upTo ? 0 : Math.min(NP, cs.length), Math.min(NP, cs.length));
         if (!ks) return false;
         for (const k of ks) await act(k);
         return ks.length ? true : 'none';
@@ -4001,8 +4007,8 @@
       case 'toDeckTop': return pickAnd(['battle'], '山札の上に置く', (k) => mv(k, 'deck', { pos: 'top' }));
       case 'returnToDeck': return /山札の(?:一番)?下/.test(text) ? pickAnd(['battle'], '山札の下に置く', (k) => mv(k, 'deck', { pos: 'bottom' })) : null;
       case 'toMana': {
-        const zone = /手札/.test(text) ? 'hand' : /墓地/.test(text) ? 'grave' : 'battle';
-        return pickAnd([zone], `マナゾーンに置く（${{ hand: '手札', grave: '墓地', battle: 'バトルゾーン' }[zone]}から）`, (k) => mv(k, 'mana'));
+        const zone = /手札/.test(text) ? 'hand' : /墓地/.test(text) ? 'grave' : /自分のシールドを/.test(text) ? 'shield' : 'battle';
+        return pickAnd([zone], `マナゾーンに置く（${{ hand: '手札', grave: '墓地', shield: 'シールド', battle: 'バトルゾーン' }[zone]}から）`, (k) => mv(k, 'mana'));
       }
       case 'graveToHand': return pickAnd(['grave'], '墓地から手札に戻す', (k) => mv(k, 'hand'));
       case 'manaToHand': return /墓地とマナゾーンから/.test(text) ? pickAnd(['grave', 'mana'], '墓地とマナゾーンから手札に戻す', (k) => mv(k, 'hand')) : pickAnd(['mana'], 'マナゾーンから手札に戻す', (k) => mv(k, 'hand'));
