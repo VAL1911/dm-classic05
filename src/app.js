@@ -3961,7 +3961,7 @@
       case 'manaToGrave': return /各プレイヤー/.test(text) ? null : pickAnd(['mana'], 'マナゾーンから墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToGrave': return pickAnd(['shield'], 'シールドを墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToHand': return pickAnd(['shield'], 'シールドを手札に加える', (k) => mv(k, 'hand'));
-      case 'toShieldNew': return /マナゾーンのカード/.test(text) ? pickAnd(['mana'], 'マナゾーンからシールドに加える', (k) => mv(k, 'shield')) : /山札の上から/.test(text) && /deckToShield|シールドに加える/.test(text) && !/手札/.test(text) ? { desc: '（山札の上からシールドへ）', run: async () => true } : /手札/.test(text) ? pickAnd(['hand'], '手札をシールドに加える', (k) => mv(k, 'shield')) : /山札/.test(text) || !/このクリーチャー|このカード|この呪文/.test(text) ? null : { desc: 'このカードをシールドに加える', run: async () => { mv(src.k, 'shield'); return true; } };
+      case 'toShieldNew': return /マナゾーンのカード/.test(text) ? pickAnd(['mana'], 'マナゾーンからシールドに加える', (k) => mv(k, 'shield'))  : /手札/.test(text) ? pickAnd(['hand'], '手札をシールドに加える', (k) => mv(k, 'shield')) : /山札/.test(text) || !/このクリーチャー|このカード|この呪文/.test(text) ? null : { desc: 'このカードをシールドに加える', run: async () => { mv(src.k, 'shield'); return true; } };
       case 'mustAttack': {
         // 強制突撃・ファントム・ベール（相手のクリーチャーすべて）、魂縛（相手のクリーチャー1体）
         const turn = s.turn + 1;

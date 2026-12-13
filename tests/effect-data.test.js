@@ -62,3 +62,12 @@ test('parseTarget：効果の元のクリーチャーとくらべたパワー', 
   assert.strictEqual(P.parseTarget('このクリーチャーが攻撃する時、パワーがこのクリーチャーより小さい相手のクリーチャーを1体破壊する。').vsSrcPower, 'lt');
   assert.strictEqual(P.parseTarget('相手のクリーチャーを1体破壊する。').vsSrcPower, undefined);
 });
+
+test('「山札の上から1枚目を裏向きのまま自分のシールドに加える」は1つの手順（グロリアス・ヘブンズアーム）', () => {
+  const t = 'これをクロスしたクリーチャーが相手プレイヤーを攻撃してブロックされなかった時、自分の山札の上から1枚目を裏向きのまま自分のシールドに加える。';
+  assert.deepStrictEqual(E.classifyLine(t).effects.map((e) => e.type), ['deckToShield']);
+});
+test('「〜を出した時、山札の上から1枚目を…シールドに加える」も1つの手順（光器ベロチカ）', () => {
+  const t = 'このクリーチャーをバトルゾーンに出した時、自分のシールドが5枚以上あれば、自分の山札の上から1枚目を裏向きのまま自分のシールドに加える。';
+  assert.deepStrictEqual(E.classifyLine(t).effects.map((e) => e.type), ['deckToShield']);
+});

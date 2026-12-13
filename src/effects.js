@@ -156,6 +156,10 @@
       at2.set(e, m.index);
       effects.push(e);
     }
+    // 「山札の上から1枚目を裏向きのまま自分のシールドに加える」は deckToShield の1つの手順。toShieldNew と二重にしない（きっかけの「〜を出した時、」は見ない）
+    if (effects.some((e) => e.type === 'deckToShield') && !/手札|マナゾーンのカード|このクリーチャーを|このカードを|この呪文を/.test(body.replace(/^[^。]*?(?:時|とき)、/, ''))) {
+      const i = effects.findIndex((e) => e.type === 'toShieldNew'); if (i >= 0) effects.splice(i, 1);
+    }
     // 文に書かれた順に処理する（「〜を破壊する。その後、相手の手札を…捨てさせる」など）
     effects.sort((a, b) => at2.get(a) - at2.get(b));
     if (!timing && effects.length && STATIC.test(body)) timing = 'static';
