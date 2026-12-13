@@ -416,7 +416,16 @@ test('可能であれば攻撃する・攻撃先の強制・可能であれば�
   assert.strictEqual(B.rules.mustAttack(s, card(ob)), false, 'まだ自分のターン');
   s = r.add(P, 'end');
   assert.strictEqual(B.rules.mustAttack(s, card(ob)), true, '相手のターンにかかる');
+  // 攻撃できるうちはターンを終えられない（一徹のジャスパー）
+  const t0 = s.turn;
   s = r.add(O, 'end');
+  assert.strictEqual(s.turn, t0, '攻撃できる「可能であれば攻撃する」クリーチャーがいるとターンを終えられない');
+  assert.ok(/可能であれば攻撃するので、攻撃するまでターンを終えられません/.test(s.log.at(-1).text));
+  assert.deepStrictEqual(B.rules.mustAttackLeft(s, O).map((c) => c.k), [ob]);
+  s = r.add(O, 'tap', { k: ob, v: true }); // 攻撃した（タップされた）ことにする
+  assert.deepStrictEqual(B.rules.mustAttackLeft(s, O), [], 'タップされていれば攻撃しなくてよい');
+  s = r.add(O, 'end');
+  assert.strictEqual(s.turn, t0 + 1);
   assert.strictEqual(B.rules.mustAttack(s, card(ob)), false, '次のターンには消える');
   // アバス・ノナリス：タップされていなくても攻撃先になり、ほかは選べない
   const ab = put(O, '超神龍アバス・ノナリス');

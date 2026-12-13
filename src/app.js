@@ -1589,12 +1589,14 @@
     if (R.cantAttack(s, c) || R.sick(s, c)) return canPlayer; // 一時効果で「攻撃できない」・召喚酔いを無視しているとき（プレイヤーへの攻撃だけ）
     return canPlayer || s.players[opp].battle.some((t) => R.canAttackCreature(s, c, t));
   }
-  /** ターン終了の前に確認する。終了してよければ true */
+  /** ターン終了の前に確かめる。「可能であれば攻撃する」クリーチャーが攻撃できるうちは終了できない（盤面の処理でも止める）。終了してよければ true */
   async function mustAttackOK() {
     const left = mustAttackLeft();
     if (!left.length) return true;
-    return askConfirm(`次のクリーチャーは「可能であれば攻撃する」ので、攻撃しなければなりません。\n${left.map((c) => '「' + card(c.id).name + '」').join('、')}\nこのままターンを終了しますか？`, 'ターンを終了する', '戻って攻撃する');
+    await askChoice(`次のクリーチャーは「可能であれば攻撃する」ので、攻撃しなければターンを終了できません。\n${left.map((c) => '「' + card(c.id).name + '」').join('、')}\n（タップ能力を使ってタップした場合は、攻撃しなくてかまいません）`, [['ok', '戻る', true]]);
+    return false;
   }
+
 
   // ---------- 攻撃する時の効果（ブロックの前に処理する） ----------
   const ATTACK_FX = /^(?:(?:WS|MM|AC|TR|SV)\s*[−\-ー])?(?:このクリーチャー|これをクロスしたクリーチャー)が(.*?)攻撃(?:する|した)(?:時|とき)/;

@@ -620,6 +620,23 @@
 
   const canBlock_ = (...a) => canBlock(...a);
   const MUST_ATK = /^このクリーチャーは、?可能(?:であれば|なら)毎ターン攻撃する/;
+  /**
+   * 「可能であれば攻撃する」がかかっていて、いま攻撃できるクリーチャー（ターンを終える前に攻撃しなければならないもの）。
+   * 攻撃できない（タップ・召喚酔い・「攻撃できない」効果）か、攻撃できる先がなければ攻撃しなくてよい（dmwiki「攻撃強制」）
+   */
+  function mustAttackLeft(s, uid) {
+    const opp = s.order.find((u) => u !== uid);
+    return s.players[uid].battle.filter((c) => {
+      const info = s.infoOf(c.id);
+      if (!rules.isCreature(info) || c.tapped || !mustAttack(s, c)) return false;
+      const ap = rules.anyPlayer(s, c);
+      if (rules.cantAttack(s, c) && !ap) return false;
+      if (rules.sick(s, c) && ap < 2) return false;
+      const canPlayer = (!rules.cantAttackPlayer(info) || ap > 0) && !rules.protectedFrom(s, c, opp);
+      if (rules.cantAttack(s, c) || rules.sick(s, c)) return canPlayer;
+      return canPlayer || s.players[opp].battle.some((t) => canAttackCreature(s, c, t));
+    });
+  }
   /** 「可能であれば攻撃する」が今かかっているか */
   function mustAttack(s, c) {
     const uid = ownerOf(s, c.k), info = s.infoOf(c.id);
@@ -854,7 +871,7 @@
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
     destroyReplace: (s, c, destroy) => destroyReplace(s, c, ownerOf(s, c.k), destroy),
-    mustAttack, canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid), evoOk: (s, evoId, c, uid, c2) => evoOk(s, evoId, c, uid, c2), isEvoV: (s, evoId) => isEvoV(s, evoId), stepOf: (s, uid) => stepOf(s, uid), offerIntact: (s, o) => offerIntact(s, o),
+    mustAttack, mustAttackLeft: (s, uid) => mustAttackLeft(s, uid), canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid), evoOk: (s, evoId, c, uid, c2) => evoOk(s, evoId, c, uid, c2), isEvoV: (s, evoId) => isEvoV(s, evoId), stepOf: (s, uid) => stepOf(s, uid), offerIntact: (s, o) => offerIntact(s, o),
     /** attacker がプレイヤー target を攻撃できないようにする効果（調和と繁栄の罠）。あれば理由の文 */
     protectedFrom: (s, attacker, target) => {
       const ai = s.infoOf(attacker.id);
@@ -1771,6 +1788,8 @@
         // 攻撃の途中（ブロック・S・トリガーの確認・バトルの結果待ち）や、相手に選ばせている途中はターンを終えられない
         if (s.pending) return warn(s.pending.stage === 'trigger' ? '相手がS・トリガーを使うか答えるまで、ターンを終えられません' : '攻撃の処理が終わるまで、ターンを終えられません');
         if (s.asks.some((x) => x.by === a.by && !x.done)) return warn('相手が選び終わるまで、ターンを終えられません');
+        // 「可能であれば攻撃する」クリーチャーが攻撃できるうちは、ターンを終えられない（タップ能力を使ってタップするのはよい）
+        { const left = mustAttackLeft(s, a.by); if (left.length) return warn(`「${left.map((c) => name(c.id)).join('」「')}」は可能であれば攻撃するので、攻撃するまでターンを終えられません`); }
         s.offers = [];
         const src = s.exReady.name;
         revertTransforms(s);
@@ -1789,6 +1808,8 @@
         // 攻撃の途中（ブロック・S・トリガーの確認・バトルの結果待ち）や、相手に選ばせている途中はターンを終えられない
         if (s.pending) return warn(s.pending.stage === 'trigger' ? '相手がS・トリガーを使うか答えるまで、ターンを終えられません' : '攻撃の処理が終わるまで、ターンを終えられません');
         if (s.asks.some((x) => x.by === a.by && !x.done)) return warn('相手が選び終わるまで、ターンを終えられません');
+        // 「可能であれば攻撃する」クリーチャーが攻撃できるうちは、ターンを終えられない（タップ能力を使ってタップするのはよい）
+        { const left = mustAttackLeft(s, a.by); if (left.length) return warn(`「${left.map((c) => name(c.id)).join('」「')}」は可能であれば攻撃するので、攻撃するまでターンを終えられません`); }
         s.offers = []; // 自分が答えていない「かわりに〜してもよい」は、ターンが終わったら使わなかったことにする
         revertTransforms(s); // 変身は「ターンの終わりまで」
         p.charged = false; s.exReady = null; s.pending = null; s.brokeThisTurn = {}; s.attackedThisTurn = []; s.attackersThisTurn = {}; s.mainThisTurn = {}; s.castThisTurn = {}; s.castCount = {}; s.brokenCount = {}; s.summonThisTurn = {}; s.scheduled = (s.scheduled || []).filter((x) => !x.done && x.turn > s.turn);
