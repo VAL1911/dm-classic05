@@ -31,6 +31,7 @@
  *   trigger   { k, use }               攻撃された側：ブレイクされたシールドの S・トリガーを使うか
  *   cancelAttack {}                    攻撃の処理を途中でやめる（手動で処理するとき）
  *   move に pay: [マナのk] を付けると、そのマナをタップしてコストを支払う
+ *   move に fx: true を付けると、効果で相手の手札を動かせる（パクリオのシールド化、ギガンデュラのマナゾーンへ）
  *   evolve    { k, onto }              手札の進化クリーチャーを、バトルゾーンのクリーチャーに重ねる
  *   cross     { k, onto } / uncross { k }   クロスギアをクリーチャーにクロス／外す
  *   deckTop   { to, n, tapped? }       山札の上から n 枚を別のゾーンへ
@@ -2232,7 +2233,8 @@
     if (!f) return warn('そのカードが見つかりません');
     const c = f.card, cn = `「${name(c.id)}」`;
     // 相手の手札・山札は、墓地に置かせる（discard）以外は操作できない
-    if (f.p !== a.by && (f.zone === 'hand' || f.zone === 'deck') && a.t !== 'discard') return warn('相手の手札・山札は操作できません');
+    // ただし効果で相手の手札を動かすとき（fx：パクリオのシールド化、ギガンデュラのマナゾーンへ）は動かせる
+    if (f.p !== a.by && (f.zone === 'hand' || f.zone === 'deck') && a.t !== 'discard' && !(a.t === 'move' && a.fx && f.zone === 'hand')) return warn('相手の手札・山札は操作できません');
     switch (a.t) {
       case 'silentSkill': {
         const sp = s.ssPending;

@@ -3313,11 +3313,36 @@
       if (!cs.length) { toast('相手のクロスギアがありません'); return; }
       const ks = await askPick('墓地に置く相手のクロスギアを選んでください（2枚まで）', cs, 0, 2); if (!ks) return false;
       for (const k of ks) { mv(k, 'grave'); await sleep(60); } }],
+    // ---- 相手の手札を見る（手札すべてを見て、条件に合うカードを選ぶ） ----
+    // 策略の手・邪凶の影ゲイザー・アイズ・解体人形ジェニー：相手の手札を見て1枚選び、捨てさせる
+    [/^(?:SS\s*[−\-ー]\s*)?(?:このクリーチャーが出た時、)?相手の手札を見て(?:その中から)?1枚選び、捨てさせる/, '相手の手札を見て1枚選び、捨てさせる', async () => {
+      const ks = await peekHandPick({ what: '捨てさせる' }); if (!ks) return false;
+      for (const k of ks) send({ t: 'discard', k }); }],
+    // テレスコープ・ホルン：相手の手札を見て、自然または光のクリーチャーを1体選び、捨てさせる
+    [/^このクリーチャーをバトルゾーンに出した時、相手の手札を見て、その中から自然または光のクリーチャーを1体選び、捨てさせる/, '相手の手札を見て、自然または光のクリーチャーを1体選び、捨てさせる', async () => {
+      const ks = await peekHandPick({ what: '捨てさせる', cond: '自然または光のクリーチャー', pred: (c) => R.isCreature(c) && (c.civ.includes('自然') || c.civ.includes('光')) }); if (!ks) return false;
+      for (const k of ks) send({ t: 'discard', k }); }],
+    // レイン・アロー（闇の呪文）・巡霊者キャバルト（闇と火の呪文）：相手の手札を見て、その中から条件の呪文をすべて捨てさせる（選ぶ手順なし）
+    [/^(?:このクリーチャーをバトルゾーンに出した時、)?相手の手札を見(?:る。|て、)その中から((?:闇|火|光|水|自然)(?:と(?:闇|火|光|水|自然))*)の呪文をすべて捨てさせる/, (ctx, text) => `相手の手札を見て、${((text || '').match(/その中から(.+?)の呪文/) || [])[1] || ''}の呪文をすべて捨てさせる`, async (src, ctx, text) => {
+      const civs = text.match(/その中から(.+?)の呪文/)[1].split('と');
+      const opp = oppOf(), pl = bt.state.players[opp];
+      send({ t: 'peekHand', target: opp });
+      const hit = pl.hand.filter((x) => card(x.id).type === '呪文' && card(x.id).civ.some((c) => civs.includes(c)));
+      const what = `${civs.join('と')}の呪文`;
+      if (!hit.length) { await askChoice(`${handLines(pl)}\n\n${what}がないので、捨てさせるカードはありません`, [['ok', '閉じる', true]]); return; }
+      await askChoice(`${handLines(pl)}\n\n捨てさせるカード（${what}）：${hit.map((x) => `「${card(x.id).name}」`).join('')}`, [['ok', `捨てさせる（${hit.length}枚）`, true]]);
+      for (const x of hit) { send({ t: 'discard', k: x.k }); await sleep(60); } }],
+    // パクリオ：相手の手札を見て、1枚選び、シールド化してもよい（持ち主のシールドに加える）
+    [/^このクリーチャーが出た時、相手の手札を見る。その中から1枚選び、シールド化してもよい/, '相手の手札を見て、1枚選んでシールド化する（しなくてもよい）', async () => {
+      const ks = await peekHandPick({ what: 'シールド化する', min: 0 }); if (!ks) return false;
+      for (const k of ks) mv(k, 'shield', { fx: true }); }],
+    // グレープ・ジェリー：相手の手札を見る（見るだけ）
+    [/^このクリーチャーがバトルゾーンに出たとき、相手の手札を見る。?$/, '相手の手札を見る', async () => {
+      const opp = oppOf(); send({ t: 'peekHand', target: opp });
+      await askChoice(handLines(bt.state.players[opp]), [['ok', '閉じる', true]]); }],
     [/^(?:MM\s*[−\-ー]\s*)?相手の手札を相手自身が選んで捨てるかわりに、自分が相手の手札を見て1枚選び、捨てさせる/, '相手の手札を見て1枚選び、捨てさせる（MM）', async () => {
-      const opp = bt.state.order.find((u) => u !== bt.net.uid), hand = bt.state.players[opp].hand;
-      if (!hand.length) { toast('相手の手札がありません'); return; }
-      const ks = await askPick('捨てさせる相手の手札を1枚選んでください', hand.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'hand', label: '相手の手札', open: true })), 1, 1); if (!ks) return false;
-      mv(ks[0], 'grave'); }],
+      const ks = await peekHandPick({ what: '捨てさせる' }); if (!ks) return false;
+      for (const k of ks) send({ t: 'discard', k }); }],
     // ---- 「それが〜であれば」 ----
     [/^バトルゾーンにある相手のクリーチャーを1体選び、タップする。それがドラゴンであれば、自分の山札の上から1枚目を裏向きのまま自分のシールドに加える/, '相手のクリーチャーを1体タップ。ドラゴンなら山札の上から1枚をシールドへ', async () => {
       const ks = await pickCreatures('タップする相手のクリーチャーを選んでください', (c, u) => u !== bt.net.uid, 1, 1);
@@ -3392,10 +3417,9 @@
       if (who && who !== 'none') await showShields(who); }],
     [/^このクリーチャーをバトルゾーンに出した時、相手の手札を見る。その中から1枚選び、持ち主のマナゾーンに置いてもよい。そうした場合、相手のマナゾーンからカードを1枚選び、持ち主の手札に戻す/, '相手の手札を見て1枚をマナゾーンへ（してもよい）。そうしたら相手のマナを1枚手札へ', async () => {
       const opp = oppOf(), pl = bt.state.players[opp];
-      if (!pl.hand.length) { toast('相手の手札がありません'); return; }
-      const ks = await askPick('相手の手札：マナゾーンに置くカードを1枚選んでください（置かなくてもよい）', pl.hand.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'hand', label: '相手の手札', open: true })), 0, 1);
+      const ks = await peekHandPick({ what: 'マナゾーンに置く', min: 0 });
       if (!ks) return false; if (!ks.length) return;
-      mv(ks[0], 'mana'); await sleep(150);
+      mv(ks[0], 'mana', { fx: true }); await sleep(150);
       const mana = bt.state.players[opp].mana.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'mana', label: '相手のマナ' }));
       const back = await askPick('相手のマナゾーンから手札に戻すカードを1枚選んでください', mana, 1, 1);
       if (back && back.length) mv(back[0], 'hand'); }],
@@ -3797,6 +3821,18 @@
     send({ t: 'chat', text: `${uid === bt.net.uid ? '自分' : '相手'}のシールドを見た` });
     await askChoice(`${uid === bt.net.uid ? '自分' : '相手'}のシールド：\n${sh.map((x, i) => `${i + 1}. 「${card(x.id).name}」`).join('\n')}`, [['ok', '元に戻す', true]]);
   }
+  /** 相手の手札を見る効果：手札すべてを文で並べ（カード名にマウスを乗せると詳細）、その下で条件に合うカードを選ぶ。
+   *  pred：選べるカード、min/max：枚数、what：何をするか（「捨てさせる」など）。選んだカードのキー、選べるものがなければ []、やめたら null */
+  const handLines = (pl) => `相手の手札（${pl.hand.length}枚）：\n${pl.hand.length ? pl.hand.map((x, i) => `${i + 1}. 「${card(x.id).name}」`).join('\n') : 'なし'}`;
+  async function peekHandPick({ pred = () => true, min = 1, max = 1, what, cond = '' }) {
+    const opp = oppOf(), pl = bt.state.players[opp];
+    send({ t: 'peekHand', target: opp });
+    const cs = pl.hand.filter((x) => pred(card(x.id)));
+    if (!cs.length) { await askChoice(`${handLines(pl)}\n\n${cond ? cond + 'が' : '選べるカードが'}ないので、${what}カードはありません`, [['ok', '閉じる', true]]); return []; }
+    const n = Math.min(max, cs.length);
+    return askPick(`${handLines(pl)}\n\n${what}カードを${n}枚${min ? '' : 'まで'}選んでください${cond ? `（${cond}）` : ''}${min ? '' : '（しなくてもよい）'}`,
+      cs.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'hand', label: '相手の手札', open: true })), Math.min(min, n), n);
+  }
   /** シールドを n 枚まで選んで見る（見るのは自分だけ。元の場所に戻す）。owners：選べるシールドの持ち主。
    *  attack：攻撃する時の効果。プレイヤーへの攻撃なら、見た後にブレイクするシールドを選び直せる。must：やめられない */
   async function peekShields({ n, owners, attack = false, must = false }) {
@@ -4142,7 +4178,7 @@
       const draw = () => {
         const gauge = opts.gauge ? opts.gauge(sel) : null;
         const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
-          h('p', { style: 'margin-top:0' }, msg),
+          h('p', { style: 'margin-top:0;white-space:pre-wrap' }, msgNodes(msg)),
           h('div.pay-list', null, cands.map((c) => {
             const x = card(c.id), on = sel.includes(c.k), pl = bt.state.players[c.uid];
             // 裏向きのカード（シールド・山札・相手の手札）は中身を見せない
