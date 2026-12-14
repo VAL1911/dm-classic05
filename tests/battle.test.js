@@ -1001,6 +1001,20 @@ test('滅亡ルーレット：選んだコストのカードを2人とも捨て�
   for (const u of [r.P, r.O]) assert.strictEqual(s.players[u].hand.length, before[u]);
   assert.ok(s.players[r.O].hand.every((c) => byId[c.id].cost !== cost));
 });
+test('滅亡ルーレット（only）：文の順に1人ずつ処理し、見せた手札を出来事に残す', () => {
+  const r = stRoom(AT);
+  const cost = byId[r.S().players[r.O].hand[0].id].cost;
+  const cnt = (u) => r.S().players[u].hand.filter((c) => byId[c.id].cost === cost).length;
+  const oHand = r.S().players[r.O].hand.length, pKeep = r.S().players[r.P].hand.length - cnt(r.P);
+  let s = r.add(r.P, 'roulette', { n: cost, only: r.P });
+  assert.strictEqual(s.players[r.P].hand.length, pKeep);
+  assert.strictEqual(s.players[r.O].hand.length, oHand, '相手の手札はまだ捨てない');
+  const id1 = r.lastId ? r.lastId() : Object.keys(s.events).pop();
+  const ev = (s.events[id1] || []).find((e) => e.t === 'reveal');
+  assert.ok(ev && ev.uid === r.P && ev.n === cost);
+  s = r.add(r.P, 'roulette', { n: cost, only: r.O });
+  assert.ok(s.players[r.O].hand.every((c) => byId[c.id].cost !== cost));
+});
 
 test('天光の精霊ミハイル：他のクリーチャーは墓地に置かれずバトルゾーンにとどまる', () => {
   const r = stRoom(['天光の精霊ミハイル', '青銅の鎧', 'ボルシャック・ドラゴン', '汽車男', 'アクア・ソルジャー', 'デーモン・ハンド', 'アクア・ガード', '蛇魂王ナーガ', 'ピーカプ・リザード', '大昆虫ジェネラルマンティス']);
@@ -1490,7 +1504,7 @@ test('根絶のデクロワゾー（discardWhere）：手札のパワー3000以�
   const hand = r.S().players[r.O].hand.slice();
   const s = r.add(r.P, 'discardWhere', { target: r.O, maxPower: 3000 });
   for (const c of hand) {
-    const i = byId[c.id], low = i.type.includes('クリーチャー') && (i.power | 0) <= 3000;
+    const i = byId[c.id], low = i.type.includes('クリーチャー') && (parseInt(i.power, 10) || 0) <= 3000;
     assert.strictEqual(zoneOf(s, c.k), low ? 'grave' : 'hand', i.name);
   }
 });

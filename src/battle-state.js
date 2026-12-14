@@ -46,6 +46,7 @@
  *   discardAll { target }              手札をすべて捨てる／捨てさせる
  *   handToDeck {}                      自分の手札をすべて山札に戻してシャッフル
  *   revealHand {}                      自分の手札をすべて相手に見せる（ログのみ）
+ *   roulette  { n, only? }             滅亡ルーレット。only があればそのプレイヤーだけ（手札を見せて、コスト n のカードをすべて捨てる）
  *   peekHand  { target }               相手の手札を見る（ログのみ。中身は見た人の画面にだけ出す）
  *   peekShield { k }                   シールドを1枚見て元に戻す（ログのみ）
  *   surrender {}
@@ -1976,9 +1977,12 @@
       }
       case 'roulette': {
         // 滅亡ルーレット：数字を選び、各プレイヤーは手札を見せ、そのコストのカードをすべて捨てる（唱えた人から）
+        // only：その1人だけ処理する（文の順に、唱えた人 → 相手 と1人ずつ送る）。見せた手札は出来事 reveal に残す（相手の画面に出す）
         const n = a.n | 0, notes = [];
-        for (const u of [a.by, ...s.order.filter((x) => x !== a.by)]) {
+        for (const u of a.only ? [a.only] : [a.by, ...s.order.filter((x) => x !== a.by)]) {
+          if (!s.players[u]) continue;
           const pl = s.players[u], out = pl.hand.filter((c) => (s.infoOf(c.id) || {}).cost === n);
+          recordEvent(s, a.id, { t: 'reveal', uid: u, ids: pl.hand.map((c) => c.id), out: out.map((c) => c.id), n });
           notes.push(`${pl.name}の手札：${pl.hand.map((c) => '「' + name(c.id) + '」').join('') || 'なし'} → ${out.length}枚捨てる`);
           pl.hand = pl.hand.filter((c) => !out.includes(c)); for (const c of out) handToGrave(s, u, c, a.id);
           if (out.length) recordEvent(s, a.id, { t: 'discard', uid: u, n: out.length });
@@ -2167,7 +2171,8 @@
         const tp = s.players[a.target];
         if (!tp) return false;
         const mp = a.maxPower | 0;
-        const got = tp.hand.filter((c) => { const i = s.infoOf(c.id); return i && i.type.includes('クリーチャー') && (i.power | 0) <= mp; });
+        // パワーは印刷の数（「6000+」のような + つきも数で比べる）
+        const got = tp.hand.filter((c) => { const i = s.infoOf(c.id); return i && i.type.includes('クリーチャー') && (parseInt(i.power, 10) || 0) <= mp; });
         tp.hand = tp.hand.filter((c) => !got.includes(c));
         for (const c of got) handToGrave(s, a.target, c, a.id);
         if (got.length) recordEvent(s, a.id, { t: 'discard', uid: a.target, n: got.length });

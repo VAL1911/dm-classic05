@@ -920,6 +920,7 @@
         freshActs.push(a);
         if (a.t === 'setMode' && a.by !== bt.net.uid) toast(`部屋主が使えるデッキを「${MODE_LABEL[bt.state.mode]}」に変更しました`);
         if (a.by !== bt.net.uid) markFlash(a);
+        if (a.by !== bt.net.uid) for (const ev of (bt.state.events && bt.state.events[a.id]) || []) if (ev.t === 'reveal') showReveal(a, ev);
       }
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
       if (ui.tab === 'battle') { closeMenu(); render(); try { if (mvRun(prevState, bt.state, snap, freshActs)) render(); } catch (e) { console.warn(e); } }
@@ -3248,6 +3249,13 @@
     [/^(?:TT\s*[−\-ー]\s*)?パワー3000以下のクリーチャーをすべて破壊する。その後、相手の手札を見る。相手は自分自身の手札からパワー3000以下のクリーチャーをすべて捨てる/, 'パワー3000以下のクリーチャーをすべて破壊し、相手は手札のパワー3000以下のクリーチャーをすべて捨てる', async () => {
       const opp = bt.state.order.find((u) => u !== bt.net.uid);
       for (const c of allCreatures().filter((c) => R.power(bt.state, c) <= 3000)) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); }
+      // その後、相手の手札を見る（手札すべてと、捨てるカードを見せる）。相手は手札のパワー3000以下のクリーチャーをすべて捨てる
+      await sleep(150);
+      const pl = bt.state.players[opp];
+      send({ t: 'peekHand', target: opp });
+      const hit = pl.hand.filter((x) => R.isCreature(card(x.id)) && (parseInt(card(x.id).power, 10) || 0) <= 3000);
+      await askChoice(`${handLines(pl)}\n\n${hit.length ? `相手が捨てるカード（パワー3000以下のクリーチャー）：${hit.map((x) => `「${card(x.id).name}」`).join('')}` : 'パワー3000以下のクリーチャーがないので、捨てるカードはありません'}`,
+        [['ok', hit.length ? `捨てさせる（${hit.length}枚）` : '閉じる', true]]);
       send({ t: 'discardWhere', target: opp, maxPower: 3000 });
     }],
     // 崩壊と灼熱の牙：このターン、相手のクリーチャーが破壊された時、相手はマナとシールドを1枚ずつ選んで墓地に置く（盤面の処理で聞く）
@@ -3685,9 +3693,20 @@
       if (!cs.length) { toast(`マナ（${n}枚）に出せるクリーチャーがありません`); return; }
       const pick = await askPick(`バトルゾーンに出すクリーチャーを選んでください（コスト${n}以下・進化ではない）`, cs, 1, 1);
       if (pick && pick.length) mv(pick[0], 'battle'); }],
-    [/^数字をひとつ選ぶ。自分の手札を相手に見せ、その中から選んだ数字と同じコストのカードをすべて捨てる。その後、相手は自分自身の手札を見せ、その中から選んだ数字と同じコストのカードをすべて捨てる/, '数字を選び、自分と相手の手札から同じコストのカードをすべて捨てる', async () => {
+    [/^数字をひとつ選ぶ。自分の手札を相手に見せ、その中から選んだ数字と同じコストのカードをすべて捨てる。その後、相手は自分自身の手札を見せ、その中から選んだ数字と同じコストのカードをすべて捨てる/, '数字を選び、自分 → 相手の順に手札を見せて、同じコストのカードをすべて捨てる', async () => {
+      // 文の順に1人ずつ：①数字を選ぶ ②自分の手札を相手に見せる ③同じコストのカードをすべて捨てる ④相手は手札を見せる ⑤同じコストのカードをすべて捨てる
+      // 見せた手札は、相手の画面にも出す（showReveal）
       const n = await askNumber('数字（コスト）をひとつ選んでください', 3, 20); if (!n) return false;
-      send({ t: 'roulette', n }); }],
+      const me = bt.net.uid, opp = oppOf();
+      const list = (pl) => (pl.hand.length ? pl.hand.map((x, i) => `${i + 1}. 「${card(x.id).name}」`).join('\n') : 'なし');
+      const hitOf = (pl) => pl.hand.filter((x) => card(x.id).cost === n);
+      const outLine = (hit) => (hit.length ? `コスト${n}のカード：${hit.map((x) => `「${card(x.id).name}」`).join('')}をすべて捨てる` : `コスト${n}のカードはないので、捨てるカードはありません`);
+      const mine = bt.state.players[me], mh = hitOf(mine);
+      await askChoice(`数字「${n}」\n\n自分の手札を相手に見せます（相手の画面にも出ます）\n自分の手札（${mine.hand.length}枚）：\n${list(mine)}\n\n${outLine(mh)}`, [['ok', mh.length ? `捨てる（${mh.length}枚）` : '次へ', true]]);
+      send({ t: 'roulette', n, only: me }); await sleep(300);
+      const theirs = bt.state.players[opp], oh = hitOf(theirs);
+      await askChoice(`数字「${n}」\n\n相手が手札を見せました\n相手の手札（${theirs.hand.length}枚）：\n${list(theirs)}\n\n${outLine(oh).replace('をすべて捨てる', 'を相手がすべて捨てる').replace('捨てるカードはありません', '相手が捨てるカードはありません')}`, [['ok', oh.length ? `捨てさせる（${oh.length}枚）` : '閉じる', true]]);
+      send({ t: 'roulette', n, only: opp }); }],
     [/^各プレイヤーは自分自身の手札を数え、それぞれの山札に戻してシャッフルし、戻した手札と同じ枚数のカードを引く/, '各プレイヤーは手札を山札に戻してシャッフルし、同じ枚数を引く', () => { send({ t: 'handCycle' }); }],
     [/^相手の山札を見る。その中から3枚選び、持ち主の墓地に置いてもよい。その後、相手は自分自身の山札をシャッフルする/, '相手の山札を見て3枚まで墓地へ（置かなくてもよい）。その後、相手がシャッフル', (src) => oppDeckToGrave(src, 3)],
     [/^相手の山札を見る。その中から2枚まで選び、墓地に置かせる。その後、相手は自分自身の山札をシャッフルする/, '相手の山札を見て2枚まで墓地へ。その後、相手がシャッフル', (src) => oppDeckToGrave(src, 2)],
@@ -3832,6 +3851,16 @@
     const n = Math.min(max, cs.length);
     return askPick(`${handLines(pl)}\n\n${what}カードを${n}枚${min ? '' : 'まで'}選んでください${cond ? `（${cond}）` : ''}${min ? '' : '（しなくてもよい）'}`,
       cs.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'hand', label: '相手の手札', open: true })), Math.min(min, n), n);
+  }
+  /** 相手が手札を見せた（滅亡ルーレット）：見せた手札を自分の画面に出す。ほかの確認画面が出ていれば、閉じてから出す */
+  function showReveal(a, ev) {
+    const s = bt.state, who = s.players[ev.uid], mine = ev.uid === bt.net.uid;
+    const names = (ids) => ids.map((id) => `「${card(id).name}」`).join('');
+    const msg = mine
+      ? `滅亡ルーレット（数字「${ev.n}」）\n\nあなたの手札を相手に見せ、コスト${ev.n}のカードを${ev.out.length ? `すべて捨てました：${names(ev.out)}` : '捨てませんでした（ありません）'}`
+      : `滅亡ルーレット（数字「${ev.n}」）\n\n${who ? who.name : '相手'}が手札を見せました\n${who ? who.name : '相手'}の手札（${ev.ids.length}枚）：\n${ev.ids.length ? ev.ids.map((id, i) => `${i + 1}. 「${card(id).name}」`).join('\n') : 'なし'}\n\n${ev.out.length ? `コスト${ev.n}のカード：${names(ev.out)}をすべて捨てました` : `コスト${ev.n}のカードはないので、捨てませんでした`}`;
+    const show = () => { if ($('#modal').classList.contains('on')) { setTimeout(show, 400); return; } askChoice0(msg, [['ok', '閉じる', true]]); };
+    setTimeout(show, 300);
   }
   /** シールドを n 枚まで選んで見る（見るのは自分だけ。元の場所に戻す）。owners：選べるシールドの持ち主。
    *  attack：攻撃する時の効果。プレイヤーへの攻撃なら、見た後にブレイクするシールドを選び直せる。must：やめられない */
