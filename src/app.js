@@ -4155,7 +4155,8 @@
       }
       case 'bounce': return /自分の墓地|墓地から|マナゾーン/.test(text) ? null : pickAnd(['battle'], '手札に戻す', (k) => mv(k, 'hand'));
       case 'tap': tg.forTap = true; return pickAnd(['battle'], 'タップ', (k) => send({ t: 'tap', k, v: true }));
-      case 'untap': return pickAnd(/マナゾーンのカードをすべて/.test(text) ? ['mana'] : ['battle', 'mana'], 'アンタップ', (k) => send({ t: 'tap', k, v: false }));
+      // 「マナゾーンのカード」と書いていなければ、バトルゾーンのクリーチャーだけ（マナゾーンのクリーチャーのカードは含めない：巡霊者ソラリオ）
+      case 'untap': return pickAnd(/マナゾーンのカード/.test(text) ? ['mana'] : ['battle'], 'アンタップ', (k) => send({ t: 'tap', k, v: false }));
       case 'selfDiscard': {
         if (/相手/.test(text)) return null;
         // 「カードを2枚まで引き、その後、自分の手札を1枚捨てる」：捨てる枚数は、捨てる文から読む
