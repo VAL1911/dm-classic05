@@ -138,11 +138,29 @@
     );
     m.replaceChildren(box); m.classList.add('on');
   }
+  // 確認画面の文の中の「カード名」は、マウスを乗せるとカードの詳細が出るようにする（カード名でないかぎかっこはそのまま）
+  let cardNameIndex = null;
+  function msgNodes(msg) {
+    if (typeof msg !== 'string') return msg;
+    if (!cardNameIndex) { cardNameIndex = new Map(); for (const c of CARDS.cards) if (!cardNameIndex.has(c.name)) cardNameIndex.set(c.name, c.id); }
+    const out = [];
+    let last = 0;
+    for (const m of msg.matchAll(/「([^「」]+)」/g)) {
+      const id = cardNameIndex.get(m[1]);
+      if (!id) continue;
+      if (m.index > last) out.push(msg.slice(last, m.index));
+      out.push(h('b.card-ref', { 'data-cid': id }, m[0]));
+      last = m.index + m[0].length;
+    }
+    if (!out.length) return msg;
+    if (last < msg.length) out.push(msg.slice(last));
+    return out;
+  }
   function askConfirm(msg, okLabel, cancelLabel = 'やめる') {
     return new Promise((resolve) => {
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
-        h('p', { style: 'margin-top:0;white-space:pre-wrap' }, msg),
+        h('p', { style: 'margin-top:0;white-space:pre-wrap' }, msgNodes(msg)),
         h('div.row', { style: 'justify-content:flex-end' }, h('button.btn', { onclick: () => done(false) }, cancelLabel), h('button.btn.primary', { onclick: () => done(true) }, okLabel)));
       $('#modal').replaceChildren(box); $('#modal').classList.add('on');
       pendingModal = () => resolve(false);
@@ -154,7 +172,7 @@
     return new Promise((resolve) => {
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
-        h('p', { style: 'margin-top:0;white-space:pre-wrap' }, msg),
+        h('p', { style: 'margin-top:0;white-space:pre-wrap' }, msgNodes(msg)),
         h('div.row', { style: 'justify-content:flex-end;gap:8px' }, choices.map(([v, t, primary]) => h(primary ? 'button.btn.primary' : 'button.btn', { onclick: () => done(v) }, t))));
       $('#modal').replaceChildren(box); $('#modal').classList.add('on');
       pendingModal = () => resolve(null);
@@ -2417,7 +2435,7 @@
     return new Promise((resolve) => {
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
-        h('p', { style: 'margin-top:0' }, msg),
+        h('p', { style: 'margin-top:0;white-space:pre-wrap' }, msgNodes(msg)),
         h('div.row', { style: 'flex-wrap:wrap;gap:6px;justify-content:flex-end' }, options.map(([label, v]) => h('button.btn', { onclick: () => done(v) }, label))));
       $('#modal').replaceChildren(box); $('#modal').classList.add('on');
       pendingModal = () => resolve(null);

@@ -87,6 +87,7 @@ table.t td.n{text-align:right;font-variant-numeric:tabular-nums}
 .modal dd{margin:0}
 .modal .text{background:var(--panel2);border-radius:8px;padding:10px 12px;white-space:pre-wrap}
 .modal .text p{margin:0 0 6px}
+.modal .card-ref{cursor:help;border-bottom:1px dotted currentColor}
 .empty{color:var(--muted);text-align:center;padding:24px}
 .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#24304a;border:1px solid var(--line);padding:8px 14px;border-radius:8px;display:none;z-index:20}
 .toast.on{display:block}
