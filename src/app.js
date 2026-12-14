@@ -2476,12 +2476,6 @@
         if (!cs.length) return;
         const ks = cs.length === 1 ? [cs[0].k] : await askPick('破壊する自分のクリーチャーを選んでください（鬼面超人エル・アンドレ）', cs, 1, 1);
         for (const k of ks || []) mv(k, 'grave', { as: 'destroy' }); } }]);
-      if (!mine && has(c, /^相手のターンのはじめに、相手はバトルゾーンにある自分自身の攻撃できるクリーチャーを1体選ぶ/)) {
-        const cs = myCreatures().filter((x) => !R.cantAttack(s, x));
-        if (cs.length) after.push([c, { desc: '自分の攻撃できるクリーチャーを1体選び、このターン「可能であれば攻撃する」にする（相手のポゼスト・マフラー）', run: async () => {
-          const ks = cs.length === 1 ? [cs[0].k] : await askPick('このターン攻撃させるクリーチャーを選んでください（ポゼスト・マフラー）', cs.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'battle' })), 1, 1);
-          for (const k of ks || []) send({ t: 'force', k, turn: bt.state.turn, src: c.id }); } }]);
-      }
       // ルナ・フォートレス：タップするマナを好きな枚数選び（1枚だけでもよい）、タップした2枚につき1体、アンタップするクリーチャーを選ぶ
       if (has(c, /^各プレイヤーは、自分のターンのはじめにカードをアンタップした時、自分自身のマナゾーンのカードを好きな枚数タップしてもよい/)) after.push([c, { desc: 'マナを好きな枚数タップし、2枚につき自分のクリーチャーを1体アンタップ', optional: true, run: async () => {
         const mana = P().mana.filter((x) => !x.tapped).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana' }));
