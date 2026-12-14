@@ -3565,25 +3565,20 @@
       for (const x of hand) { mv(x.k, 'deck'); await sleep(40); }
       send({ t: 'shuffle' }); await sleep(60);
       if (hand.length) send({ t: 'draw', n: hand.length }); }],
-    // スティンガー・ボール：攻撃する時（プレイヤーへの攻撃でもクリーチャーへの攻撃でも）、相手のシールドを好きに1枚選んで見る。見るのは攻撃した人だけ。
-    // ブレイクするシールドは本来ブレイクする時に選ぶので、プレイヤーへの攻撃では、見た後にブレイクするシールドを選び直せる
-    [/^このクリーチャーが攻撃する時、相手のシールドを1枚見てもよい。その後、そのシールドを元の場所に戻す/, '相手のシールドを1枚選んで見る', async () => {
-      const s = bt.state, pd = s.pending, opp = oppOf(), sh = s.players[opp].shield;
-      if (!sh.length) return;
-      const cur = pd && pd.stage === 'attackFx' && pd.target === 'player' ? (pd.breaks || []).filter((k) => sh.some((x) => x.k === k)) : [];
-      const item = (x, i) => ({ k: x.k, id: x.id, uid: opp, zone: 'shield', label: `シールド${i + 1}${cur.includes(x.k) ? '（ブレイクする予定）' : ''}` });
-      const ks = await askPick('見る相手のシールドを1枚選んでください', sh.map(item), 1, 1);
-      if (!ks || !ks.length) return;
-      const k = ks[0], x = sh.find((y) => y.k === k), lab = `シールド${sh.indexOf(x) + 1}`;
-      send({ t: 'peekShield', k });
-      if (!cur.length) { await askChoice(`相手の${lab}：「${card(x.id).name}」`, [['ok', '元の場所に戻す', true]]); return; }
-      const plan = cur.map((y) => `シールド${sh.findIndex((z) => z.k === y) + 1}`).join('・');
-      const v = await askOption(`相手の${lab}：「${card(x.id).name}」\n（元の場所に戻します）\n\nいまブレイクする予定のシールド：${plan}`, [['ブレイクするシールドを選び直す', 're'], [`このまま（${plan}をブレイク）`, 'keep']]);
-      if (v !== 're') return;
-      const pick = await askPick(`ブレイクするシールドを選んでください（${cur.length}枚）`, sh.map((y, i) => ({ k: y.k, id: y.id, uid: opp, zone: 'shield', label: `シールド${i + 1}${y.k === k ? '（見たシールド）' : ''}` })), cur.length, cur.length);
-      if (!pick || pick.length !== cur.length) return;
-      bt.attackBreaks = { k: pd.k, breaks: pick };
-    }],
+    // シールドを選んで見る効果（見るのは使った人だけ。見たシールドは元の場所に戻す）
+    // スティンガー・ボール・予言者ウィン・キュリアス・アイ・乱撃の使徒ミガロ：攻撃する時（プレイヤーへの攻撃でもクリーチャーへの攻撃でも）、相手のシールドを見る。
+    //   ブレイクするシールドは本来ブレイクする時に選ぶので、プレイヤーへの攻撃では、見た後にブレイクするシールドを選び直せる
+    [/^(?:TR\s*[−\-ー]\s*)?このクリーチャーが攻撃する(?:時|とき)、相手のシールドを([0-9]+)枚(?:選んで)?見て(?:も)?よい。(?:その後|そのあと)、?(?:そのシールド|それ)を元(?:の場所)?に戻す/,
+      (ctx, text) => `相手のシールドを${(text || '').match(/シールドを([0-9]+)枚/)?.[1] || 1}枚選んで見る`, async (src, ctx, text) => {
+        await peekShields({ n: +((text.match(/シールドを([0-9]+)枚/) || [])[1] || 1), owners: [oppOf()], attack: true }); }],
+    // マインド・サーチ：相手のシールドを3枚まで見る
+    [/^相手のシールドを3枚まで見る。その後、そのシールドを元の場所に戻す/, '相手のシールドを3枚まで選んで見る', async () => { await peekShields({ n: 3, owners: [oppOf()] }); }],
+    // 予言者アドミス：シールド（自分のものでも相手のものでも）を1枚選んで見る
+    [/^(?:TT\s*[−\-ー]\s*)?シールドを1枚選んで見る。その後、それを元に戻す/, 'シールドを1枚選んで見る（自分のものでも相手のものでも）', async () => { await peekShields({ n: 1, owners: [oppOf(), bt.net.uid] }); }],
+    // 腐敗電脳アクアポインター：相手のシールドを1枚見て戻し、相手の手札を見ないで1枚捨てさせる
+    [/^このクリーチャーをバトルゾーンに出した時、相手のシールドを1枚見てそれを元の場所に戻し、相手の手札を1枚見ないで選び、捨てさせる/, '相手のシールドを1枚選んで見て、相手の手札を見ないで1枚捨てさせる', async () => {
+      await peekShields({ n: 1, owners: [oppOf()], must: true });
+      if (bt.state.players[oppOf()].hand.length) send({ t: 'randomDiscard', target: oppOf(), n: 1 }); }],
     [/^このクリーチャーをバトルゾーンに出した時、自分の山札の上から1枚目を裏向きのまま自分のシールドに加え、相手のシールドを1枚見てから元の場所に戻す/, '山札の上から1枚をシールドへ。相手のシールドを1枚見る', async () => {
       send({ t: 'deckTop', to: 'shield', n: 1 }); await sleep(80);
       const opp = oppOf(), sh = bt.state.players[opp].shield;
@@ -3791,7 +3786,7 @@
   function specialPlan(text, src, ctx) {
     const sp = specialOf(text);
     if (!sp) return null;
-    return { desc: typeof sp[1] === 'function' ? sp[1](ctx || {}) : sp[1], auto: true, run: async () => (await sp[2](src, ctx || {}, text)) !== false };
+    return { desc: typeof sp[1] === 'function' ? sp[1](ctx || {}, text) : sp[1], auto: true, run: async () => (await sp[2](src, ctx || {}, text)) !== false };
   }
   const oppOf = () => bt.state.order.find((u) => u !== bt.net.uid);
   /** シールドをすべて見る（自分だけに見える。元の場所に戻す） */
@@ -3800,6 +3795,33 @@
     if (!sh.length) { toast('シールドがありません'); return; }
     send({ t: 'chat', text: `${uid === bt.net.uid ? '自分' : '相手'}のシールドを見た` });
     await askChoice(`${uid === bt.net.uid ? '自分' : '相手'}のシールド：\n${sh.map((x, i) => `${i + 1}. 「${card(x.id).name}」`).join('\n')}`, [['ok', '元に戻す', true]]);
+  }
+  /** シールドを n 枚まで選んで見る（見るのは自分だけ。元の場所に戻す）。owners：選べるシールドの持ち主。
+   *  attack：攻撃する時の効果。プレイヤーへの攻撃なら、見た後にブレイクするシールドを選び直せる。must：やめられない */
+  async function peekShields({ n, owners, attack = false, must = false }) {
+    const s = bt.state, me = bt.net.uid, opp = oppOf(), pd = s.pending;
+    const who = (u) => (u === me ? '自分' : '相手');
+    const all = owners.flatMap((u) => s.players[u].shield.map((x, i) => ({ x, u, i })));
+    if (!all.length) { toast('見られるシールドがありません'); return; }
+    const sh = s.players[opp].shield;
+    const cur = attack && pd && pd.stage === 'attackFx' && pd.target === 'player' ? (pd.breaks || []).filter((k) => sh.some((x) => x.k === k)) : [];
+    const lab = ({ u, i }) => `${owners.length > 1 ? who(u) + 'の' : ''}シールド${i + 1}`;
+    const items = all.map((y) => ({ k: y.x.k, id: y.x.id, uid: y.u, zone: 'shield', label: `${lab(y)}${cur.includes(y.x.k) ? '（ブレイクする予定）' : ''}` }));
+    const N = Math.min(n, all.length);
+    const msg = `見る${owners.length > 1 ? '' : who(owners[0]) + 'の'}シールドを${N > 1 ? N + '枚まで' : '1枚'}選んでください${must ? '' : '（見ない場合は「やめる」）'}`;
+    let ks = await askPick(msg, items, must ? N : 1, N);
+    while (must && (!ks || !ks.length)) ks = await askPick(msg, items, N, N);
+    if (!ks || !ks.length) return;
+    const seen = all.filter((y) => ks.includes(y.x.k));
+    for (const y of seen) send({ t: 'peekShield', k: y.x.k });
+    const list = seen.map((y) => `${who(y.u)}のシールド${y.i + 1}：「${card(y.x.id).name}」`).join('\n');
+    if (!cur.length) { await askChoice(list, [['ok', '元の場所に戻す', true]]); return; }
+    const plan = cur.map((y) => `シールド${sh.findIndex((z) => z.k === y) + 1}`).join('・');
+    const v = await askOption(`${list}\n（元の場所に戻します）\n\nいまブレイクする予定のシールド：${plan}`, [['ブレイクするシールドを選び直す', 're'], [`このまま（${plan}をブレイク）`, 'keep']]);
+    if (v !== 're') return;
+    const pick = await askPick(`ブレイクするシールドを選んでください（${cur.length}枚）`, sh.map((y, i) => ({ k: y.k, id: y.id, uid: opp, zone: 'shield', label: `シールド${i + 1}${ks.includes(y.k) ? '（見たシールド）' : ''}` })), cur.length, cur.length);
+    if (!pick || pick.length !== cur.length) return;
+    bt.attackBreaks = { k: pd.k, breaks: pick };
   }
   const isDragon = (c) => card(c.id).races.some((r) => r.includes('ドラゴン'));
   /** バトルゾーンのクリーチャーから選ぶ（pred(c, 持ち主)）。候補がなければ []、やめたら null */
