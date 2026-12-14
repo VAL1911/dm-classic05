@@ -3696,7 +3696,7 @@
     [/^数字をひとつ選ぶ。自分の手札を相手に見せ、その中から選んだ数字と同じコストのカードをすべて捨てる。その後、相手は自分自身の手札を見せ、その中から選んだ数字と同じコストのカードをすべて捨てる/, '数字を選び、自分 → 相手の順に手札を見せて、同じコストのカードをすべて捨てる', async () => {
       // 文の順に1人ずつ：①数字を選ぶ ②自分の手札を相手に見せる ③同じコストのカードをすべて捨てる ④相手は手札を見せる ⑤同じコストのカードをすべて捨てる
       // 見せた手札は、相手の画面にも出す（showReveal）
-      const n = await askNumber('数字（コスト）をひとつ選んでください', 3, 20); if (!n) return false;
+      const n = await askNumber('数字（コスト）をひとつ選んでください', 3, 20, ''); if (!n) return false;
       const me = bt.net.uid, opp = oppOf();
       const list = (pl) => (pl.hand.length ? pl.hand.map((x, i) => `${i + 1}. 「${card(x.id).name}」`).join('\n') : 'なし');
       const hitOf = (pl) => pl.hand.filter((x) => card(x.id).cost === n);
@@ -4492,14 +4492,15 @@
   }
   /** 枚数を聞く（1〜max）。やめたら null */
   function askNumber(...args) { return trackAsk(askNumber0(...args)); }
-  function askNumber0(msg, value = 1, max = 10) {
+  /** 数を選ぶ。unit：入力欄の横に出す単位（「枚」など。'' なら単位なし） */
+  function askNumber0(msg, value = 1, max = 10, unit = '枚') {
     return new Promise((resolve) => {
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const input = h('input.text', { type: 'number', min: 1, max, value, style: 'width:8em' });
       const ok = () => { const v = Math.floor(+input.value); if (v >= 1 && v <= max) done(v); else input.focus(); };
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
       const box = h('div.box', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
-        h('p', { style: 'margin-top:0' }, msg), h('div.row', null, input, h('span.note', null, `枚（1〜${max}）`)),
+        h('p', { style: 'margin-top:0' }, msg), h('div.row', null, input, h('span.note', null, `${unit}（1〜${max}）`)),
         h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' }, h('button.btn', { onclick: () => done(null) }, 'やめる'), h('button.btn.primary', { onclick: ok }, '決定')));
       $('#modal').replaceChildren(box); $('#modal').classList.add('on');
       pendingModal = () => resolve(null);
