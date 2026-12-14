@@ -226,7 +226,7 @@
 "DM-03-045":{"keywords":[],"lines":[{"h":"15jw6im","kind":"ability","timing":"enter","effects":[{"type":"manaToHand"}]}]},
 "DM-03-046":{"keywords":["blocker"],"lines":[{"h":"1lt4dp6","kind":"keyword"},{"h":"y5adqz","kind":"ability","timing":"static","effects":[{"type":"cannotAttack"}]},{"h":"1dmmx97","kind":"ability","timing":"static","effects":[{"type":"powerUp","n":3000}],"conditional":true}]},
 "DM-03-047":{"keywords":[],"lines":[{"h":"cv94m8","kind":"ability","timing":"enter","effects":[{"type":"toShieldNew"},{"type":"bounce"}],"optional":true}]},
-"DM-03-048":{"keywords":["strigger"],"lines":[{"h":"11n1e1","kind":"keyword"},{"h":"eeysar","kind":"ability","timing":"spell","effects":[{"type":"shieldPeek"}]}]},
+"DM-03-048":{"keywords":["strigger"],"lines":[{"h":"11n1e1","kind":"keyword"},{"h":"eeysar","kind":"ability","timing":"spell","effects":[{"type":"peekDiscard"},{"type":"shieldPeek"}]}]},
 "DM-03-049":{"keywords":[],"lines":[{"h":"bm7xvb","kind":"ability","timing":"static","effects":[{"type":"powerUp","n":2000}]}]},
 "DM-03-050":{"keywords":["slayer"],"lines":[{"h":"1we06ms","kind":"keyword"}]},
 "DM-03-051":{"keywords":[],"lines":[{"h":"31hk3y","kind":"ability","timing":"destroyed","effects":[{"type":"manaToHand"}],"optional":true}]},

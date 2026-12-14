@@ -3358,6 +3358,14 @@
       if (ks === null) return false;
       if (ks.length === 2) { for (const k of ks) { mv(k, 'grave'); await sleep(60); } } else { toast('2体を置けないので、このクリーチャーを墓地に置きます'); mv(src.k, 'grave'); } }],
     [/^このクリーチャーがバトルゾーンに出たとき、相手のシールドをすべて見る。その後、そのシールドを元の場所に戻す/, '相手のシールドをすべて見る', () => showShields(oppOf())],
+    // リキッド・スコープ：相手の手札とシールドを（すべて）見る。見るのは唱えた人だけ。シールドは元の場所に戻す
+    [/^相手の手札とシールドを見る/, '相手の手札とシールドを見る', async () => {
+      const opp = oppOf(), pl = bt.state.players[opp];
+      const names = (cs) => (cs.length ? cs.map((x, i) => `${i + 1}. 「${card(x.id).name}」`).join('\n') : 'なし');
+      send({ t: 'peekHand', target: opp });
+      if (pl.shield.length) send({ t: 'chat', text: '相手のシールドを見た' });
+      await askChoice(`相手の手札（${pl.hand.length}枚）：\n${names(pl.hand)}\n\n相手のシールド（${pl.shield.length}枚）：\n${names(pl.shield)}`, [['ok', '閉じる（シールドは元の場所に戻す）', true]]);
+    }],
     [/^このクリーチャーがバトルゾーンに出たとき、自分のシールドをすべて見てもよい。その後、それを元に戻す/, '自分のシールドをすべて見る（見なくてもよい）', async () => {
       if (await askConfirm('自分のシールドをすべて見ますか？', '見る', '見ない')) await showShields(bt.net.uid); }],
     [/^(?:MM\s*[−\-ー]\s*)?このクリーチャーをバトルゾーンに出した時、プレイヤー1人のシールドをすべて見てもよい。その後、そのシールドを元に戻す/, 'プレイヤー1人のシールドをすべて見る（見なくてもよい）', async () => {
@@ -3976,7 +3984,11 @@
       case 'deckToGrave': { const n = (text.match(/上から([0-9]+)枚/) || [])[1] || 1; return { desc: `山札の上から${n}枚を墓地へ`, run: async () => { send({ t: 'deckTop', to: 'grave', n: +n }); return true; } }; }
       case 'randomDiscard': return { desc: `相手の手札を見ないで${N}枚捨てさせる`, run: async () => { send({ t: 'randomDiscard', target: opp, n: N }); return true; } };
       case 'oppDiscardAll': return { desc: '相手の手札をすべて捨てさせる', run: async () => { send({ t: 'discardAll', target: opp }); return true; } };
-      case 'peekDiscard': return { desc: '相手の手札を見て選ぶ（一覧から「捨てさせる」）', run: async () => { send({ t: 'peekHand', target: opp }); bt.modal = { kind: 'oppHand', uid: opp }; render(); return true; } };
+      case 'peekDiscard': {
+        // 「相手の手札を見る。」だけの行（グレープ・ジェリー）は見るだけ。捨てさせる操作は出さない
+        const look = !/捨て|選/.test(text);
+        return { desc: look ? '相手の手札を見る' : '相手の手札を見て選ぶ（一覧から「捨てさせる」）', run: async () => { send({ t: 'peekHand', target: opp }); bt.modal = look ? { kind: 'oppHand', uid: opp, look: true } : { kind: 'oppHand', uid: opp }; render(); return true; } };
+      }
       case 'search': if (R.playLock(s, { type: '', civ: [], text: [] }, me, 'look')) return { desc: R.playLock(s, { type: '', civ: [], text: [] }, me, 'look'), run: async () => { toast(R.playLock(bt.state, { type: '', civ: [], text: [] }, me, 'look')); return true; } };
         { // 「自分の山札を見る。その中から〇〇を1枚選び、手札に加える（マナゾーンに置く）」：山札の一覧から選んで、そのまま行き先へ動かす
           const sm = text.match(/その中から(.+?)を([0-9]+)(?:枚|体)(?:まで)?(?:選|表向き)/);
@@ -4580,7 +4592,7 @@
       const pl = s.players[m.uid];
       title = `${pl.name}の手札（${pl.hand.length}枚）`; list = pl.hand;
       note = 'この一覧はあなたの画面にだけ表示されています。';
-      ops = (c) => [['捨てさせる', () => send({ t: 'discard', k: c.k })]];
+      ops = (c) => (m.look ? [] : [['捨てさせる', () => send({ t: 'discard', k: c.k })]]);
       footer = [['閉じる', () => finish(), true]];
     } else {
       const f = DMBattle.find(s, m.k);
