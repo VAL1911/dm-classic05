@@ -3007,12 +3007,13 @@
       const s = bt.state, theirs = await pickCreatures(`手札に戻す相手のクリーチャーを選んでください（${mine.length}体まで）`, (c, u) => u !== me && !R.untargetable(s, c, me), 0, mine.length);
       for (const k of theirs || []) { mv(k, 'hand'); await sleep(60); }
     }],
-    // ラリシウス：相手の山札の上から1枚目と手札を見る
+    // ラリシウス：相手の山札の上から1枚目と手札を見る（見るだけ。1つの確認画面にまとめて出し、閉じれば終わり）
     [/^このクリーチャーが攻撃するとき、相手の山札の上から1枚目と手札を見てもよい/, '相手の山札の上から1枚目と手札を見る', async () => {
-      const opp = oppOf(), top = bt.state.players[opp].deck[0];
-      send({ t: 'look', target: opp, n: 1 });
-      if (top) await askOption(`相手の山札の上から1枚目：「${card(top.id).name}」`, [['手札も見る', 1]]);
-      send({ t: 'peekHand', target: opp }); bt.modal = { kind: 'oppHand', uid: opp }; render();
+      const opp = oppOf(), pl = bt.state.players[opp], top = pl.deck[0];
+      const names = (cs) => (cs.length ? cs.map((x, i) => `${i + 1}. 「${card(x.id).name}」`).join('\n') : 'なし');
+      if (top) send({ t: 'look', target: opp, n: 1 });
+      send({ t: 'peekHand', target: opp });
+      await askChoice(`相手の山札の上から1枚目：${top ? `「${card(top.id).name}」` : 'なし'}\n\n相手の手札（${pl.hand.length}枚）：\n${names(pl.hand)}`, [['ok', '閉じる', true]]);
     }],
     // エマージェンシー・タイフーン：2枚まで引き、その後手札を1枚捨てる
     [/^カードを2枚まで引き、その後、自分の手札を1枚捨てる/, 'カードを2枚まで引き、手札を1枚捨てる', async () => {
