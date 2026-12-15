@@ -1546,6 +1546,31 @@ test('チーキ・クーレ（ブロックした時）・エンペラー・マ�
   const r2 = B.rules.battleKills(r.S(), em, ag, 0, 99999, true);
   assert.ok(!r2.killA && !r2.killD);
 });
+test('バトルの結果のログ：相打ち・片方だけ破壊・どちらも破壊されない（チーキ・クーレ）', () => {
+  const r = stRoom(['不屈の使徒チーキ・クーレ', ...AT.slice(1)]);
+  const P = r.P, O = r.O;
+  const bol = r.put(P, 'ボルシャック・ドラゴン'), ag1 = r.put(O, 'アクア・ガード'), ag2 = r.put(O, 'アクア・ガード'), ck = r.put(O, '不屈の使徒チーキ・クーレ');
+  let s = r.add(P, 'end'); s = r.add(O, 'end');
+  const tail = () => r.S().log.slice(-4).map((l) => l.text || l);
+  const atk = (blk, destroy) => {
+    r.add(P, 'tap', { k: bol, v: false });
+    s = r.add(P, 'attack', { k: bol, target: 'player', breaks: r.S().players[O].shield.slice(0, 1).map((c) => c.k) });
+    s = r.add(O, 'block', { k: blk });
+    s = r.add(P, 'resolve', { destroy });
+    return tail();
+  };
+  // 片方だけ破壊：その破壊だけ（「どちらも破壊されない」は出さない）
+  let t = atk(ag1, [ag1]);
+  assert.ok(t.some((x) => /^バトルの結果：.*「アクア・ガード」を破壊$/.test(x)), t.join(' / '));
+  assert.ok(!t.some((x) => /どちらも破壊されない|バトルゾーンにいないので/.test(x)), t.join(' / '));
+  // バトルを行わない（チーキ・クーレ）：どちらも破壊されない
+  t = atk(ck, []);
+  assert.ok(t.includes('バトルの結果：どちらも破壊されない'), t.join(' / '));
+  // 両方破壊：相打ち
+  t = atk(ag2, [bol, ag2]);
+  assert.ok(t.some((x) => /^バトルの結果：相打ち（.*「ボルシャック・ドラゴン」.*「アクア・ガード」を破壊）$/.test(x)), t.join(' / '));
+  assert.ok(!t.some((x) => /どちらも破壊されない|バトルゾーンにいないので/.test(x)), t.join(' / '));
+});
 test('クリーチャーが出るまで表向きにする（偶発と弾幕の要塞）', () => {
   const r = stRoom(AT);
   const p = r.S().players[r.P], n0 = p.deck.length, i = p.deck.findIndex((c) => (infoOf(c.id).type || '').includes('クリーチャー'));

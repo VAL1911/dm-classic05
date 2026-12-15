@@ -2068,6 +2068,9 @@
         // 剛勇傀儡ガシガシ：バトルに負ける時、墓地に置くかわりに、バトルしている2体を持ち主のマナゾーンへ
         const fighters = [pd.k, pd.blocker || (pd.target !== 'player' ? pd.target : null)].filter(Boolean);
         const dl = Array.isArray(a.destroy) ? a.destroy : [];
+        // ブロックしたクリーチャーが、バトルの前に（効果などで）バトルゾーンを離れていたか。破壊する前に確かめる
+        const blockerGone = !!pd.blocker && !((find(s, pd.blocker) || {}).zone === 'battle');
+        const lostKs = [];
         const gk = fighters.find((k) => dl.includes(k) && (() => { const f = find(s, k); return f && f.zone === 'battle' && has(s.infoOf(f.card.id), /^このクリーチャーがバトルに負ける時、このクリーチャーを墓地に置くかわりに、そのバトルをしているクリーチャーを2体とも持ち主のマナゾーンに置く/); })());
         if (gk) {
           const by = name(find(s, gk).card.id), moved = [];
@@ -2081,16 +2084,21 @@
           const owner = s.players[d.p], nm = name(d.card.id);
           const note = sendToGrave(s, d, true, a.id);
           destroyed.push(`${owner.name}の「${nm}」${note}`);
+          lostKs.push(k);
         }
         // ブラック・スレイヤー：このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルに勝っても墓地へ
         if (pd.blocker && (s.playerFx || []).some((x) => x.uid === pd.by && x.until >= s.turn && x.kind === 'blockerDies')) {
           const bd = find(s, pd.blocker);
           if (bd && bd.zone === 'battle' && !bd.parent) { const nm = name(bd.card.id); const note = sendToGrave(s, bd, false, a.id); destroyed.push(`${dp.name}の「${nm}」（ブラック・スレイヤーの効果で墓地へ）${note}`); }
         }
-        if (destroyed.length) log(`バトルの結果：${destroyed.join('、')}を破壊`);
+        // バトルの結果のログ：両方破壊は「相打ち」、片方だけはその破壊、どちらも破壊されなければ「どちらも破壊されない」
+        // （チーキ・クーレのようにバトルを行わず、どちらも破壊されないものも「どちらも破壊されない」）
+        const fought = (pd.target !== 'player' || !!pd.blocker) && !blockerGone;
+        const mutual = fought && fighters.length === 2 && fighters.every((k) => lostKs.includes(k));
+        if (destroyed.length) log(mutual ? `バトルの結果：相打ち（${destroyed.join('、')}を破壊）` : `バトルの結果：${destroyed.join('、')}を破壊`);
+        else if (blockerGone) log('（ブロックしたクリーチャーがバトルゾーンにいないので、バトルは行われない）');
+        else if (fought && !gk) log('バトルの結果：どちらも破壊されない');
         if (pd.untapAfter) { const u = find(s, pd.untapAfter); if (u && u.zone === 'battle' && u.card.tapped) { u.card.tapped = false; log(`「粛清者アイザク」の効果で「${name(u.card.id)}」をアンタップ`); } }
-        else if (pd.blocker && !((find(s, pd.blocker) || {}).zone === 'battle')) log('（ブロックしたクリーチャーがバトルゾーンにいないので、バトルは行われない）');
-        else if (pd.target !== 'player' || pd.blocker) log('バトルの結果：どちらも破壊されない');
         // バトルの後の効果
         if (pd.target !== 'player' || pd.blocker) {
           const bl = pd.blocker && find(s, pd.blocker);
