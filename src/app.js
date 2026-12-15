@@ -2255,7 +2255,7 @@
     // 予約
     for (const x of s.scheduled || []) {
       if (x.done || x.turn !== s.turn) continue;
-      const it = { key: x.id, sid: x.id, cardId: x.src, desc: x.text, optional: x.optional, manual: x.kind === 'note' };
+      const it = { key: x.id, sid: x.id, cardId: x.src, owner: x.by, desc: x.text, optional: x.optional, manual: x.kind === 'note' };
       const untap = async (ks) => { for (const k of ks) { const c = inBattle(k); if (c && c.tapped) { send({ t: 'tap', k, v: false }); await sleep(60); } } };
       const own = () => s.players[x.by].battle.filter((c) => card(c.id).type !== 'クロスギア');
       it.run = {
@@ -2292,14 +2292,33 @@
       if (x.kind === 'untapRace') it.desc = `「${x.race}」のクリーチャーをすべてアンタップ`;
       items.push(it);
     }
-    // カード自身の毎ターンの効果
+    // カード自身の毎ターンの効果。処理する時に今の盤面で作り直す（refresh。条件・対象は解決する時に確かめる）
+    // ターンの人の「自分のクリーチャーを2体タップする」（アクア・オフィサー）があれば、今はタップされていないクリーチャーのアンタップも一覧に出す
+    const tapsOwn = s.players[act].battle.some((b) => card(b.id).text.some((t) => /^自分のターンの終わりに、バトルゾーンにある自分のクリーチャーを2体タップする/.test(t)));
     for (const u of s.order) for (const host of s.players[u].battle) for (const c of [host, ...host.gears]) {
       const x = card(c.id);
       for (const l of DMEffects.classifyCard(x).lines) {
         if (l.kind !== 'ability' || l.timing !== 'turnEnd' || l.prefix === 'TT' || l.prefix === 'SS') continue;
-        if (['WS', 'MM', 'AC', 'TR'].includes(l.prefix) && !R.prefixActive(s, l.prefix, host)) continue;
-        const it = endSpec(l.text.replace(/^(?:SV|WS|MM|AC|TR)\s*[−\-ー]/, ''), c, host, u);
-        if (it) items.push({ key: c.k + ':' + l.text, cardId: c.id, ...it });
+        const pre = ['WS', 'MM', 'AC', 'TR'].includes(l.prefix) ? l.prefix : null;
+        const text = l.text.replace(/^(?:SV|WS|MM|AC|TR)\s*[−\-ー]/, ''), k = c.k;
+        const refresh = () => {
+          const f = DMBattle.find(bt.state, k);
+          if (!f || f.zone !== 'battle') return null;
+          const hst = f.parent || f.card;
+          if (pre && !R.prefixActive(bt.state, pre, hst)) return null;
+          return endSpec(text, f.card, hst, f.p);
+        };
+        if (pre && !R.prefixActive(s, pre, host)) continue;
+        let it = endSpec(text, c, host, u);
+        // 今は条件を満たしていなくても、ほかの能力を処理した後に満たしうるもの（「〜だけであれば」「〜なければ」など、アンタップ）は、処理する時に確かめる
+        if (!it) {
+          const m = text.match(/^(?:このクリーチャーがバトルゾーンにある間、)?(?:(.+?)、)?(自分の)?ターン(?:の終わりに|が終わる(?:とき|時))、?(.+)$/);
+          const mine = m && (!m[2] || act === u) && u === act;
+          const condLine = m && /であれば|なければ|あれば、/.test(m[3]);
+          const untapLine = m && tapsOwn && /アンタップ/.test(m[3]);
+          if (mine && (condLine || untapLine)) it = { desc: m[3].replace(/。$/, ''), optional: /てもよい|てよい/.test(m[3]), cond: true };
+        }
+        if (it) items.push({ key: c.k + ':' + l.text, cardId: c.id, owner: u, refresh, ...it });
       }
     }
     return items;
@@ -2307,7 +2326,7 @@
   /** カード自身の「ターンの終わりに」の効果を、今のターンに処理するもの（なければ null） */
   function endSpec(t, c, host, u) {
     const s = bt.state, act = s.active, optional = /てもよい|てよい/.test(t);
-    const untapSelf = (k, label) => (inBattle(k) && inBattle(k).tapped ? { desc: label, optional, run: async () => send({ t: 'tap', k, v: false }) } : null);
+    const untapSelf = (k, label) => (inBattle(k) && inBattle(k).tapped ? { desc: label, optional, untapK: k, run: async () => send({ t: 'tap', k, v: false }) } : null);
     let m;
     // 相手のターンの終わりに処理するもの
     if (/^自分のシールドを相手のクリーチャーがブレイクした時、そのターンの終わりにこのクリーチャーを破壊/.test(t)) {
@@ -2384,17 +2403,55 @@
     if (!why.length) return true;
     return askConfirm(why.join('\n') + '\nターンを終了しますか？', 'ターン終了');
   }
+  /**
+   * ターンの終わりの処理。ターンの人の能力を先に（2つ以上あれば順番を選ぶ）、その後に相手の能力を処理する。
+   * 1つ処理するたびに、残りの能力は今の盤面で作り直す（条件・対象は解決する時に確かめる）。
+   */
   async function endTurnRest(kind) {
-    const items = endItems();
+    const items = endItems(), me = bt.net.uid;
     if (items.length) {
-      const sel = await askEndItems(items);
-      if (!sel) return;
-      for (const it of items) {
+      const mine = items.filter((it) => it.owner === me), theirs = items.filter((it) => it.owner !== me);
+      const choosable = mine.filter((it) => !it.manual);
+      let seq;
+      if (choosable.length >= 2) {
+        seq = await askEndOrder(mine, theirs);
+        if (!seq) return;
+      } else {
+        const sel = await askEndItems(items);
+        if (!sel) return;
+        seq = choosable.filter((it) => !it.optional || sel.includes(it.key)).map((it) => it.key);
+      }
+      for (const it of mine) {
         if (it.manual) { if (it.sid) send({ t: 'doneScheduled', sid: it.sid }); continue; }
-        if (it.optional && !sel.includes(it.key)) { if (it.sid) send({ t: 'doneScheduled', sid: it.sid, skip: true }); continue; }
-        await it.run();
+        if (!seq.includes(it.key) && it.sid) send({ t: 'doneScheduled', sid: it.sid, skip: true });
+      }
+      const name = (it) => (it.cardId ? `「${card(it.cardId).name}」` : '');
+      const runOne = async (it, spec) => {
+        await spec.run();
         await sleep(80);
         if (it.sid) send({ t: 'doneScheduled', sid: it.sid });
+      };
+      // ターンの人の能力（選んだ順）
+      for (const key of seq) {
+        const it = mine.find((x) => x.key === key);
+        const spec = it.refresh ? it.refresh() : it;
+        if (!spec || spec.manual || !spec.run) { if (it.cond || it.refresh) toast(`${name(it)}：条件を満たしていないので処理しません`); if (it.sid) send({ t: 'doneScheduled', sid: it.sid, skip: true }); await sleep(80); continue; }
+        await runOne(it, spec);
+        if (bt.state.winner) return;
+      }
+      // 相手の能力（ターンの人の能力をすべて処理した後）。「〜してもよい」のアンタップは持ち主に聞く
+      for (const it of theirs) {
+        if (it.manual) { if (it.sid) send({ t: 'doneScheduled', sid: it.sid }); continue; }
+        const spec = it.refresh ? it.refresh() : it;
+        if (!spec || spec.manual || !spec.run) { if (it.sid) send({ t: 'doneScheduled', sid: it.sid, skip: true }); continue; }
+        if (spec.optional && spec.untapK) {
+          const before = new Set((bt.state.asks || []).map((x) => x.id));
+          send({ t: 'ask', to: it.owner, kind: 'mayUntap', n: 1, f: { srcK: spec.untapK }, text: spec.desc, src: it.cardId });
+          let x = null;
+          for (let i = 0; i < 600 && !(x && x.done); i++) { await sleep(300); x = (bt.state.asks || []).find((y) => !before.has(y.id) && y.by === me && y.kind === 'mayUntap'); }
+          continue;
+        }
+        await runOne(it, spec);
         if (bt.state.winner) return;
       }
       await sleep(150);
@@ -2406,9 +2463,64 @@
   function askEndItems(items) {
     return askItems('⏰ ターンの終わりの処理', '上から順に処理してからターンを終了します。「〜してもよい」はチェックを外すと行いません。手動の項目は、戻って処理してから終了してください。', items, '処理してターン終了', '戻る');
   }
+  /**
+   * ターンの人の能力が2つ以上あるとき：処理する順番を決める画面。
+   * 下の一覧（同時に誘発した能力）を押した順に、上（処理する順番）へ番号つきで並ぶ。選んだものをもう一度押すと外れて詰まる。
+   * 「〜してもよい」は選ばなければ使わない。必ず処理するものをすべて選ぶと確定 → 最終確認（OK／選び直す）。
+   * 戻り値：処理する順の key の配列。戻るなら null
+   */
+  function askEndOrder(mine, theirs) {
+    return new Promise((resolve) => {
+      let order = [];
+      const pool = mine.filter((it) => !it.manual), manual = mine.filter((it) => it.manual);
+      const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
+      const nameB = (it) => { const c = it.cardId && card(it.cardId); return c ? h('b', null, `「${c.name}」`) : null; };
+      const rowAttrs = (it, extra) => { const c = it.cardId && card(it.cardId); return { style: c ? civStyle(c) : '', 'data-cid': c ? c.id : null, ...extra }; };
+      const chips = (it) => [it.sid ? h('span.chip', null, '予約') : null, it.cond ? h('span.chip.warn', null, '処理する時に確かめる') : null, it.optional ? h('span.chip', null, 'してもよい') : null];
+      const left = () => pool.filter((it) => !it.optional && !order.includes(it.key)).length;
+      const box = (...kids) => h('div.box.wide.end-order', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' }, ...kids);
+      const draw = () => {
+        const n = left();
+        $('#modal').replaceChildren(box(
+          h('p', { style: 'margin-top:0' }, h('b', null, '⏰ ターンの終わりの処理'), h('br'),
+            h('span.note', null, '同時に誘発した能力を処理する順番を決めます。下の一覧から、処理する順にカードを押してください。「〜してもよい」の能力は、選ばなければ使いません。')),
+          h('div.eo-h', null, '処理する順番'),
+          h('div.pay-list.eo-order', null, order.length ? order.map((key, i) => { const it = pool.find((x) => x.key === key); return h('div.pay-item.on', rowAttrs(it), h('span.eo-num', null, String(i + 1)), nameB(it), ' ', it.desc, ...chips(it)); })
+            : h('span.note', null, '下の一覧から、処理する順にカードを押してください')),
+          h('div.eo-h', null, '同時に誘発した能力（あなたの能力）'),
+          h('div.pay-list', null, [
+            ...pool.map((it) => { const i = order.indexOf(it.key); return h('button.pay-item.eo-pick', rowAttrs(it, { class: i >= 0 ? 'used' : '', title: i >= 0 ? 'もう一度押すと選択を外します' : '押すと処理する順番に加えます',
+              onclick: () => { order = i >= 0 ? order.filter((k) => k !== it.key) : [...order, it.key]; draw(); } }), i >= 0 ? h('span.eo-num', null, String(i + 1)) : h('span.eo-slot'), nameB(it), ' ', it.desc, ...chips(it)); }),
+            ...manual.map((it) => h('div.pay-item', rowAttrs(it), h('span.chip', null, '手動'), nameB(it), ' ', it.desc)),
+          ]),
+          theirs.length ? h('div.eo-h', null, '相手の能力（あなたの能力をすべて処理した後に処理します）') : null,
+          theirs.length ? h('div.pay-list', null, theirs.map((it) => h('div.pay-item', rowAttrs(it), nameB(it), ' ', it.desc, it.optional ? h('span.chip', null, '相手が選ぶ') : h('span.chip', null, '相手')))) : null,
+          h('div.row', { style: 'margin-top:12px;gap:8px' },
+            h('button.btn', { style: 'margin-right:auto', onclick: () => done(null) }, '戻る'),
+            h('button.btn', { onclick: () => { order = []; draw(); } }, '選び直す'),
+            h('button.btn.primary', { disabled: n > 0, onclick: () => confirm() }, n ? `確定（あと${n}つ）` : '確定'))));
+        $('#modal').classList.add('on');
+      };
+      const confirm = () => {
+        const unused = pool.filter((it) => !order.includes(it.key));
+        const line = (it) => { const c = it.cardId && card(it.cardId); return `${c ? `「${c.name}」` : ''}${it.desc}`; };
+        $('#modal').replaceChildren(box(
+          h('p', { style: 'margin-top:0' }, h('b', null, 'この順番で処理します。よろしいですか？')),
+          h('div.pay-list', null, order.map((key, i) => { const it = pool.find((x) => x.key === key); return h('div.pay-item', rowAttrs(it), h('span.eo-num', null, String(i + 1)), nameB(it), ' ', it.desc); })),
+          unused.length ? h('div.note', { style: 'margin-top:8px' }, '使わない：' + unused.map(line).join('、')) : null,
+          theirs.length ? h('div.note', { style: 'margin-top:4px' }, '続けて相手の能力：' + theirs.map(line).join('、')) : null,
+          h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' },
+            h('button.btn', { onclick: () => { order = []; draw(); } }, '選び直す'),
+            h('button.btn.primary', { onclick: () => done(order.slice()) }, 'OK'))));
+      };
+      draw();
+      pendingModal = () => resolve(null);
+    });
+  }
   function askItems(title, note, items, okLabel, cancelLabel) {
     return new Promise((resolve) => {
-      let sel = items.filter((it) => it.optional).map((it) => it.key);
+      const me = bt.net && bt.net.uid, oppOpt = (it) => it.owner && it.owner !== me && it.optional;
+      let sel = items.filter((it) => it.optional && !oppOpt(it)).map((it) => it.key);
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const draw = () => {
         const box = h('div.box.wide', { onclick: (e) => e.stopPropagation(), style: '--civ:var(--accent)' },
@@ -2417,8 +2529,9 @@
             const c = it.cardId && card(it.cardId);
             const on = !it.optional || sel.includes(it.key);
             return h('label.pay-item', { class: on && !it.manual ? 'on' : '', style: c ? civStyle(c) : '', 'data-cid': c ? c.id : null },
-              it.manual ? h('span.chip', null, '手動') : h('input', { type: 'checkbox', checked: on, disabled: !it.optional, onchange: () => { sel = sel.includes(it.key) ? sel.filter((k) => k !== it.key) : [...sel, it.key]; draw(); } }),
-              c ? h('b', null, `「${c.name}」`) : null, ' ', it.desc, it.sid ? h('span.note', null, '（予約）') : null);
+              it.manual ? h('span.chip', null, '手動') : oppOpt(it) ? h('span.chip', null, '相手が選ぶ') : h('input', { type: 'checkbox', checked: on, disabled: !it.optional, onchange: () => { sel = sel.includes(it.key) ? sel.filter((k) => k !== it.key) : [...sel, it.key]; draw(); } }),
+              c ? h('b', null, `「${c.name}」`) : null, ' ', it.desc, it.sid ? h('span.note', null, '（予約）') : null,
+              it.cond ? h('span.chip.warn', null, '処理する時に確かめる') : null, it.owner && it.owner !== me ? h('span.note', null, '（相手の能力）') : null);
           })),
           h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' },
             cancelLabel ? h('button.btn', { onclick: () => done(null) }, cancelLabel) : null,
@@ -2773,6 +2886,13 @@
       const who = `相手の${x.src ? `「${card(x.src).name}」の` : ''}効果`;
       // 選ぶもののない頼み：山札をシャッフル／シールドを置き直す
       if (x.kind === 'shuffle') { send({ t: 'shuffle' }); await sleep(60); done.add(x.id); send({ t: 'answerAsk', sid: x.id }); toast(`${who}で山札をシャッフルしました`); return; }
+      // 相手のターンの終わりの「このクリーチャーをアンタップしてもよい」（閃光の求道者ラ・ベイル）：使うか選ぶ
+      if (x.kind === 'mayUntap') {
+        const f = x.f && x.f.srcK && DMBattle.find(s, x.f.srcK);
+        const ok = f && f.zone === 'battle' && f.p === me && f.card.tapped;
+        const yes = ok && (await askChoice(`ターンの終わり：自分の「${card(f.card.id).name}」の効果\n${x.text}`, [['no', '使わない'], ['yes', '使う', true]])) === 'yes';
+        done.add(x.id); send({ t: 'answerAsk', sid: x.id, ...(yes ? { yes: true } : {}) }); return;
+      }
       if (x.kind === 'reshield') { send({ t: 'reshield' }); await sleep(60); done.add(x.id); send({ t: 'answerAsk', sid: x.id }); toast(`${who}でシールドを置き直しました`); return; }
       // 各プレイヤーが同時に引く（ファンキー・ウィザード：引くか選べる／アドラス：必ず引く）
       if (x.kind === 'drawEach') {

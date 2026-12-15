@@ -607,3 +607,16 @@ body.duel .app > p.note{display:none}
 .eff-mode{display:flex;flex-direction:column;gap:4px;margin:4px 0}
 .eff-mode .label{font-size:12px;color:var(--muted)}
 .eff-mode .seg button{padding:4px 8px;font-size:12px}
+/* ターンの終わりの処理：順番を決める画面 */
+.end-order .eo-h{margin:12px 0 4px;font-size:12px;color:var(--muted);font-weight:600}
+.end-order .eo-order{min-height:40px;border:1px dashed var(--line);border-radius:8px;padding:4px}
+.end-order button.pay-item{width:100%;text-align:left;font:inherit;color:inherit}
+.end-order .pay-item .chip{margin-left:auto;white-space:nowrap;flex:none}
+.end-order .pay-item .chip~.chip{margin-left:4px}
+.eo-num{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#1b1404;font-weight:700;font-size:12px}
+.eo-slot{flex:none;width:22px;height:22px;border-radius:50%;border:1px dashed var(--line)}
+.end-order .eo-pick:hover{border-color:var(--accent);border-left-color:var(--civ)}
+.end-order .eo-pick.used{opacity:.45}
+.end-order .eo-pick.used:hover{opacity:.75;border-color:#ff8b7a;border-left-color:var(--civ)}
+.end-order .eo-pick.used:hover .eo-num{font-size:0;background:#ff8b7a}
+.end-order .eo-pick.used:hover .eo-num::after{content:'×';font-size:13px}

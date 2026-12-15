@@ -1685,7 +1685,8 @@
       case 'ask': {
         // 相手に選んでもらう（「相手は自分自身のクリーチャーを1体選び、破壊する」など）。相手の画面に選ぶ画面が出る
         // putFromHand：手札からクリーチャーを出す／keepMana：マナを n 枚残して残りを墓地へ／shuffle：山札をシャッフル／reshield：シールドを山札に入れてシャッフルし、同じ枚数をシールドに置き直す
-        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield', 'drawEach', 'battleOrManaToGrave', 'creatureOrShieldToGrave', 'keepOne', 'keepShields', 'oneOfTwo'];
+        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield', 'drawEach', 'battleOrManaToGrave', 'creatureOrShieldToGrave', 'keepOne', 'keepShields', 'oneOfTwo', 'mayUntap'];
+        // mayUntap：相手のターンの終わりの「このクリーチャーをアンタップしてもよい」を、持ち主に使うか聞く（閃光の求道者ラ・ベイル）。f.srcK がそのクリーチャー
         if (!KINDS.includes(a.kind) || !s.players[a.to] || a.to === a.by) return false;
         const af = a.f || {};
         const x = { id: a.id, by: a.by, to: a.to, kind: a.kind, n: Math.max(1, Math.min(9, a.n | 0 || 1)),
@@ -1698,7 +1699,8 @@
         if (a.kind === 'keepShields') x.n = Math.max(0, Math.min(99, a.n | 0));
         if (a.kind === 'oneOfTwo') { x.ks = (Array.isArray(a.ks) ? a.ks : []).slice(0, 2); x.rest = a.rest === 'destroy' ? 'destroy' : 'grave'; x.zone = a.zone === 'mana' ? 'mana' : 'battle'; }
         (s.asks ||= []).push(x);
-        log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：${s.players[x.to].name}が選ぶ「${x.text}」`);
+        if (a.kind === 'mayUntap') log(`${s.players[x.to].name} の「${x.src ? name(x.src) : '効果'}」：ターンの終わりに「${x.text}」を使うか ${s.players[x.to].name} が選ぶ`);
+        else log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：${s.players[x.to].name}が選ぶ「${x.text}」`);
         return true;
       }
       case 'answerAsk': {
@@ -1717,6 +1719,14 @@
           x.done = true;
           log(`${p.name} がシールドを${keep.length}枚残し、${rest.length}枚を手札に加える`);
           if (rest.length) breakShields(s, { by: x.by, def: x.to, k: null, target: 'player', stage: 'break', broken: [], extra: true, resume: s.pending }, rest, a.id);
+          return true;
+        }
+        // mayUntap：持ち主が「使う」（yes）を選んだら、そのクリーチャーをアンタップする
+        if (x.kind === 'mayUntap') {
+          const f = x.f.srcK && find(s, x.f.srcK);
+          x.done = true;
+          if (a.yes && f && f.zone === 'battle' && !f.parent && f.p === x.to && f.card.tapped) { f.card.tapped = false; log(`${p.name} の「${name(f.card.id)}」：ターンの終わりにアンタップ`); }
+          else log(`${p.name}：「${x.src ? name(x.src) : '効果'}」の効果を使わない`);
           return true;
         }
         // drawEach：2人が同時に引く（ファンキー・ウィザード・アドラス）。山札が0枚になればライブラリアウト（同時なら引き分け）

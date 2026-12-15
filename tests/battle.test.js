@@ -1546,6 +1546,25 @@ test('チーキ・クーレ（ブロックした時）・エンペラー・マ�
   const r2 = B.rules.battleKills(r.S(), em, ag, 0, 99999, true);
   assert.ok(!r2.killA && !r2.killD);
 });
+test('ターンの終わり：相手の「アンタップしてもよい」は持ち主に聞く（mayUntap。閃光の求道者ラ・ベイル）', () => {
+  const r = stRoom(['閃光の求道者ラ・ベイル', ...AT.slice(1)]);
+  const P = r.P, O = r.O;
+  const lb = r.put(O, '閃光の求道者ラ・ベイル');
+  r.add(O, 'tap', { k: lb, v: true });
+  const card = () => B.find(r.S(), lb).card;
+  // 使わない
+  let s = r.add(P, 'ask', { to: O, kind: 'mayUntap', n: 1, f: { srcK: lb }, text: 'このクリーチャーをアンタップ' });
+  let x = s.asks[s.asks.length - 1];
+  assert.strictEqual(x.kind, 'mayUntap');
+  s = r.add(O, 'answerAsk', { sid: x.id });
+  assert.strictEqual(card().tapped, true, '使わなければタップのまま');
+  // 使う
+  s = r.add(P, 'ask', { to: O, kind: 'mayUntap', n: 1, f: { srcK: lb }, text: 'このクリーチャーをアンタップ' });
+  x = s.asks[s.asks.length - 1];
+  s = r.add(O, 'answerAsk', { sid: x.id, yes: true });
+  assert.strictEqual(card().tapped, false, '使えばアンタップ');
+  assert.ok(x.done || s.asks.find((y) => y.id === x.id).done);
+});
 test('バトルの結果のログ：相打ち・片方だけ破壊・どちらも破壊されない（チーキ・クーレ）', () => {
   const r = stRoom(['不屈の使徒チーキ・クーレ', ...AT.slice(1)]);
   const P = r.P, O = r.O;
