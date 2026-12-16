@@ -1869,7 +1869,13 @@
             h('button.btn.primary', { onclick: () => { bt.guardDraft = null; send({ t: 'guard', uses: d.uses.map((u) => (u.cost ? u : { by: u.by, type: u.type, shield: u.shield })) }); } }, d.uses.length ? `${d.uses.length}枚守って進む` : '守らない'))];
       } else body = [h('div', null, `${s.players[pd.def].name} がシールドを守るか選んでいます…`)];
     } else if (pd.stage === 'trigger') {
-      if (me === pd.def) {
+      if (me === pd.def && pd.broken.length >= 2) {
+        // S・トリガーが2枚以上：ターンの終わりの処理と同じ、使う順番を決める画面（下の一覧を押した順に並ぶ。選ばなければ使わない）
+        const key = `${s.turn}:${pd.broken.join(',')}`;
+        if (bt.trigOrderKey !== key && !bt.trigOrderOpen) { bt.trigOrderKey = key; setTimeout(() => openTriggerOrder(), 50); }
+        body = [h('div', null, `ブレイクされたシールドに S・トリガーが${pd.broken.length}枚あります。使う順番を決めてください。`),
+          h('div.row', { style: 'gap:6px;margin-top:6px' }, h('button.btn.primary', { disabled: !!bt.trigOrderOpen, onclick: () => openTriggerOrder() }, 'S・トリガーの使う順番を決める'))];
+      } else if (me === pd.def) {
         body = [h('div', null, 'ブレイクされたシールドに S・トリガーがあります。使いますか？'),
           h('div.trigger-list', null, pd.broken.map((k) => {
             const f = DMBattle.find(s, k); if (!f) return null;
@@ -2463,16 +2469,52 @@
   function askEndItems(items) {
     return askItems('⏰ ターンの終わりの処理', '上から順に処理してからターンを終了します。「〜してもよい」はチェックを外すと行いません。手動の項目は、戻って処理してから終了してください。', items, '処理してターン終了', '戻る');
   }
+  /** S・トリガーが2枚以上あるとき：使う順番を決める画面を出し、決めた順に「使う」、選ばなかったものは「使わない」を送る */
+  async function openTriggerOrder() {
+    const s = bt.state, pd = s && s.pending, me = bt.net.uid;
+    if (!pd || pd.stage !== 'trigger' || pd.def !== me || bt.trigOrderOpen) return;
+    const items = [], blocked = [];
+    for (const k of pd.broken) {
+      const f = DMBattle.find(s, k); if (!f) continue;
+      const x = card(f.card.id), evo = R.isCreature(x) && x.type.includes('進化');
+      const srcs = evo ? s.players[me].battle.filter((b) => R.evoOk(s, x.id, b, me)) : null;
+      const it = { key: k, cardId: x.id, optional: true, srcs, desc: evo ? '使う（進化）' : R.isCreature(x) ? '使う（召喚）' : x.type === 'クロスギア' ? '使う（ジェネレート）' : '使う（唱える）' };
+      const why = R.sTriggerLocked(s, x) || (evo && !srcs.length ? '進化元がいないので使えません' : null);
+      if (why) blocked.push({ ...it, why }); else items.push(it);
+    }
+    bt.trigOrderOpen = true; render();
+    let seq;
+    try {
+      seq = await askEndOrder(items, [], { title: '⚡ S・トリガー', note: 'ブレイクされたシールドの S・トリガーを使う順番を決めます。下の一覧から、使う順にカードを押してください。選ばなかったカードは使いません。', poolLabel: 'ブレイクされたシールドの S・トリガー', blocked, noBack: true, namesOnly: true });
+    } finally { bt.trigOrderOpen = false; }
+    if (!seq) { render(); return; }  // 画面を閉じた：帯のボタンからもう一度開ける
+    const now = bt.state.pending;
+    if (!now || now.stage !== 'trigger' || now.def !== me) return;
+    for (const key of seq) {
+      const it = items.find((x) => x.key === key);
+      let onto = null;
+      if (it.srcs) {
+        const live = bt.state.players[me].battle.filter((b) => R.evoOk(bt.state, it.cardId, b, me));
+        const pick = live.length === 1 ? [live[0].k] : live.length ? await askPick(`「${card(it.cardId).name}」の進化元を選んでください`, live.map((b) => ({ k: b.k, id: b.id, uid: me, zone: 'battle', label: 'バトルゾーン' })), 1, 1) : null;
+        if (!pick) { send({ t: 'trigger', k: key, use: false }); await sleep(150); continue; }
+        onto = pick[0];
+      }
+      send({ t: 'trigger', k: key, use: true, ...(onto ? { onto } : {}) });
+      await sleep(150);
+    }
+    for (const it of [...items.filter((x) => !seq.includes(x.key)), ...blocked]) { send({ t: 'trigger', k: it.key, use: false }); await sleep(120); }
+  }
   /**
    * ターンの人の能力が2つ以上あるとき：処理する順番を決める画面。
    * 下の一覧（同時に誘発した能力）を押した順に、上（処理する順番）へ番号つきで並ぶ。選んだものをもう一度押すと外れて詰まる。
    * 「〜してもよい」は選ばなければ使わない。必ず処理するものをすべて選ぶと確定 → 最終確認（OK／選び直す）。
    * 戻り値：処理する順の key の配列。戻るなら null
    */
-  function askEndOrder(mine, theirs) {
+  function askEndOrder(mine, theirs, opt = {}) {
+    // opt：title・note・poolLabel（下の一覧の見出し）・blocked（使えないもの。理由 why を出し、選べない）・noBack（「戻る」を出さない）
     return new Promise((resolve) => {
       let order = [];
-      const pool = mine.filter((it) => !it.manual), manual = mine.filter((it) => it.manual);
+      const pool = mine.filter((it) => !it.manual), manual = mine.filter((it) => it.manual), blocked = opt.blocked || [];
       const done = (v) => { pendingModal = null; closeModal(); resolve(v); };
       const nameB = (it) => { const c = it.cardId && card(it.cardId); return c ? h('b', null, `「${c.name}」`) : null; };
       const rowAttrs = (it, extra) => { const c = it.cardId && card(it.cardId); return { style: c ? civStyle(c) : '', 'data-cid': c ? c.id : null, ...extra }; };
@@ -2482,21 +2524,22 @@
       const draw = () => {
         const n = left();
         $('#modal').replaceChildren(box(
-          h('p', { style: 'margin-top:0' }, h('b', null, '⏰ ターンの終わりの処理'), h('br'),
-            h('span.note', null, '同時に誘発した能力を処理する順番を決めます。下の一覧から、処理する順にカードを押してください。「〜してもよい」の能力は、選ばなければ使いません。')),
+          h('p', { style: 'margin-top:0' }, h('b', null, opt.title || '⏰ ターンの終わりの処理'), h('br'),
+            h('span.note', null, opt.note || '同時に誘発した能力を処理する順番を決めます。下の一覧から、処理する順にカードを押してください。「〜してもよい」の能力は、選ばなければ使いません。')),
           h('div.eo-h', null, '処理する順番'),
           h('div.pay-list.eo-order', null, order.length ? order.map((key, i) => { const it = pool.find((x) => x.key === key); return h('div.pay-item.on', rowAttrs(it), h('span.eo-num', null, String(i + 1)), nameB(it), ' ', it.desc, ...chips(it)); })
             : h('span.note', null, '下の一覧から、処理する順にカードを押してください')),
-          h('div.eo-h', null, '同時に誘発した能力（あなたの能力）'),
+          h('div.eo-h', null, opt.poolLabel || '同時に誘発した能力（あなたの能力）'),
           h('div.pay-list', null, [
             ...pool.map((it) => { const i = order.indexOf(it.key); return h('button.pay-item.eo-pick', rowAttrs(it, { class: i >= 0 ? 'used' : '', title: i >= 0 ? 'もう一度押すと選択を外します' : '押すと処理する順番に加えます',
               onclick: () => { order = i >= 0 ? order.filter((k) => k !== it.key) : [...order, it.key]; draw(); } }), i >= 0 ? h('span.eo-num', null, String(i + 1)) : h('span.eo-slot'), nameB(it), ' ', it.desc, ...chips(it)); }),
             ...manual.map((it) => h('div.pay-item', rowAttrs(it), h('span.chip', null, '手動'), nameB(it), ' ', it.desc)),
+            ...blocked.map((it) => h('div.pay-item.eo-blocked', rowAttrs(it), h('span.eo-slot'), nameB(it), ' ', it.desc, h('span.chip.warn', null, it.why))),
           ]),
           theirs.length ? h('div.eo-h', null, '相手の能力（あなたの能力をすべて処理した後に処理します）') : null,
           theirs.length ? h('div.pay-list', null, theirs.map((it) => h('div.pay-item', rowAttrs(it), nameB(it), ' ', it.desc, it.optional ? h('span.chip', null, '相手が選ぶ') : h('span.chip', null, '相手')))) : null,
           h('div.row', { style: 'margin-top:12px;gap:8px' },
-            h('button.btn', { style: 'margin-right:auto', onclick: () => done(null) }, '戻る'),
+            opt.noBack ? h('span', { style: 'margin-right:auto' }) : h('button.btn', { style: 'margin-right:auto', onclick: () => done(null) }, '戻る'),
             h('button.btn', { onclick: () => { order = []; draw(); } }, '選び直す'),
             h('button.btn.primary', { disabled: n > 0, onclick: () => confirm() }, n ? `確定（あと${n}つ）` : '確定'))));
         $('#modal').classList.add('on');
@@ -2507,7 +2550,8 @@
         $('#modal').replaceChildren(box(
           h('p', { style: 'margin-top:0' }, h('b', null, 'この順番で処理します。よろしいですか？')),
           h('div.pay-list', null, order.map((key, i) => { const it = pool.find((x) => x.key === key); return h('div.pay-item', rowAttrs(it), h('span.eo-num', null, String(i + 1)), nameB(it), ' ', it.desc); })),
-          unused.length ? h('div.note', { style: 'margin-top:8px' }, '使わない：' + unused.map(line).join('、')) : null,
+          (unused.length || blocked.length) ? h('div.note', { style: 'margin-top:8px' }, '使わない：' + [...unused, ...blocked].map((it) => (opt.namesOnly && it.cardId ? `「${card(it.cardId).name}」` : line(it))).join('、')) : null,
+          !order.length ? h('div.note', { style: 'margin-top:4px' }, '（使うものはありません）') : null,
           theirs.length ? h('div.note', { style: 'margin-top:4px' }, '続けて相手の能力：' + theirs.map(line).join('、')) : null,
           h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px' },
             h('button.btn', { onclick: () => { order = []; draw(); } }, '選び直す'),

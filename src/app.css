@@ -620,3 +620,4 @@ body.duel .app > p.note{display:none}
 .end-order .eo-pick.used:hover{opacity:.75;border-color:#ff8b7a;border-left-color:var(--civ)}
 .end-order .eo-pick.used:hover .eo-num{font-size:0;background:#ff8b7a}
 .end-order .eo-pick.used:hover .eo-num::after{content:'×';font-size:13px}
+.end-order .eo-blocked{opacity:.45}
