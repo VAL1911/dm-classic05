@@ -2738,6 +2738,7 @@
       for (const z of zones) for (const c of list(z)) {
         const x = card(c.id);
         if (z === 'battle' && !tg.gear && x.type === 'クロスギア') continue;
+        if (z !== 'battle' && tg.gearOnly && x.type !== 'クロスギア') continue; // 「クロスギアを1枚、自分の墓地から」など
         if (tg.other && c.k === srcK) continue;
         if (z === 'battle' && !tg.all && R.untargetable(s, c, me, tg.forTap)) continue; // 相手の効果で選べない（ペトローバ・エール・ソニアス・ウレックスなど）。「すべて」は選ぶ効果ではないので除かない
         if (tg.maxPower && R.power(s, c) > +tg.maxPower) continue;
