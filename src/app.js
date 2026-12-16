@@ -3093,6 +3093,8 @@
   /** 破壊される時に持ち主が選ぶ置き換え（セイバーなど）。盤面側が申し出を出し、画面が使うか聞く（battle-state の replaceOptions と同じ言い回し） */
   const OPT_REPLACE = /^セイバー\s*[:：](?!\s*クロスギア)|^このクリーチャーが破壊される時、墓地に置くかわりに手札に戻してもよい|^このクリーチャーが破壊される時、かわりに自分の手札を1枚墓地に置いてよい。そうしたら、このクリーチャーを手札に戻す|^このクリーチャーが破壊される時、種族に.+?とあるカードを1枚、自分の手札から捨ててもよい。そうした場合、このクリーチャーは墓地に置かれるかわりにバトルゾーンにとどまる|^(?:AC\s*[−\-ー―]\s*)?このクリーチャーが破壊される時、かわりに、このクリーチャーにクロスしてあるクロスギアを1枚墓地に置いてもよい/;
   const isAutoReplace = (t) => OPT_REPLACE.test(t) || (AUTO_REPLACE.test(t) && !/てもよい|てよい|場合|あれば/.test(t));
+  /** バトルの処理（battle-state の battleKills）で自動処理される行。誘発の効果として処理しない（黒神龍ジャグラヴィーン） */
+  const BATTLE_RULE = /^このクリーチャーがブロックした時、バトルの後でこのクリーチャーを破壊する/;
   // ---------- 行ごとの処理（決まった言い回しの呪文など） ----------
   /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面。「〜てもよい」の部分は処理の中で聞く（行全体の「使いますか？」は出さない） */
   const SPECIALS = [
@@ -4410,6 +4412,7 @@
     };
     const notes = [];
     const lines = DMEffects.classifyCard(c).lines.map((l) => {
+      if (l.kind === 'ability' && BATTLE_RULE.test(l.text)) return null; // バトルの処理で自動
       if (l.kind !== 'ability' || !l.conditional) return l;
       if (isAutoReplace(l.text)) return null; // 盤面の処理で自動的に置き換わる
       if (specialOf(l.text)) return l; // 条件も含めて専用の処理で扱う

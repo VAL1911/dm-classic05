@@ -63,7 +63,7 @@ for (const c of cards) {
     const q = queued.get(l.text);
     if (q && q.schedOnly && hinted.has(l.text)) { cat = '一部自動'; note = 'ターンの終わりの予約は自動。その場の部分は手動'; }
     else if (q && !hinted.has(l.text)) cat = q.partial ? '一部自動' : '自動';
-    else if (isAutoReplace(l.text)) cat = '自動（盤面）';
+    else if (isAutoReplace(l.text) || BATTLE_RULE.test(l.text)) cat = '自動（盤面）';
     else if (t === 'turnEnd') {
       const me = { k: 'x', id: c.id, tapped: true, gears: [], under: [] };
       bt.state.players.u.battle = [me];

@@ -499,6 +499,21 @@ test('ターンの終わりの予約：登録・処理済み・ターンが変�
   assert.strictEqual(r.add(P, 'schedule', { kind: 'bad' }).scheduled.length, 1, '知らない種類は登録しない');
 });
 
+test('黒神龍ジャグラヴィーン：ブロックした時はバトルに勝っても自分が破壊される（攻撃されたバトルでは残る）', () => {
+  const names = ['黒神龍ジャグラヴィーン', '青銅の鎧', ...DECK.filter((n) => n !== '青銅の鎧').slice(0, 8)];
+  const r = room(names);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm) => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  const card = (k) => B.find(s, k).card;
+  const jg = put(O, '黒神龍ジャグラヴィーン'), br = put(P, '青銅の鎧');
+  let k = B.rules.battleKills(s, card(br), card(jg), 1000, 13000, true);
+  assert.deepStrictEqual([k.killA, k.killD], [true, true], 'ブロックしたバトル：勝っても自分を破壊');
+  assert.ok(k.notes.some((n) => n.includes('ブロックしたのでバトルの後に破壊')));
+  k = B.rules.battleKills(s, card(br), card(jg), 1000, 13000, false);
+  assert.deepStrictEqual([k.killA, k.killD], [true, false], '攻撃されたバトルでは残る');
+});
+
 test('バトルの後の効果：自分を破壊・文明スレイヤー・勝っても墓地・ブロック後アンタップ・攻撃クリーチャーを手札へ', () => {
   const names = ['ダーク・クラウン', 'ギガゲイル', '開眼者クーカイ', 'バイバイ・アメーバ', '青銅の鎧', 'ボルシャック・ドラゴン', ...DECK.filter((n) => !['青銅の鎧', 'ボルシャック・ドラゴン'].includes(n)).slice(0, 4)];
   const r = room(names);
