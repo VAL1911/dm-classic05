@@ -32,6 +32,8 @@ GitHub Pages で公開（リポジトリ val1911/dm-classic05）。対戦相手�
 - `src/net.js`：通信（Firebase とテスト用のローカル）。`src/storage.js`：ブラウザ内の保存。
 - `src/app.css`、`src/index.template.html` → `tools/build-html.js` で **`dist/index.html` と `index.html` に1ファイルへまとめる**。
 - `data/cards.json`：カードのデータ（能力の文の行 `text`、ルビ）。キーワード能力のフラグはなく、能力の文の行から読み取る。
+  **作られたファイルなので直接直さない**。元は `raw/*.tsv`（DM Wiki から取得したカード表）・`raw/extra/extra.tsv`（パック以外）・`raw/ruby/ruby.tsv`（ルビ。「カード名<TAB>読み」）で、`node tools/build-cards.js` で作り直す。
+  単体テストで「作り直した結果と同じか」「漢字を含むカード名にルビがあるか」を確かめている。
 - `data/effects.json`：効果のデータ（カードの文を読み取った結果。`tools/build-effects.js` で作る）。形は `docs/effect-data.md`。VRChat 版でも使う。
 - 不具合報告用のログ：対戦の ☰ メニュー「不具合報告用のログを書き出す」で JSON を書き出せる。`node tools/replay-log.js ログ.json [何手目まで]` で盤面を最初から再生して様子を出す（`build` は index.html の `dm-build` の値）。
 - `docs/automation-status.md`：効果の自動処理の状況（`node tools/automation-audit.js` で作り直す）。
@@ -39,6 +41,7 @@ GitHub Pages で公開（リポジトリ val1911/dm-classic05）。対戦相手�
 
 ## 手順（変更したら毎回）
 
+0. カードのデータやルビを直したら、`raw/` のファイルを直して `node tools/build-cards.js` で `data/cards.json` を作り直す
 0. カードの文の読み取り（src/effects.js など）を変えたら `node tools/build-effects.js` で `data/effects.json` を作り直す（古いと単体テストが落ちる）
 1. `node tools/build-html.js`（src を変えたら必ず。index.html と dist/index.html も一緒にコミットする）
 2. `node --test tests/*.test.js`（単体テスト。すべて通ること）
