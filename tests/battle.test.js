@@ -499,6 +499,24 @@ test('ターンの終わりの予約：登録・処理済み・ターンが変�
   assert.strictEqual(r.add(P, 'schedule', { kind: 'bad' }).scheduled.length, 1, '知らない種類は登録しない');
 });
 
+test('パワーアタッカーは重複して足す（元から持つ＋ナチュラル・ブーストなど。重ねがけも足す）', () => {
+  const names = ['黄金の翼', '無頼勇騎ゴンタ', ...DECK.filter((n) => !['黄金の翼', '無頼勇騎ゴンタ'].includes(n)).slice(0, 8)];
+  const r = room(names);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm) => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  const gw = put(P, '黄金の翼'), gt = put(O, '無頼勇騎ゴンタ');
+  const card = (k) => B.find(s, k).card;
+  assert.strictEqual(B.rules.power(s, card(gw), true), 4000, '元のパワーアタッカー+2000');
+  s = r.add(P, 'buff', { k: gw, kws: ['パワーアタッカー+1000'] });
+  assert.strictEqual(B.rules.power(s, card(gw), true), 5000, '+2000と+1000を足す');
+  assert.strictEqual(B.rules.power(s, card(gw), false), 2000, '攻撃していなければ元のまま');
+  let k = B.rules.battleKills(s, card(gw), card(gt), B.rules.power(s, card(gw), true), B.rules.power(s, card(gt), false), false);
+  assert.deepStrictEqual([k.killA, k.killD], [false, true], '5000対4000で黄金の翼が勝つ');
+  s = r.add(P, 'buff', { k: gw, kws: ['パワーアタッカー+1000'] });
+  assert.strictEqual(B.rules.power(s, card(gw), true), 6000, '2回目のナチュラル・ブーストも足す');
+});
+
 test('黒神龍ジャグラヴィーン：ブロックした時はバトルに勝っても自分が破壊される（攻撃されたバトルでは残る）', () => {
   const names = ['黒神龍ジャグラヴィーン', '青銅の鎧', ...DECK.filter((n) => n !== '青銅の鎧').slice(0, 8)];
   const r = room(names);

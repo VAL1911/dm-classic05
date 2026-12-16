@@ -555,24 +555,31 @@
     return Math.max(0, cost);
   }
 
-  /** 常在の能力で得ているパワーアタッカーの値（なければ 0） */
+  /**
+   * 効果で得ているパワーアタッカーの値の合計（なければ 0）。パワーアタッカーは重複し、すべて足す（dmwiki「パワーアタッカー」）。
+   * 一時効果（ナチュラル・ブーストなど。2回かければ2回分）・クロスギア・WS などの条件つきの行は、それぞれ足す。
+   * 他のクリーチャーが常在で与えるもの（staticKeyword）は、どのカードが与えているかまで読まないので、値の大きいもの1つだけ
+   */
   function grantedPA(s, c) {
     const uid = ownerOf(s, c.k);
     if (!uid) return 0;
-    let best = 0;
-    const take = (t) => { const m = t.match(/パワーアタッカー\+([0-9]+)/); if (m) best = Math.max(best, +m[1]); };
-    for (const k of (tmpOf(s, c) || {}).kws || []) take(k);
-    for (const g of gearInfos(s, c)) for (const t of g.text) if (/^これをクロスしたクリーチャーは「パワーアタッカー\+/.test(t)) take(t);
+    const val = (t) => { const m = t.match(/パワーアタッカー\+([0-9]+)/); return m ? +m[1] : 0; };
+    let sum = 0;
+    for (const k of (tmpOf(s, c) || {}).kws || []) sum += val(k);
+    for (const g of gearInfos(s, c)) for (const t of g.text) if (/^これをクロスしたクリーチャーは「パワーアタッカー\+/.test(t)) sum += val(t);
     for (const { t } of abilityLines(s, c, uid)) {
       const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
       if (pm && pm[1] !== 'SV' && !prefixActive(s, pm[1], uid, c)) continue;
-      if (pm && /^パワーアタッカー\+/.test(body)) take(body);
+      if (pm && /^パワーアタッカー\+/.test(body)) sum += val(body);
     }
     if (staticKeyword(s, c, 'パワーアタッカー')) {
+      let best = 0;
+      const take = (t) => { best = Math.max(best, val(t)); };
       for (const u of s.order) for (const src of s.players[u].battle) for (const t of (s.infoOf(src.id) || { text: [] }).text) if (/「パワーアタッカー\+/.test(t)) take(t);
       for (const t of s.infoOf(c.id).text) if (/「パワーアタッカー\+/.test(t)) take(t);
+      sum += best;
     }
-    return best;
+    return sum;
   }
 
   /** 「光と闇のクリーチャー」「サイバーロードとヘドリアン」「水のクリーチャー」「リキッド・ピープル」に info が合うか */
@@ -848,7 +855,7 @@
       }
       if (attacking && info) {
         const m = info.text.map((t) => t.match(/^パワーアタッカー\+(\d+)$/)).find(Boolean);
-        p += Math.max(m ? +m[1] : 0, grantedPA(s, c));
+        p += (m ? +m[1] : 0) + grantedPA(s, c); // パワーアタッカーは重複して足す
       }
       try { p += staticPower(s, c, attacking, vs); } catch (e) { /* 読み取れない能力は無視 */ }
       // 予言者ポラリス：自分のクリーチャーが攻撃された時（そのバトルの間）、パワー+2000
@@ -2483,7 +2490,7 @@
           const t = cur || { turn: s.turn, power: 0, atk: 0, kws: [], notes: [] };
           if (long) t.until = Math.max(t.until || 0, a.until | 0);
           t.power += a.power | 0; t.atk += a.atk | 0;
-          for (const kk of Array.isArray(a.kws) ? a.kws.slice(0, 8) : []) if (typeof kk === 'string' && !t.kws.includes(kk)) t.kws.push(kk.slice(0, 30));
+          for (const kk of Array.isArray(a.kws) ? a.kws.slice(0, 8) : []) if (typeof kk === 'string' && (!t.kws.includes(kk) || /^パワーアタッカー\+\d+$/.test(kk))) t.kws.push(kk.slice(0, 30)); // パワーアタッカーは重ねがけで足す
           if (a.ub) t.ub = a.ub === true || t.ub === true ? true : Math.max(t.ub || 0, a.ub | 0);
           if (a.ubCreature) t.ubCreature = true;
           if (a.dieAfterBattle) t.dieAfterBattle = String(a.dieAfterBattle).slice(0, 40);
