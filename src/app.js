@@ -318,7 +318,7 @@
         res.append(h('div.sealed', null, opening.packs.map((p, i) => h('div.p', { class: i < ui.revealed ? 'open' : i === ui.revealed ? 'next' : '' }, i + 1))));
       }
       const shown = opening.packs.slice(0, ui.revealed);
-      if (ui.revealed === opening.packs.length) res.append(summaryStats(opening.packs, newIds), setBreakdown(opening), h('div', { style: 'height:14px' }));
+      if (ui.revealed === opening.packs.length) res.append(...[summaryStats(opening.packs, newIds), setBreakdown(opening), h('div', { style: 'height:14px' })].filter(Boolean)); // setBreakdown はランダム開封以外で null（append は null を「null」と書いてしまう）
       // 新しく開けたパックを上に
       const list = h('div.packs', null);
       const lastIdx = ui.revealed - 1;
