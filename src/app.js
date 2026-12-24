@@ -35,6 +35,7 @@
   const ORIGIN_NAME = { promo: 'プロモ', deck: '構築済みデッキ', special: '特別なパック' };
   const RAR_NAME = { SR: 'スーパーレア', VR: 'ベリーレア', R: 'レア', UC: 'アンコモン', C: 'コモン', P: 'プロモ' };
   const CIVS = ['光', '水', '闇', '火', '自然'];
+  const LOOSE_MAX = 240; // バラパックで一度に開けられる数
   const MODE_NAME = { single: '1パック', loose: 'バラパック', random: 'ランダムバラパック', box: 'ボックス' };
   /** 開封の見出し（ランダムは弾をまたぐので弾IDを付けない） */
   const openingTitle = (o) => (o.mode === 'random' ? '' : o.set + ' ') + MODE_NAME[o.mode];
@@ -65,7 +66,7 @@
   let recipes = await store.loadRecipes(); // デッキレシピ（所持データとは別保存）
   if (seedStarterDecks()) await store.save(data);
   const ui = {
-    tab: 'open', set: SETS.sets[0].id, mode: 'single', looseN: 5,
+    tab: 'home', guide: 'howto', set: SETS.sets[0].id, mode: 'single', looseN: 5,
     current: null, revealed: 0, // 開封中の結果
     filter: { set: '', civ: '', rarity: '', type: '', kw: '', race: '', cost: '', q: '', owned: 'owned', sort: 'no' },
     deck: null, // 編集中のデッキ／レシピの下書き（保存するまで反映しない）
@@ -287,8 +288,8 @@
           h('div.seg', null, ['single', 'loose', 'random', 'box'].map((m) =>
             h('button', { class: ui.mode === m ? 'on' : '', onclick: () => { ui.mode = m; render(); } }, MODE_NAME[m])))),
         (ui.mode === 'loose' || ui.mode === 'random') ? h('div', null, h('div.label', null, 'パック数'),
-          h('input', { type: 'number', min: 1, max: 240, value: ui.looseN, style: 'width:90px',
-            onchange: (e) => { ui.looseN = Math.max(1, Math.min(240, parseInt(e.target.value, 10) || 1)); e.target.value = ui.looseN; } })) : null,
+          h('input', { type: 'number', min: 1, max: LOOSE_MAX, value: ui.looseN, style: 'width:90px',
+            onchange: (e) => { ui.looseN = Math.max(1, Math.min(LOOSE_MAX, parseInt(e.target.value, 10) || 1)); e.target.value = ui.looseN; } })) : null,
         h('div', { style: 'align-self:flex-end' }, h('button.btn.primary', { onclick: doOpen }, '開封する')),
       ),
       h('div.rates', null,
@@ -5110,7 +5111,7 @@
     '文明・種族つきのブロッカー': 'blocker', 'ブロッカー': 'blocker', 'スピードアタッカー': 'speed', 'パワーアタッカー': 'power', '文明つきのスレイヤー': 'slayer', 'スレイヤー': 'slayer',
     'ステルス': 'stealth', 'セイバー': 'saver', 'G・ゼロ': 'gzero', 'シンパシー': 'sympathy', 'チャージャー': 'charger', 'サイレントスキル（SS）': 'ss', 'タップ・トリガー（TT）': 'tt',
     'サバイバー（SV）': 'sv', 'ウェーブストライカー（WS）': 'ws', 'メタモーフ（MM）': 'mm', 'アクセル（AC）': 'ac', 'ターボラッシュ（TR）': 'tr', '進化': 'evolution' };
-  /** デッキ作成画面の「？ 説明」：キーワード能力の一覧から選んで説明を見る窓。onFilter(key) で一覧を絞り込む */
+  /** デッキ作成画面の「？ 説明」：キーワード能力の一覧から選んで説明を見る窓。onFilter(key) で一覧を絞り込む（「遊び方」からは絞り込みなし） */
   function showKwHelp(i, onFilter) {
     const it = KW_HELP[i], key = KW_HELP_KEY[it[1]];
     const ex = key ? ORIGINALS.filter((c) => kwOf(c).includes(key)).slice(0, 3) : [];
@@ -5122,7 +5123,7 @@
       h('div.kw-body', null, h('h3', null, it[1]), h('div.kw-help', null, it[2]),
         ex.length ? [h('div.note', { style: 'margin-top:14px' }, 'この能力を持つカードの例'),
           h('div.kw-exs', null, ex.map((c) => h('span.kw-ex', { style: civStyle(c), 'data-cid': c.id }, c.name)))] : null,
-        key ? h('button.btn.primary', { style: 'margin-top:4px', onclick: () => { closeModal(); onFilter(key); } }, 'この能力で一覧を絞り込む') : null));
+        key && onFilter ? h('button.btn.primary', { style: 'margin-top:4px', onclick: () => { closeModal(); onFilter(key); } }, 'この能力で一覧を絞り込む') : null));
     $('#modal').replaceChildren(box); $('#modal').classList.add('on');
   }
   const KW_SCAN = new RegExp('(S・トリガーX|S・トリガー|W・ブレイカー|T・ブレイカー|クルー・ブレイカー|' + KW_CIVS + '*(?:ドラゴン・)?ブロッカー|スピードアタッカー|パワーアタッカー(?:\\+\\d+)?|' + KW_CIVS + '*スレイヤー|(?:光|水|闇|火|自然)ステルス|セイバー|G・ゼロ|シンパシー|チャージャー|サイレントスキル|ウェーブストライカー|メタモーフ|アクセル|ターボラッシュ|サバイバー|^(?:SS|TT|SV|WS|MM|AC|TR)(?=[−－―-])|^進化V?(?=[−－―：:-]))', 'g');
@@ -5360,7 +5361,16 @@
   }
 
   // ---------- 描画 ----------
-  const TABS = [['open', '開封'], ['collection', '所持リスト'], ['deck', 'デッキ'], ['battle', '対戦'], ['history', '履歴'], ['stats', '集計・データ']];
+  /** 画面の中のボタンからタブを移る（長いページの途中から移るので、上に戻す） */
+  function goTab(tab) { ui.tab = tab; render(); window.scrollTo(0, 0); }
+  const guide = DMGuide.create({
+    h, go: goTab, goGuide: (page) => { ui.guide = page; goTab('guide'); }, showCard, showKeywords: () => showKwHelp(1),
+    kwHelp: KW_HELP, regulation: REGULATION, cardById: card, cardByName: (n) => ORIGINALS.find((c) => c.name === n), civs: CIVS, civVar: CIV_VAR,
+    starters: STARTER, sets: SETS.sets, extraKinds: EXTRA_CARDS.length, extraCount: EXTRA_COUNT, historyMax: DMStorage.HISTORY_MAX, deckSize: DECK_SIZE, maxCopies: MAX_COPIES, looseMax: LOOSE_MAX,
+  });
+  const renderHome = () => guide.home({ packs: data.stats.packs, kinds: ORIGINALS.filter((c) => groupCount(c)).length, decks: data.decks.length, local: store.kind === 'local' });
+  const renderGuide = () => guide.guide(ui.guide);
+  const TABS = [['home', 'ホーム'], ['guide', '遊び方'], ['open', '開封'], ['collection', '所持リスト'], ['deck', 'デッキ'], ['battle', '対戦'], ['history', '履歴'], ['stats', '集計・データ']];
   function render() {
     $('#tabs').replaceChildren(...TABS.map(([k, t]) => h('button', { class: ui.tab === k ? 'on' : '', onclick: () => { ui.tab = k; render(); } }, t)));
     // 再描画で入力中の欄（data-keep を付けたもの）のフォーカスとカーソル位置を保つ
@@ -5368,7 +5378,7 @@
     const sel = keep && 'selectionStart' in ae ? [ae.selectionStart, ae.selectionEnd] : null;
     document.body.classList.remove('duel'); // 対戦中の画面（renderBattle が付け直す）
     if (ui.tab === 'battle') try { syncBusy(); } catch (e) { /* 盤面の記録に失敗しても描画は続ける */ }
-    const view = { open: renderOpen, collection: renderCollection, deck: renderDeck, battle: renderBattle, history: renderHistory, stats: renderStats }[ui.tab]();
+    const view = { home: renderHome, guide: renderGuide, open: renderOpen, collection: renderCollection, deck: renderDeck, battle: renderBattle, history: renderHistory, stats: renderStats }[ui.tab]();
     $('#view').replaceChildren(...view.flat().filter((x) => x != null && x !== false));
     if (keep) { const el = $(`[data-keep="${keep}"]`); if (el) { el.focus(); if (sel) try { el.setSelectionRange(...sel); } catch { /* 範囲指定できない欄 */ } } }
   }

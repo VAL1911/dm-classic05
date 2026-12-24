@@ -66,6 +66,27 @@ function serve() {
     const A = await page();
     await A.goto(base + NETQ);
     await A.evaluate(() => localStorage.clear()); await A.reload();
+    // ---- ホーム・遊び方 ----
+    check(await A.textContent('#tabs button.on') === 'ホーム' && (await A.textContent('#view')).includes('デュエマで対戦しよう'), '最初にホームが出る');
+    check(await A.locator('.g-pair .deck-item').count() === 3 && (await A.textContent('.g-stats .stat >> nth=0')).startsWith('0'), 'ホームに最初から入っているデッキと今の状況が出る');
+    for (const [btn, tab] of [['対戦へ', '対戦'], ['デッキへ', 'デッキ'], ['開封へ', '開封']]) {
+      await A.click('#tabs button:has-text("ホーム")'); await A.click(`.g-start button:has-text("${btn}")`);
+      check(await A.textContent('#tabs button.on') === tab, `ホームの「${btn}」で${tab}タブに移る`);
+    }
+    await A.click('#tabs button:has-text("遊び方")');
+    await A.waitForFunction(() => [...document.querySelectorAll('.g-fig img')].every((i) => i.complete));
+    check(await A.locator('.g-fig').count() === 8 && await A.evaluate(() => [...document.querySelectorAll('.g-fig img')].every((i) => i.naturalWidth > 0)), '操作説明の図がすべて表示される');
+    await A.click('.g-toc button:has-text("保存とリセット")');
+    check(await A.evaluate(() => window.scrollY > 500), '目次を押すと、その見出しまで進む');
+    await A.click('.g-guide > .seg button:has-text("デュエマのルール")');
+    check(await A.evaluate(() => window.scrollY === 0) && await A.locator('.g-guide .g-sec').count() === 8, '説明を切り替えると、ページの上から出る');
+    await A.click('button:has-text("すべてのキーワード能力を見る")');
+    check(await A.isVisible('#modal .kwbox') && !(await A.isVisible('#modal button:has-text("この能力で一覧を絞り込む")')), 'ルールの説明からキーワード能力の説明を開ける（絞り込みのボタンは出ない）');
+    await A.click('#modal button:has-text("閉じる")');
+    await A.click('.g-guide > .seg button:has-text("クラシック05の仕様")');
+    check(await A.evaluate(() => { const r = JSON.parse(document.getElementById('data-regulation').textContent); return document.querySelectorAll('.g-cards li').length === r.restricted.length + r.helper.length; }), '制限カード・お助けカードがすべて並ぶ');
+    await A.click('.g-cards button >> nth=0'); check((await A.textContent('#modal')).includes('制限カード'), '制限カードを押すとカードの詳細が出る');
+    await A.click('#modal button:has-text("閉じる")');
     await A.click('#tabs button:has-text("開封")');
     await A.click('button:has-text("開封する")'); await A.waitForTimeout(300);
     check(await A.locator('.card').count() > 0, '1パック開封でカードが出る');
