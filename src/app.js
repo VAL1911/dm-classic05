@@ -1518,24 +1518,14 @@
     if (pl && pl.battle.some((b) => R.isCreature(card(b.id)) && card(b.id).text.some((t) => /^自分のマナゾーンにあるカードを、すべての文明のカードとして扱う/.test(t)))) return ALL_CIVS;
     return card(m.id).civ;
   }
-  /** コストの支払いに使うマナを自動で選ぶ（必要な文明を先に、残りは単色・文明の少ないカードから） */
+  /** コストの支払いに使うマナを自動で選ぶ（マナ1枚は1文明分。文明ごとに別のマナを割り当て、残りは単色・文明の少ないカードから）。R.payPick */
   function autoPay(mana, x) {
-    const pool = mana.filter((m) => !m.tapped).map((m) => ({ m, civ: manaCivOf(m) }));
-    const chosen = [];
-    for (const cv of x.civ) {
-      if (chosen.some((p) => p.civ.includes(cv))) continue;
-      const cand = pool.filter((p) => !chosen.includes(p) && p.civ.includes(cv)).sort((a, b) => a.civ.length - b.civ.length)[0];
-      if (cand) chosen.push(cand);
-    }
-    const rest = pool.filter((p) => !chosen.includes(p)).sort((a, b) => a.civ.length - b.civ.length);
-    while (chosen.length < payCost(x) && rest.length) chosen.push(rest.shift());
-    return chosen.map((p) => p.m.k);
+    const pool = mana.filter((m) => !m.tapped);
+    return R.payPick(pool.map((m) => manaCivOf(m)), x.civ, payCost(x)).map((i) => pool[i].k);
   }
-  /** 支払いの状態：選んだ枚数がコストと同じで、カードの文明がすべて含まれているか */
+  /** 支払いの状態：選んだ枚数がコストと同じで、カードの文明ごとに別のマナがあるか（多色のマナ1枚は1文明分）。R.payCheck */
   function payStatus(mana, sel, x) {
-    const cards = mana.filter((m) => sel.includes(m.k)).map((m) => ({ civ: manaCivOf(m) }));
-    const civOk = Object.fromEntries(x.civ.map((cv) => [cv, cards.some((c) => c.civ.includes(cv))]));
-    return { n: cards.length, civOk, ok: cards.length === payCost(x) && Object.values(civOk).every(Boolean) };
+    return R.payCheck(mana.filter((m) => sel.includes(m.k)).map((m) => manaCivOf(m)), x.civ, payCost(x));
   }
   /** 支払うコスト（常在の能力によるコストの増加を含む） */
   const payCost = (x) => (bt.state ? R.payCost(bt.state, x, bt.net.uid, { onto: bt.modal && bt.modal.onto ? (DMBattle.find(bt.state, bt.modal.onto) || {}).card : null }) : x.cost);
@@ -1570,7 +1560,7 @@
           h('input', { type: 'checkbox', checked: on, onchange: () => { m.sel = on ? m.sel.filter((q) => q !== mm.k) : [...m.sel, mm.k]; render(); } }),
           h('span.cost', null, mc.cost), mc.name, h('span.note', null, mc.civ.join('/')));
       })) : h('p.note', null, '使えるマナがありません'),
-      !st.ok ? h('p.warn-text', { style: 'margin:8px 0 0;font-size:12px' }, st.n !== payCost(x) ? `マナをちょうど${payCost(x)}枚選んでください。` : 'カードの文明のマナが足りません。') : null,
+      !st.ok ? h('p.warn-text', { style: 'margin:8px 0 0;font-size:12px' }, st.n !== payCost(x) ? `マナをちょうど${payCost(x)}枚選んでください。` : 'カードの文明ごとに、別のマナが1枚ずつ要ります（多色のマナ1枚は1つの文明としてだけ使えます）。') : null,
       h('div.row', { style: 'justify-content:flex-end;margin-top:12px;gap:8px;flex-wrap:wrap' },
         h('button.btn', { onclick: () => finish(null) }, 'やめる'),
         // コストを支払わずに出すのは、G・ゼロ（専用のメニュー）・S・トリガー・効果の処理だけ。ここには出さない（自動テストだけは dm-test-free で出す）
@@ -4972,11 +4962,12 @@
         p.grave.length ? h('small', { 'data-cid': p.grave[p.grave.length - 1].id }, card(p.grave[p.grave.length - 1].id).name) : null),
       mine ? bt.pileControls : null);
     // 手札：いまのマナで使えるカードの縁を光らせる（自分のターン中だけ）。使えないカードは通常表示
-    const freeMana = p.mana.filter((c) => !c.tapped), freeCivs = new Set(freeMana.flatMap((c) => manaCivOf(c, me)));
+    const freeMana = p.mana.filter((c) => !c.tapped), freeCivs = freeMana.map((c) => manaCivOf(c, me));
     const playable = (c) => {
       if (!duel || !mine || !myTurn || s.pending) return null;
       const x = card(c.id), as = R.isCreature(x) ? 'summon' : x.type === '呪文' ? 'cast' : 'generate';
-      return R.payCost(s, x, me) <= freeMana.length && x.civ.every((cv) => freeCivs.has(cv)) && !R.playLock(s, x, me, as);
+      // 多色のマナ1枚は1文明分：文明ごとに別のマナを割り当てられるか
+      return R.payCost(s, x, me) <= freeMana.length && Object.keys(R.civMatch(freeCivs, x.civ)).length === new Set(x.civ).size && !R.playLock(s, x, me, as);
     };
     const hand = mine
       ? h('div.zone.hand-zone', { 'data-z': uid + ':hand', class: (duel ? 'fit ' : '') + fxZoneAttr(uid, 'hand').cls, style: fxZoneAttr(uid, 'hand').style }, h('div.zone-label', null, `手札 ${p.hand.length}`, h('button.mini', { style: 'margin-left:8px', onclick: (e) => menuMyHandAll(e) }, '手札全体の操作')),

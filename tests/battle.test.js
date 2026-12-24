@@ -660,6 +660,35 @@ test('常在：コストの増減（シンパシー・コスト軽減・下限�
   assert.strictEqual(B.rules.payCost(s, info('ボルシャック・ドラゴン'), 'u'), 3, 'フェアリー・ギフトで3少なく');
 });
 
+test('多色の支払い：マナ1枚は1文明分で、文明ごとに別のマナが要る', () => {
+  const R = B.rules;
+  const mana = (...xs) => xs.map((x) => x.split('/'));
+  const need = ['水', '闇'];
+  assert.strictEqual(R.payCheck(mana('水/闇', '火', '火'), need, 3).ok, false, '水/闇＋火＋火では出せない（水/闇1枚で水と闇の両方は満たせない）');
+  assert.deepStrictEqual(R.payCheck(mana('水/闇', '火', '火'), need, 3).civOk, { 水: true, 闇: false }, '片方の文明だけ満たす');
+  assert.strictEqual(R.payCheck(mana('水/闇', '水', '火'), need, 3).ok, true, '水/闇＋水＋火は出せる（水/闇を闇として使う）');
+  assert.strictEqual(R.payCheck(mana('水/闇', '水/闇', '火'), need, 3).ok, true, '水/闇＋水/闇＋火は出せる');
+  assert.strictEqual(R.payCheck(mana('水/闇', '水'), need, 3).ok, false, '枚数が足りない');
+  assert.strictEqual(R.payCheck(mana('光/水/闇/火/自然', '火', '火'), need, 3).ok, false, 'すべての文明として扱うマナ（コートニー）も1枚1文明分');
+  assert.strictEqual(R.payCheck(mana('光/水/闇/火/自然', '光/水/闇/火/自然', '火'), need, 3).ok, true, 'すべての文明のマナが2枚なら出せる');
+  // 自動選択：払える組み合わせがあれば必ず選ぶ
+  const pick = (ms, nd, cost) => { const mc = mana(...ms); const i = R.payPick(mc, nd, cost); return { ok: R.payCheck(i.map((x) => mc[x]), nd, cost).ok, names: i.map((x) => ms[x]) }; };
+  assert.deepStrictEqual(pick(['水/闇', '水', '火', '火'], need, 3), { ok: true, names: ['水', '水/闇', '火'] }, '水を水に、水/闇を闇に使う');
+  assert.strictEqual(pick(['水/闇', '水/闇', '火', '火'], need, 3).ok, true);
+  assert.strictEqual(pick(['闇/火', '水/闇', '火'], need, 3).ok, true, '水/闇を先に闇に割り当てても、組み直して水/闇を水・闇/火を闇にする');
+  assert.strictEqual(pick(['水/闇', '火', '火', '火'], need, 3).ok, false, '払えない組み合わせしかないときは払えない');
+  assert.deepStrictEqual(pick(['光/水', '光', '水', '自然'], ['光'], 2).names, ['光', '水'], '残りは単色から（多色は後に残す）');
+});
+
+test('多色：コストを減らしても文明の数より少なくならない（dmwiki「多色」のQ&A）', () => {
+  const info = (nm) => byName(nm);
+  let { s } = board([], []);
+  s.playerFx.push({ kind: 'discount', uid: 'u', n: 3, until: 5 });
+  assert.strictEqual(B.rules.payCost(s, info('不屈のウレックス'), 'u'), 2, '闇/火のコスト3をフェアリー・ギフトで3少なくしても2（文明の数）');
+  assert.strictEqual(B.rules.payCost(s, info('青銅の鎧'), 'u'), 1, '単色は今まで通り1');
+  assert.strictEqual(B.rules.payCost(s, info('腐敗電脳メルニア'), 'v'), 2, '軽減がなければ元のコストのまま');
+});
+
 test('常在：ブロックの制限（文明・パワー・文明つきブロッカー・パワーがより小さい）', () => {
   let { s, get } = board(['いにしえの超人'], ['アクア・ガード', '解体人形ジェニー']);
   const at = get('u', 'いにしえの超人');

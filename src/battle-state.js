@@ -547,12 +547,52 @@
     // フェアリー・ギフト：次に召喚する自分のクリーチャー1体
     if (isCreature && uid) for (const x of playerFxOf(s, uid, 'discount')) cuts.push([x.n || 0, 1]);
     if (cuts.length) {
-      const floor = Math.max(...cuts.map(([, f]) => f));
+      // 多色は文明ごとに別のマナが要るので、コストを減らしても文明の数より少なくならない（dmwiki「多色」のQ&A：スター・ピッピー、アカシック・ファイナル）
+      const floor = Math.max(...cuts.map(([, f]) => f), new Set(info.civ || []).size);
       const before = cost;
       cost -= cuts.reduce((a, [n]) => a + n, 0);
       if (cost < floor) cost = Math.min(before, floor);
     }
     return Math.max(0, cost);
+  }
+
+  /**
+   * 多色の支払い：マナ1枚は持っている文明のうち1つとしてだけ使え、カードの文明ごとに別のマナが1枚ずつ要る
+   * （総合ゲームルール 107・112、dmwiki「多色」）。薫風妖精コートニーで「すべての文明」になったマナも1枚1文明分。
+   * manaCivs：マナ1枚ごとの文明の配列。need：カードの文明。文明ごとに別のマナを割り当てる（二部マッチング）。
+   * order：割り当てを試すマナの順（先のものほど使われやすい。省略時は添字の順）。返り値 { 文明: マナの添字 }（割り当てられない文明は入らない）
+   */
+  function civMatch(manaCivs, need, order) {
+    const civs = [...new Set(need || [])], idx = order || manaCivs.map((_, i) => i);
+    const owner = new Map(); // マナの添字 → 文明
+    const tryCiv = (cv, seen) => {
+      for (const i of idx) {
+        if (seen.has(i) || !(manaCivs[i] || []).includes(cv)) continue;
+        seen.add(i);
+        if (!owner.has(i) || tryCiv(owner.get(i), seen)) { owner.set(i, cv); return true; }
+      }
+      return false;
+    };
+    for (const cv of civs) tryCiv(cv, new Set());
+    const out = {};
+    for (const [i, cv] of owner) out[cv] = i;
+    return out;
+  }
+  /** 選んだマナで払えるか：枚数がコストと同じで、文明ごとに別のマナを割り当てられるか。civOk は文明ごとに割り当てられたか */
+  function payCheck(manaCivs, need, cost) {
+    const m = civMatch(manaCivs, need);
+    const civOk = Object.fromEntries([...new Set(need || [])].map((cv) => [cv, cv in m]));
+    return { n: manaCivs.length, civOk, ok: manaCivs.length === cost && Object.values(civOk).every(Boolean) };
+  }
+  /**
+   * 払うマナを選ぶ（使えるマナの添字の配列）。文明の割り当ては文明の少ないマナから試し、払える組み合わせがあれば必ず見つける。
+   * 残りの枚数は文明の少ないマナから足す（多色のマナを後に残す）。払えないときも、選べるだけ選んで返す
+   */
+  function payPick(manaCivs, need, cost) {
+    const order = manaCivs.map((_, i) => i).sort((a, b) => manaCivs[a].length - manaCivs[b].length || a - b);
+    const chosen = Object.values(civMatch(manaCivs, need, order));
+    for (const i of order) { if (chosen.length >= cost) break; if (!chosen.includes(i)) chosen.push(i); }
+    return chosen;
   }
 
   /**
@@ -873,7 +913,7 @@
     isCreature: (info) => !!info && info.type.includes('クリーチャー'),
     /** 召喚酔い：このターンに出た進化でないクリーチャー（スピードアタッカーは除く） */
     sick: (s, c) => c.entered === s.turn && !c.evo && !(c.orig && (s.infoOf(c.id) || { type: '' }).type.includes('進化')) && !has(s.infoOf(c.id), kw('スピードアタッカー')) && !staticKeyword(s, c, 'スピードアタッカー'),
-    cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier, payCost, playLock, untargetable, grantedTT,
+    cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier, payCost, civMatch, payCheck, payPick, playLock, untargetable, grantedTT,
     /** 「このターン」の一時効果（なければ null） */
     tmp: tmpOf,
     /** 相手プレイヤーを攻撃できない効果を無視できるか（1：「攻撃できない」も無視　2：召喚酔いも無視） */
