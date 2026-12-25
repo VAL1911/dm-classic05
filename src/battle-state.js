@@ -201,7 +201,8 @@
     if ((m = cond.match(/^(自分|相手)のシールドが([0-9]+)(?:枚|つ)(以上|以下)/))) { const n = (m[1] === '自分' ? p : op).shield.length; return m[3] === '以上' ? n >= +m[2] : n <= +m[2]; }
     if ((m = cond.match(/^(自分|相手)のシールドが1枚でも/))) return (m[1] === '自分' ? p : op).shield.length > 0;
     if (/^相手のシールドが自分のより多い/.test(cond)) return !!op && op.shield.length > p.shield.length;
-    if (/^相手のマナゾーンにあるカードの数が自分のより多い/.test(cond)) return !!op && op.mana.length > p.mana.length;
+    // 「相手のマナゾーンのカードが自分のより多ければ」（グローリー・スノー・グローリー・ストーン）・「〜自分のマナゾーンのカードより多ければ」（聖騎士ミルキーウェイ）
+    if (/^相手のマナゾーン(?:にある|の)カード(?:の数)?が自分(?:のマナゾーンのカード|の)より多/.test(cond)) return !!op && op.mana.length > p.mana.length;
     if ((m = cond.match(/^自分の墓地に《(.+?)》が1(?:枚|体)でも/))) return p.grave.some((c) => s.nameOf(c.id) === m[1]);
     if ((m = cond.match(/^バトルゾーンに(自分|相手)の(.+?)が1体でも/))) return battleCards(s, m[1] === '自分' ? uid : opp).some((c) => (!src || c.k !== src.k) && (m[2] === '進化クリーチャー' ? s.infoOf(c.id).type.includes('進化') : specMatch(s, m[2], c, m[1] === '自分' ? uid : opp, src, m[1] === '自分' ? uid : opp)));
     if (/^バトルゾーンに自分のクリーチャーが1体でも/.test(cond)) return battleCards(s, uid).some((c) => s.infoOf(c.id).type.includes('クリーチャー'));
@@ -306,7 +307,8 @@
         // 光器ペトローバ：出た時に選んだ種族（srcCard.race）のクリーチャーすべてのパワー+N
         const rm = body.match(/種族を1つ選ぶ。その種族のクリーチャーすべてのパワーを\+([0-9]+)する/);
         if (rm) { if (srcCard.race && s.infoOf(c.id) && s.infoOf(c.id).races.includes(srcCard.race)) add += +rm[1]; continue; }
-        if (TEMPORARY.test(body) || /^これをクロスしたクリーチャーのパワー/.test(body)) continue;
+        // 「このクリーチャーがタップされている時、」は常在の条件（大勇者「大地の猛攻」）。誘発の「時、」と取り違えない
+        if (TEMPORARY.test(body.replace(/^このクリーチャーがタップされている時、/, '')) || /^これをクロスしたクリーチャーのパワー/.test(body)) continue;
         const m = body.match(/^(?:(このクリーチャーがタップされている時|このクリーチャーがバトルゾーンにある間|相手のターン中|自分のターン中)、)?(攻撃中、)?(?:バトルゾーンにある、?)?(.+?)(?:すべて|全て)?の?パワー(?:は|を)(?:それぞれ)?([+\-−])([0-9]+)/);
         if (!m || /このクリーチャー/.test(m[3])) continue;
         if (m[2] && !attacking) continue;

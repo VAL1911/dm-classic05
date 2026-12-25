@@ -168,7 +168,7 @@
     return {
       kind: 'ability', prefix, timing, effects,
       optional: /てもよい|てよい/.test(body),
-      conditional: /なら|場合|時に限り|あれば|なければ|かわりに|代わりに|以外/.test(body),
+      conditional: /なら|場合|時に限り|あれば|なければ|多ければ|かわりに|代わりに|以外/.test(body),
     };
   }
 

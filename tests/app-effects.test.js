@@ -33,3 +33,27 @@ test('山札から探す効果：任意なのは手札に加える部分だけ�
   const cm = globalThis.DMEffects.classifyCard(A.byName('クリスタル・メモリー')).lines.find((l) => l.kind === 'ability');
   assert.ok(!cm.optional && !optionalInsideSearch(cm));
 });
+
+test('効果レビュー段階2：悪魔神バロムは闇のクリーチャーを破壊しない・グローリー・スノーは相手のマナが多い時だけ', () => {
+  const A = load();
+  const mk = (n, i) => ({ k: 'b' + n + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  const st = A.bt.state;
+  st.players.u.battle = [mk('悪魔神バロム', 0), mk('青銅の鎧', 1)];
+  st.players.v.battle = [mk('暗黒の騎士ザガーン', 2), mk('ボルシャック・ドラゴン', 3)];
+  const text = A.byName('悪魔神バロム').text.find((t) => /闇ではない/.test(t));
+  const cs = A.get('candidates')(globalThis.DMParse.parseTarget(text), ['battle'], 'b悪魔神バロム0');
+  assert.deepStrictEqual(cs.map((c) => A.byId[c.id].name).sort(), ['ボルシャック・ドラゴン', '青銅の鎧'].sort(), '闇のバロム自身とザガーンは残る');
+  // グローリー・スノー：相手のマナが自分より多くなければ「効果なし」の案内になり、処理待ちに入らない
+  const gs = A.byName('グローリー・スノー');
+  const run = (mine, theirs) => {
+    st.players.u.mana = Array.from({ length: mine }, (_, i) => mk('青銅の鎧', 'm' + i));
+    st.players.v.mana = Array.from({ length: theirs }, (_, i) => mk('青銅の鎧', 'n' + i));
+    A.bt.effQueue = [];
+    const rest = A.get('enqueueEffects')(gs.id, 'spell', 'u', null);
+    return { queued: A.bt.effQueue.length, rest };
+  };
+  assert.strictEqual(run(3, 2).queued, 0, '自分3枚・相手2枚では置かない');
+  assert.ok(/条件「相手のマナゾーンのカードが自分のより多ければ」を満たしていない/.test(run(3, 2).rest.join()), '満たしていないと案内する');
+  assert.strictEqual(run(2, 2).queued, 0, '同じ枚数でも置かない');
+  assert.strictEqual(run(2, 3).queued, 1, '相手のほうが多ければ処理する');
+});

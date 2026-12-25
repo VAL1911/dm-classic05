@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
 require(path.join(__dirname, '../src/battle-state.js'));
+globalThis.window = globalThis; require(path.join(__dirname, '../src/effects.js')); require(path.join(__dirname, '../src/effect-parse.js'));
 const B = globalThis.DMBattle;
 const cards = require('../data/cards.json').cards;
 const byId = Object.fromEntries(cards.map((c) => [c.id, c]));
@@ -658,6 +659,32 @@ test('常在：コストの増減（シンパシー・コスト軽減・下限�
   ({ s } = board([], []));
   s.playerFx.push({ kind: 'discount', uid: 'u', n: 3, until: 5 });
   assert.strictEqual(B.rules.payCost(s, info('ボルシャック・ドラゴン'), 'u'), 3, 'フェアリー・ギフトで3少なく');
+});
+
+test('効果レビュー段階2：大地の猛攻のパワー・マナの枚数の条件・「闇ではない」の対象', () => {
+  // 大勇者「大地の猛攻」：タップされている時、自分の他のビーストフォークすべてのパワー+2000
+  let { s, get } = board([['大勇者「大地の猛攻」', { tapped: true }], '白銀の牙'], ['白銀の牙']);
+  const base = B.rules.basePower(s, get('u', '白銀の牙'));
+  assert.strictEqual(B.rules.power(s, get('u', '白銀の牙')), base + 2000, 'タップされていれば自分の他のビーストフォークは+2000');
+  assert.strictEqual(B.rules.power(s, get('v', '白銀の牙')), base, '相手のビーストフォークには効かない');
+  assert.strictEqual(B.rules.power(s, get('u', '大勇者「大地の猛攻」')), B.rules.basePower(s, get('u', '大勇者「大地の猛攻」')), '自分自身には効かない');
+  ({ s, get } = board(['大勇者「大地の猛攻」', '白銀の牙'], []));
+  assert.strictEqual(B.rules.power(s, get('u', '白銀の牙')), base, 'タップされていなければ効かない');
+  // グローリー・スノー・グローリー・ストーン・聖騎士ミルキーウェイ：相手のマナが自分より多ければ
+  ({ s } = board([], [], { u: { mana: ['青銅の鎧', '青銅の鎧'] }, v: { mana: ['青銅の鎧', '青銅の鎧', '青銅の鎧'] } }));
+  const P = globalThis.DMParse;
+  for (const nm of ['グローリー・スノー', 'グローリー・ストーン', '聖騎士ミルキーウェイ']) {
+    const t = byName(nm).text.find((x) => /多ければ/.test(x)).replace(/^TT−/, '');
+    const sc = P.splitCond(t);
+    assert.ok(sc, nm + '：条件を読む');
+    assert.strictEqual(B.rules.cond(s, sc.cond, 'u'), true, nm + '：相手3枚・自分2枚なら満たす');
+    assert.strictEqual(B.rules.cond(s, sc.cond, 'v'), false, nm + '：自分のほうが多ければ満たさない');
+  }
+  s.players.u.mana.push(s.players.u.mana[0]);
+  assert.strictEqual(B.rules.cond(s, P.splitCond(byName('グローリー・スノー').text[1]).cond, 'u'), false, '同じ枚数なら満たさない');
+  // 悪魔神バロム：「闇ではないクリーチャー」
+  assert.strictEqual(P.parseTarget('闇ではないクリーチャーをすべて破壊する。').civNot, '闇');
+  assert.strictEqual(P.parseTarget('闇のクリーチャーを1体破壊する。').civNot, undefined);
 });
 
 test('多色の支払い：マナ1枚は1文明分で、文明ごとに別のマナが要る', () => {

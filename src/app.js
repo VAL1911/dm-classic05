@@ -2740,6 +2740,7 @@
           if (pw == null || (tg.vsSrcPower === 'lt' ? R.power(s, c) >= pw : R.power(s, c) > pw)) continue;
         }
         if (tg.civs && tg.civs.length ? !tg.civs.some((cv) => x.civ.includes(cv)) : tg.civ && !x.civ.includes(tg.civ)) continue;
+        if (tg.civNot && x.civ.includes(tg.civNot)) continue; // 「闇ではないクリーチャー」
         if (tg.tapped && !c.tapped) continue;
         if (tg.untapped && c.tapped) continue;
         if (tg.blocker && !R.blocker(s, c)) continue;
@@ -4342,7 +4343,7 @@
     }
   }
   function describeTarget(tg) {
-    return [tg.owner === 'opp' ? '相手の' : tg.owner === 'self' ? '自分の' : '', tg.civs && tg.civs.length ? tg.civs.join('または') + 'の' : tg.civ ? tg.civ + 'の' : '',
+    return [tg.owner === 'opp' ? '相手の' : tg.owner === 'self' ? '自分の' : '', tg.civs && tg.civs.length ? tg.civs.join('または') + 'の' : tg.civ ? tg.civ + 'の' : tg.civNot ? tg.civNot + 'ではない' : '',
       tg.minCost ? `コスト${tg.minCost}以上の` : '', tg.maxCost ? `コスト${tg.maxCost}以下の` : '', tg.races && tg.races.length ? tg.races.join('・') + 'の' : '', tg.maxPower ? `パワー${tg.maxPower}以下の` : '', tg.vsSrcPower === 'lt' ? 'パワーがこのクリーチャーより小さい' : tg.vsSrcPower === 'le' ? 'パワーがクロスしたクリーチャー以下の' : '', tg.tapped ? 'タップされている' : '', tg.untapped ? 'タップされていない' : '',
       tg.blocker ? 'ブロッカーの' : '', tg.nonEvo ? '進化ではない' : '', tg.spell ? '呪文' : 'カード', tg.all ? 'すべて' : `${tg.n}${tg.upTo ? '枚まで' : '枚'}`].join('');
   }
