@@ -2049,3 +2049,33 @@ test('効果レビュー段階7：進化クリーチャーを山札の上に置�
   const s3 = r3.add(r3.P, 'move', { k: k3, to: 'deck', pos: 'top', order: [k3, b3] });
   assert.deepStrictEqual(s3.players[r3.P].deck.slice(0, 2).map((x) => x.k), [k3, b3]);
 });
+
+test('DM06-09 #1：攻撃できないクリーチャーはTT能力を使えない（与えられたTTも）', () => {
+  const r = stRoom(['フォート・メガクラスター', 'アクア・ガード', 'アクア・ソルジャー', '青銅の鎧', 'ボルシャック・ドラゴン', '汽車男', 'ホーリー・スパーク', 'フェアリー・ライフ', '解体人形ジェニー', 'デーモン・ハンド']);
+  r.put(r.P, 'フォート・メガクラスター');
+  const ag = r.put(r.P, 'アクア・ガード'), as = r.put(r.P, 'アクア・ソルジャー');
+  r.add(r.P, 'end'); r.add(r.O, 'end');
+  assert.ok(B.rules.cantAttack(r.S(), r.card(ag)), 'アクア・ガードは攻撃できない');
+  let s = r.add(r.P, 'tap', { k: ag, v: true, as: 'tt' });
+  assert.strictEqual(r.card(ag).tapped, false, 'TTを使えない');
+  assert.match(s.log[s.log.length - 1].text, /攻撃できないクリーチャーはTT能力を使えません/);
+  r.add(r.P, 'tap', { k: as, v: true, as: 'tt' });
+  assert.strictEqual(r.card(as).tapped, true, '攻撃できる水のクリーチャーは使える');
+});
+
+test('DM06-09 #2：ガザリアス・ドラゴン（シールド0で+4000とW・ブレイカー）・暗黒皇女メガリア（全クリーチャーがスレイヤー）', () => {
+  let { s, get } = board(['ガザリアス・ドラゴン'], [], { u: { shield: 0 } });
+  const g = get('u', 'ガザリアス・ドラゴン'), base = B.rules.basePower(s, g);
+  assert.strictEqual(B.rules.power(s, g), base + 4000, 'シールド0なら+4000');
+  assert.strictEqual(B.rules.breakers(s, g), 2, 'W・ブレイカー');
+  ({ s, get } = board(['ガザリアス・ドラゴン'], []));
+  assert.strictEqual(B.rules.power(s, get('u', 'ガザリアス・ドラゴン')), base, 'シールドがあれば元のまま');
+  assert.strictEqual(B.rules.breakers(s, get('u', 'ガザリアス・ドラゴン')), 1);
+  ({ s, get } = board(['暗黒皇女メガリア', '青銅の鎧'], ['ボルシャック・ドラゴン']));
+  for (const [u, nm] of [['u', '暗黒皇女メガリア'], ['u', '青銅の鎧'], ['v', 'ボルシャック・ドラゴン']]) assert.ok(B.rules.slayer(s, get(u, nm)), nm + 'はスレイヤー');
+  ({ s, get } = board(['青銅の鎧'], []));
+  assert.ok(!B.rules.slayer(s, get('u', '青銅の鎧')), 'メガリアがいなければスレイヤーではない');
+  // 誘発の「時、」や一時効果は常在にしない（例：ボルシャック・ドラゴンの攻撃中の増減は攻撃中だけ）
+  ({ s, get } = board(['大勇者「大地の猛攻」', '白銀の牙'], []));
+  assert.strictEqual(B.rules.power(s, get('u', '白銀の牙')), B.rules.basePower(s, get('u', '白銀の牙')), 'タップされていない大地の猛攻は効かない');
+});

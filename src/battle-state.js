@@ -270,8 +270,10 @@
     // 自分の能力
     for (const { t, src } of abilityLines(s, c, uid)) {
       const pm = t.match(PFX), pfx = pm && pm[1];
-      let body = (pm ? t.slice(pm[0].length) : t).replace(/＋/g, '+').replace(/^(?:このクリーチャーがバトルゾーンにある間|バトルゾーンにある間)、/, '');
+      let body = (pm ? t.slice(pm[0].length) : t).replace(/＋/g, '+').replace(/（[^）]*）/g, '').replace(/^(?:このクリーチャーがバトルゾーンにある間|バトルゾーンにある間)、/, '');
       if (!prefixActive(s, pfx, uid, c)) continue;
+      // 「自分のシールドが1枚もない時、」などの常在の条件（ガザリアス・ドラゴン）：満たしていれば外す。誘発の「時、」とは別
+      { const sb = staticBody(s, body, uid, c); if (sb === null) continue; body = sb; }
       let m;
       // 「ブロック中、このクリーチャーのパワーは+N」：ブロックしてバトルしている間（攻撃中でない時）
       if ((m = body.match(/^ブロック中、このクリーチャーのパワーは\+([0-9]+)/))) { if (s.pending && s.pending.blocker === c.k) add += +m[1]; continue; }
@@ -302,7 +304,7 @@
       const info = s.infoOf(srcCard.id);
       if (!info) continue;
       for (const t of info.text) {
-        const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
+        const pm = t.match(PFX), pfx = pm && pm[1], body = (pm ? t.slice(pm[0].length) : t).replace(/（[^）]*）/g, ''); // かっこ内の説明文は見ない
         if (pfx === 'SV' || !prefixActive(s, pfx, u, srcCard)) continue;
         // 光器ペトローバ：出た時に選んだ種族（srcCard.race）のクリーチャーすべてのパワー+N
         const rm = body.match(/種族を1つ選ぶ。その種族のクリーチャーすべてのパワーを\+([0-9]+)する/);
@@ -338,7 +340,7 @@
       if (m && m[2].includes(q) && (!m[1] || powerAtLeast(s, c, +m[1]))) return true;
     }
     for (const { t } of abilityLines(s, c, uid)) {
-      const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
+      const pm = t.match(PFX), pfx = pm && pm[1], body = (pm ? t.slice(pm[0].length) : t).replace(/（[^）]*）/g, ''); // かっこ内の説明文（「バトルする時」など）は見ない
       if (!prefixActive(s, pfx, uid, c)) continue;
       if (pfx && body.startsWith(kwName)) return true; // SV−ブロッカー など
       // 「このクリーチャーは、パワーが6000以上の時、「W・ブレイカー」を得る」
@@ -346,7 +348,7 @@
       if (pw) { if (pw[2] === kwName && powerAtLeast(s, c, +pw[1])) return true; continue; }
       const sb = staticBody(s, body, uid, c);
       if (sb === null) continue;
-      if (sb !== body) { if (/^このクリーチャー(?:は|に)、?/.test(sb) && sb.includes(q) && /を(?:得|与え)/.test(sb)) return true; continue; }
+      if (sb !== body) { if (/^このクリーチャー(?:は|に|のパワーは\+[0-9]+され、)、?/.test(sb) && sb.includes(q) && /を(?:得|与え)/.test(sb)) return true; continue; } // ガザリアス・ドラゴン：「パワーは+4000され、「W・ブレイカー」を得る」
       if (TEMPORARY.test(body) || !body.includes(q)) continue;
       const m = body.match(/^(?:(.+?)、)?このクリーチャー(?:のパワーは\+[0-9]+され、|は|に)/);
       if (m && /を(?:得|与え)/.test(body) && (!m[1] || condOK(s, m[1], uid, c))) return true;
@@ -356,7 +358,8 @@
       const info = s.infoOf(src.id);
       if (!info) continue;
       for (const t of info.text) {
-        const pm = t.match(PFX), pfx = pm && pm[1], body0 = (pm ? t.slice(pm[0].length) : t).replace(/｢/g, '「').replace(/｣/g, '」');
+        // かっこ内の説明文（暗黒皇女メガリアの「（「スレイヤー」を得たクリーチャーがバトルする時、…）」）は見ない
+        const pm = t.match(PFX), pfx = pm && pm[1], body0 = (pm ? t.slice(pm[0].length) : t).replace(/｢/g, '「').replace(/｣/g, '」').replace(/（[^）]*）/g, '');
         const body = staticBody(s, body0, u, src);
         if (body === null || pfx === 'SV' || !prefixActive(s, pfx, u, src) || TEMPORARY.test(body) || !body.includes(q)) continue;
         const m = body.match(/^(?:(このクリーチャーがバトルゾーンにある間|このクリーチャーがタップされている(?:時|間))、)?(?:バトルゾーンにある、?)?(.+?)(?:すべて)?(?:のパワーは\+[0-9]+され、|はすべて、?|は|に)、?「/);
@@ -2410,6 +2413,8 @@
           // TT能力を使えるのはクリーチャーだけ（クロスギアのTT能力は、クロスしたクリーチャーをタップして使う）
           if (f.zone !== 'battle' || (s.infoOf(c.id) || {}).type === 'クロスギア') return warn('TT能力はクリーチャーをタップして使います（クロスギア自身はTT能力を使えません）');
           const why = playLock(s, s.infoOf(c.id), a.by, 'tt'); if (why) return warn(why);
+          // TT能力は攻撃の代わりなので、攻撃できないクリーチャーは使えない（与えられたTTも、一時効果で攻撃できない時も。公式Q&A 31896）
+          if (rules.cantAttack(s, c) && !rules.anyPlayer(s, c)) return warn('攻撃できないクリーチャーはTT能力を使えません');
         }
         c.tapped = !!a.v;
         log(a.as === 'tt' ? `${p.name} が${cn}をタップしてTT能力を使った` : `${p.name} が${whose(f.p)}${cn}を${a.v ? 'タップ' : 'アンタップ'}`, a.as === 'tt' ? { attack: true, ev: { cid: c.id, kind: 'TT', trig: 'タップして使った' } } : undefined); return true;
