@@ -2945,6 +2945,12 @@
         const yes = ok && (await askChoice(`ターンの終わり：自分の「${card(f.card.id).name}」の効果\n${x.text}`, [['no', '使わない'], ['yes', '使う', true]])) === 'yes';
         done.add(x.id); send({ t: 'answerAsk', sid: x.id, ...(yes ? { yes: true } : {}) }); return;
       }
+      // コーライルなど：自分の進化クリーチャーと進化元を、山札の上に置く順番を選ぶ
+      if (x.kind === 'deckTopOrder') {
+        const f = x.f && x.f.srcK && DMBattle.find(s, x.f.srcK);
+        const order = f && f.zone === 'battle' && f.p === me ? await deckTopOrder(f.card, who) : [];
+        done.add(x.id); send({ t: 'answerAsk', sid: x.id, order }); return;
+      }
       if (x.kind === 'reshield') { send({ t: 'reshield' }); await sleep(60); done.add(x.id); send({ t: 'answerAsk', sid: x.id }); toast(`${who}でシールドを置き直しました`); return; }
       // 各プレイヤーが同時に引く（ファンキー・ウィザード：引くか選べる／アドラス：必ず引く）
       if (x.kind === 'drawEach') {
@@ -4007,6 +4013,11 @@
     return got;
   }
   /** 選んだ順に山札の一番下へ置く（山札・公開ゾーンのカード） */
+  /** 進化クリーチャーと進化元を山札の上に置く順番を、持ち主が選ぶ（toBottomInOrder と同じ「順に選ぶ」画面）。一番上から順のキー */
+  async function deckTopOrder(c, who) {
+    const me = bt.net.uid, cs = [c, ...c.under].map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'battle', label: x === c ? '進化クリーチャー' : '進化元' }));
+    return (await askPick(`${who ? who + '：' : ''}山札の上に置く順に選んでください（先に選んだものが一番上）`, cs, cs.length, cs.length)) || cs.map((x) => x.k);
+  }
   async function toBottomInOrder(cs) {
     if (!cs.length) return;
     const ks = cs.length === 1 ? [cs[0].k] : (await askPick('山札の下に置く順に選んでください（先に選んだものが上）', cs, cs.length, cs.length)) || cs.map((c) => c.k);
@@ -4353,7 +4364,13 @@
         if (cl && cl.trim() !== text.trim() && /[0-9]+枚/.test(cl)) return effectPlan(e, cl, src);
         return pickAnd(['hand'], '手札を捨てる', (k) => mv(k, 'grave'));
       }
-      case 'toDeckTop': return pickAnd(['battle'], '山札の上に置く', (k) => mv(k, 'deck', { pos: 'top' }));
+      // 進化クリーチャー（進化元が重なっている）は、重なったカードを山札の上に置く順番を持ち主が選ぶ（総合ルール 401.4。相手のカードなら相手の画面で選ぶ）
+      case 'toDeckTop': return pickAnd(['battle'], '山札の上に置く', async (k) => {
+        const f = DMBattle.find(bt.state, k), c = f && f.card;
+        if (!c || f.parent || !c.under.length) { mv(k, 'deck', { pos: 'top' }); return; }
+        if (f.p !== me) { send({ t: 'ask', to: f.p, kind: 'deckTopOrder', n: 1, f: { srcK: k }, text: `「${card(c.id).name}」と進化元を山札の上に置く順番を選ぶ`, ...srcOf(src) }); return; }
+        mv(k, 'deck', { pos: 'top', order: await deckTopOrder(c) });
+      });
       case 'returnToDeck': return /山札の(?:一番)?下/.test(text) ? pickAnd(['battle'], '山札の下に置く', (k) => mv(k, 'deck', { pos: 'bottom' })) : null;
       case 'toMana': {
         const zone = /手札/.test(text) ? 'hand' : /墓地/.test(text) ? 'grave' : /自分のシールドを/.test(text) ? 'shield' : 'battle';
@@ -4477,6 +4494,7 @@
     const forceLine = (l) => l.effects.length > 0 && l.effects.some((e) => e.type === 'mustAttack') && l.effects.every((e) => e.type === 'mustAttack' || (e.type === 'grantKeyword' && /「このクリーチャーは可能であれば攻撃する」を得る/.test(l.text))) && plannable(l);
     const buffLine = (l) => !l.conditional && parseBuff(l.text) && buffCondOK(l.text) && l.effects.every((e) => BUFF_TYPES.has(e.type) || (DMEffects.SIMPLE.has(e.type) && effectPlan(e, l.text, { k: srcK })));
     const auto = autoOn() && AUTO_TIMINGS.has(timing) ? lines.filter((l) => !l.unmet && (noUntapLine(l) || !!specialOf(l.text) || !/(?:この|その)ターンの終わりに|ターンのはじめに/.test(l.text)) && ((l.delayed && !l.effects.length && !/選/.test(l.text)) || (DMEffects.automation(l) === 'simple' && l.effects.some((e) => effectPlan(e, l.text, { k: srcK }))) || buffLine(l) || costLine(l) || revealLine(l) || forceLine(l) || raceLine(l) || noUntapLine(l) || fxLine(l) || askLine(l) || !!specialOf(l.text))) : [];
+    const batch = Math.random().toString(36).slice(2); // 同じカード・同じ誘発の効果のまとまり（文の順に処理する）
     for (const l0 of auto) {
       // 効果の種類が読み取れていない一時効果の行（例：｢スピードアタッカー｣）は、一時効果の手順を足す
       let l = askLine(l0) ? { ...l0, effects: [{ type: 'ask' }] }
@@ -4485,13 +4503,13 @@
         : raceLine(l0) ? { ...l0, effects: [{ type: 'chooseRace' }, ...l0.effects] }
         : buffLine(l0) && !l0.effects.some((e) => BUFF_TYPES.has(e.type)) ? { ...l0, effects: [{ type: 'grantKeyword' }, ...l0.effects] } : l0;
       if (l.delayed) l = { ...l, effects: [...l.effects, { type: 'schedule', text: l.delayed }] };
-      bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: l, step: 0, asked: false });
+      bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: l, step: 0, asked: false, batch });
     }
     // その場の部分が手動でも、予約する部分は登録する（カチュアなど）。自動処理がオフでも予約だけはする
     for (const l of autoOn() ? lines : []) {
       if (!l.delayed || auto.includes(l) || l.unmet) continue;
       const only = { ...l, text: l.text || '', effects: [{ type: 'schedule', text: l.delayed }], optional: false };
-      bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: only, step: 0, asked: false });
+      bt.effQueue.push({ id: Math.random().toString(36).slice(2), cardId, srcK, timing, line: only, step: 0, asked: false, batch });
     }
     // 予約だけの行（その場で行う効果がない）は案内に出さない
     return lines.filter((l) => !auto.includes(l) && !(autoOn() && l.delayed && !l.effects.length)).map((l) => (l.unmet ? notes.find((n) => n.l.text === l.text).text : l.orig || l.text));
@@ -4618,8 +4636,10 @@
         h('button.btn.primary', { disabled: !!bt.effBusy, onclick: () => runStep(item) }, next ? `実行：${next.desc}` : '完了にする'),
         h('button.btn', { onclick: () => { finishItem(item); bt.hints.unshift({ id: item.id, cardId: item.cardId, timing: item.timing, lines: [l.orig || l.text] }); render(); } }, '手動で処理する'),
         h('button.btn', { onclick: () => { finishItem(item); render(); } }, 'この効果を使わない'),
-        q.length > 1 ? h('span.note', null, '同時に出た効果：') : null,
-        q.slice(1).map((x) => h('button.btn.mini-btn', { 'data-cid': x.cardId, onclick: () => { bt.effQueue = [x, ...bt.effQueue.filter((y) => y !== x)]; render(); }, title: 'こちらを先に処理する' }, `先に「${card(x.cardId).name}」`))));
+        // 1枚のカードの中の効果は文の順に処理する（いけにえの鎖・ハイドロ・ハリケーン）。前に入れ替えられるのは、別のカード（別の誘発）の先頭の効果だけ
+        ...(() => { const firsts = q.slice(1).filter((x, i, arr) => !(x.batch && (x.batch === item.batch || arr.slice(0, i).some((y) => y.batch === x.batch)))); return [
+          firsts.length ? h('span.note', null, '同時に出た効果：') : null,
+          firsts.map((x) => h('button.btn.mini-btn', { 'data-cid': x.cardId, onclick: () => { bt.effQueue = [x, ...bt.effQueue.filter((y) => y !== x)]; render(); }, title: 'こちらを先に処理する' }, `先に「${card(x.cardId).name}」`))]; })()));
   }
 
   function menuHand(e, c) {

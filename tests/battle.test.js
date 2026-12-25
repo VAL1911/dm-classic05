@@ -2026,3 +2026,26 @@ test('一度に引ける枚数は10枚を超えてもよい（悪魔の契約で
   const s = r.add(r.P, 'draw', { n: 12 });
   assert.strictEqual(s.players[r.P].hand.length, h0 + 12);
 });
+
+test('効果レビュー段階7：進化クリーチャーを山札の上に置く順番は持ち主が選ぶ（コーライル）', () => {
+  const r = stRoom(EVX);
+  const base = r.put(r.O, '青銅の鎧');
+  const k = findIn(r, r.O, 'ボルシャック・ドラゴン'); r.add(r.O, 'move', { k, to: 'hand' });
+  r.add(r.O, 'evolve', { k, onto: base });
+  // 頼んだ人（P）が相手（O）に順番を選んでもらう → O が「進化元を下、進化クリーチャーを一番上」と答える
+  let s = r.add(r.P, 'ask', { to: r.O, kind: 'deckTopOrder', n: 1, f: { srcK: k }, text: '順番を選ぶ' });
+  const sid = s.asks[s.asks.length - 1].id;
+  s = r.add(r.O, 'answerAsk', { sid, order: [k, base] });
+  assert.deepStrictEqual(s.players[r.O].deck.slice(0, 2).map((x) => x.k), [k, base], '選んだ順（先が一番上）に山札の上へ');
+  assert.ok(s.asks.find((x) => x.id === sid).done);
+  // 順番を指定しない時は今まで通り（進化元が一番上）
+  const r2 = stRoom(EVX);
+  const b2 = r2.put(r2.O, '青銅の鎧'); const k2 = findIn(r2, r2.O, 'ボルシャック・ドラゴン'); r2.add(r2.O, 'move', { k: k2, to: 'hand' }); r2.add(r2.O, 'evolve', { k: k2, onto: b2 });
+  const s2 = r2.add(r2.O, 'move', { k: k2, to: 'deck', pos: 'top' });
+  assert.deepStrictEqual(s2.players[r2.O].deck.slice(0, 2).map((x) => x.k), [b2, k2]);
+  // 自分のカードは move の order で指定できる（足りない・余分なキーは無視して今まで通り）
+  const r3 = stRoom(EVX);
+  const b3 = r3.put(r3.P, '青銅の鎧'); const k3 = findIn(r3, r3.P, 'ボルシャック・ドラゴン'); r3.add(r3.P, 'move', { k: k3, to: 'hand' }); r3.add(r3.P, 'evolve', { k: k3, onto: b3 });
+  const s3 = r3.add(r3.P, 'move', { k: k3, to: 'deck', pos: 'top', order: [k3, b3] });
+  assert.deepStrictEqual(s3.players[r3.P].deck.slice(0, 2).map((x) => x.k), [k3, b3]);
+});

@@ -165,3 +165,37 @@ test('効果レビュー段階6：ダイヤモンド・カッター・ミラク�
   await A.get('specialPlan')(A.get('MIRACLE_TEXT'), { k: null }).run();
   assert.deepStrictEqual(sent, [], '引かなくてもよい');
 });
+
+test('効果レビュー段階7：コーライル：進化クリーチャーなら持ち主が順番を選ぶ（相手のカードは相手に頼む）', async () => {
+  const A = load();
+  const st = A.bt.state, sent = [];
+  A.set('send', (a) => sent.push(a));
+  A.set('sleep', async () => {});
+  const evo = { k: 'ce', id: A.byName('ボルシャック・ドラゴン').id, tapped: false, gears: [], under: [{ k: 'cu', id: A.byName('青銅の鎧').id, tapped: false, gears: [], under: [] }] };
+  const text = A.byName('コーライル').text[0];
+  // 相手の進化クリーチャー：相手に順番を選んでもらう
+  st.players.v.battle = [evo]; st.players.u.battle = [];
+  await A.get('effectPlan')({ type: 'toDeckTop' }, text, { k: null }).run();
+  assert.deepStrictEqual({ t: sent[0].t, to: sent[0].to, kind: sent[0].kind, srcK: sent[0].f.srcK }, { t: 'ask', to: 'v', kind: 'deckTopOrder', srcK: 'ce' });
+  // 自分の進化クリーチャー（効果で自分のを選ぶ場合）：自分で選んで order を付けて動かす
+  sent.length = 0;
+  st.players.v.battle = []; st.players.u.battle = [evo];
+  let asked = null;
+  A.set('askPick', async (title, cs, min, max) => { asked = { n: cs.length, min, max }; return ['ce', 'cu']; });
+  await A.get('deckTopOrder')(evo).then((o) => assert.deepStrictEqual(o, ['ce', 'cu']));
+  assert.deepStrictEqual(asked, { n: 2, min: 2, max: 2 }, '2枚の順番を全部選ぶ');
+});
+
+test('効果レビュー段階7：1枚のカードの中の効果は同じまとまり（文の順に処理し、入れ替えさせない）', () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.battle = [mk('青銅の鎧', 1)]; st.players.v.battle = [mk('アクア・ガード', 2)];
+  A.bt.effQueue = [];
+  A.get('enqueueEffects')(A.byName('いけにえの鎖').id, 'spell', 'u', null);
+  const q = A.bt.effQueue;
+  assert.strictEqual(q.length, 2, '2つの効果');
+  assert.ok(/相手のクリーチャー/.test(q[0].line.orig || q[0].line.text) && /自分のクリーチャー/.test(q[1].line.orig || q[1].line.text), '文の順');
+  assert.ok(q[0].batch && q[0].batch === q[1].batch, '同じまとまり');
+  A.get('enqueueEffects')(A.byName('ハイドロ・ハリケーン').id, 'spell', 'u', null);
+  assert.notStrictEqual(A.bt.effQueue[2].batch, q[0].batch, '別のカードは別のまとまり');
+});

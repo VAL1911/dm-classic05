@@ -1764,7 +1764,7 @@
       case 'ask': {
         // 相手に選んでもらう（「相手は自分自身のクリーチャーを1体選び、破壊する」など）。相手の画面に選ぶ画面が出る
         // putFromHand：手札からクリーチャーを出す／keepMana：マナを n 枚残して残りを墓地へ／shuffle：山札をシャッフル／reshield：シールドを山札に入れてシャッフルし、同じ枚数をシールドに置き直す
-        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield', 'drawEach', 'battleOrManaToGrave', 'creatureOrShieldToGrave', 'keepOne', 'keepShields', 'oneOfTwo', 'mayUntap'];
+        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield', 'drawEach', 'battleOrManaToGrave', 'creatureOrShieldToGrave', 'keepOne', 'keepShields', 'oneOfTwo', 'mayUntap', 'deckTopOrder'];
         // mayUntap：相手のターンの終わりの「このクリーチャーをアンタップしてもよい」を、持ち主に使うか聞く（閃光の求道者ラ・ベイル）。f.srcK がそのクリーチャー
         if (!KINDS.includes(a.kind) || !s.players[a.to] || a.to === a.by) return false;
         const af = a.f || {};
@@ -1785,6 +1785,13 @@
       case 'answerAsk': {
         const x = (s.asks || []).find((y) => y.id === a.sid);
         if (!x || x.done || x.to !== a.by) return false;
+        // deckTopOrder：持ち主が、進化クリーチャー（と進化元）を山札の上に置く順番を選んだ（コーライル。総合ルール 401.4）。order[0] が一番上
+        if (x.kind === 'deckTopOrder') {
+          x.done = true;
+          const d = x.f && x.f.srcK && find(s, x.f.srcK);
+          if (!d || d.zone !== 'battle' || d.parent || d.p !== a.by) return true;
+          return applyAction(s, { ...a, t: 'move', k: x.f.srcK, to: 'deck', pos: 'top', order: Array.isArray(a.order) ? a.order : [] }) || true;
+        }
         // keepOne：2人が1体ずつ選び、その他のクリーチャーをすべてタップ（バトル・コロシアム）
         if (x.kind === 'keepOne') {
           const keep = [x.selfK, a.pick].filter(Boolean);
@@ -2638,6 +2645,10 @@
           // 進化元は一緒に移動（太陽王ソウル・フェニックスは一番上だけ離れ、進化元は別々のクリーチャーとして残る）、クロスギアはバトルゾーンに残る
           if (soulSplit(s, c)) splitUnder(dest, c); else for (const u of c.under) moving.push(fresh(u));
           for (const g of c.gears) dest.battle.push(fresh(g));
+        }
+        // 進化クリーチャーを山札の上に置く順番（a.order：一番上から順のキー。持ち主が選ぶ）。なければ今まで通り（進化元が一番上）
+        if (to === 'deck' && a.pos !== 'bottom' && Array.isArray(a.order) && a.order.length === moving.length && moving.every((x) => a.order.includes(x.k))) {
+          moving.sort((x, y) => a.order.indexOf(y.k) - a.order.indexOf(x.k));
         }
         for (const x of moving) {
           if (to === 'deck') { if (a.pos === 'bottom') dest.deck.push(x); else dest.deck.unshift(x); }
