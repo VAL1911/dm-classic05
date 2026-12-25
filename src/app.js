@@ -4249,13 +4249,13 @@
       }
       case 'search': if (R.playLock(s, { type: '', civ: [], text: [] }, me, 'look')) return { desc: R.playLock(s, { type: '', civ: [], text: [] }, me, 'look'), run: async () => { toast(R.playLock(bt.state, { type: '', civ: [], text: [] }, me, 'look')); return true; } };
         { // 「自分の山札を見る。その中から〇〇を1枚選び、手札に加える（マナゾーンに置く）」：山札の一覧から選んで、そのまま行き先へ動かす
-          const sm = text.match(/その中から(.+?)を([0-9]+)(?:枚|体)(?:まで)?(?:選|表向き)/);
-          const dest = /手札に加え/.test(text) ? ['hand', '手札に加える'] : /マナゾーンに置/.test(text) ? ['mana', 'マナゾーンに置く'] : null;
-          if (sm && dest && !/相手の山札|自分または相手/.test(text) && !/から進化する/.test(sm[1])) {
-            const n = +sm[2], what = sm[1], may = /てもよい|てよい/.test(text), show = /相手に見せ|表向き/.test(text);
+          const sp = searchSpec(text);
+          if (sp) {
+            const { n, what, dest, may, show } = sp;
             const ftg = parseTarget(what + 'を' + n + '枚');
             const nameM = what.match(/《(.+?)》/);
-            const ok = (c) => { const x = card(c.id); return (!nameM || x.name === nameM[1]) && (!/多色/.test(what) || x.civ.length > 1) && (!/クロスギア/.test(what) || x.type === 'クロスギア') && (!/クリーチャー/.test(what) || x.type.includes('クリーチャー')) && (!/呪文/.test(what) || x.type === '呪文') && (!/進化/.test(what) || x.type.includes('進化')) && (!ftg.civ || x.civ.includes(ftg.civ)) && (!ftg.races || !ftg.races.length || ftg.races.some((r) => x.races.includes(r))) && (!ftg.maxCost || x.cost <= +ftg.maxCost); };
+            const notCiv = (what.match(/(光|水|闇|火|自然)以外/) || [])[1]; // 神秘の宝箱「自然以外のカード」
+            const ok = (c) => { const x = card(c.id); return (!nameM || x.name === nameM[1]) && (!notCiv || !x.civ.includes(notCiv)) && (!/多色/.test(what) || x.civ.length > 1) && (!/クロスギア/.test(what) || x.type === 'クロスギア') && (!/クリーチャー/.test(what) || x.type.includes('クリーチャー')) && (!/呪文/.test(what) || x.type === '呪文') && (!/進化/.test(what) || x.type.includes('進化')) && (!ftg.civ || x.civ.includes(ftg.civ)) && (!ftg.races || !ftg.races.length || ftg.races.some((r) => x.races.includes(r))) && (!ftg.maxCost || x.cost <= +ftg.maxCost); };
             return { desc: `自分の山札から${what}を${n}枚${may ? 'まで' : ''}選んで${dest[1]}`, run: async () => {
               const cs = bt.state.players[me].deck.filter(ok).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'deck', label: '山札', open: true }));
               send({ t: 'look' });
@@ -4460,12 +4460,24 @@
   }
 
   /** 処理待ちの先頭の効果を1つ進める */
+  /**
+   * 山札から探す効果の形（「自分の山札を見る。その中から〇〇を1枚選び、手札に加えてもよい」「自分の山札から〇〇を1枚さがして〜」）。
+   * 読めなければ null。may：選ぶ部分が任意（0枚を選べる）。山札を見ることとシャッフルは任意ではない
+   */
+  function searchSpec(text) {
+    const sm = text.match(/その中から(?:(.+?)を)?([0-9]+)(?:枚|体)(?:まで)?(?:選|表向き)/) || (!/その中から/.test(text) && text.match(/自分の山札から(.+?)を([0-9]+)(?:枚|体)(?:まで)?さが(?:し|す)/));
+    const dest = /手札に加え/.test(text) ? ['hand', '手札に加える'] : /マナゾーンに置/.test(text) ? ['mana', 'マナゾーンに置く'] : null;
+    if (!sm || !dest || /相手の山札|自分または相手/.test(text) || /から進化する/.test(sm[1] || '')) return null;
+    return { n: +sm[2], what: sm[1] || 'カード', dest, may: /てもよい|てよい/.test(text), show: /相手に見せ|表向き/.test(text) };
+  }
+  /** 「〜てもよい」が山札から探す部分（選ぶ枚数）だけにかかる行：行全体には「使う／使わない」を聞かず、山札は必ず見てシャッフルする */
+  const optionalInsideSearch = (l) => (l.effects[0] || {}).type === 'search' && !!(searchSpec(l.text) || {}).may;
   async function runStep(item, skip) {
     if (bt.effBusy) return;
     bt.effBusy = true;
     try {
       const l = item.line;
-      if (!skip && l.optional && !item.asked) {
+      if (!skip && l.optional && !item.asked && !optionalInsideSearch(l)) {
         const yes = await askConfirm(`「${card(item.cardId).name}」の効果を使いますか？\n${l.text}`, '使う', '使わない');
         item.asked = true;
         if (!yes) { finishItem(item); return; }
