@@ -91,3 +91,34 @@ test('効果レビュー段階3：ライト・ブーメラン・エメラル・�
     assert.strictEqual(A.bt.effQueue.length + rest.length, 0, nm + '：処理待ちにも案内にも出さない');
   }
 });
+
+test('効果レビュー段階4：ギガベロス・引く枚数の表示・対象が0枚の時', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  const moves = [];
+  A.set('mv', (k, to) => moves.push([k, to]));
+  A.set('sleep', async () => {});
+  // ギガベロス：他のクリーチャーが3体なら2体を必ず選ぶ（0〜1体では決定できない）。2体ならその2体、1体以下ならギガベロスを墓地へ
+  const gb = A.byName('ギガベロス'), gtext = gb.text.find((t) => /2体を自分の墓地に置く/.test(t));
+  let asked = null;
+  A.set('askPick', async (title, cs, min, max) => { asked = { min, max }; return cs.slice(0, 2).map((c) => c.k); });
+  const run = async (others) => { moves.length = 0; asked = null; st.players.u.battle = [mk('ギガベロス', 'gb'), ...others.map((n, i) => mk(n, 'o' + i))]; await A.get('specialPlan')(gtext, { k: 'cgb' }).run(); return moves; };
+  await run(['青銅の鎧', 'アクア・ガード', '汽車男']);
+  assert.deepStrictEqual(asked, { min: 2, max: 2 }, '3体なら2体を必ず選ぶ');
+  assert.ok(!moves.some(([k]) => k === 'cgb'), 'ギガベロスは残る');
+  assert.deepStrictEqual((await run(['青銅の鎧', 'アクア・ガード'])).map(([k]) => k), ['co0', 'co1'], '2体ならその2体を置く（選ばない）');
+  assert.strictEqual(asked, null);
+  assert.deepStrictEqual(await run(['青銅の鎧']), [['cgb', 'grave']], '1体ならギガベロスを墓地へ');
+  // 引く枚数の表示：「N枚引いてもよい」は「引かないかN枚」
+  const effectPlan = A.get('effectPlan');
+  const kp = A.byName('キング・ポセイドン').text.find((t) => /引いてもよい|引いてよい/.test(t));
+  const kl = globalThis.DMEffects.classifyCard(A.byName('キング・ポセイドン')).lines.find((l) => l.text === kp);
+  const dp = kl.effects.map((e) => effectPlan(e, kp, { k: null })).find((p) => p && /引く/.test(p.desc));
+  assert.ok(/引かないか/.test(dp.desc) && !/まで/.test(dp.desc), dp.desc);
+  // 対象が0枚：選ぶものがないので自動で終わる（処理待ちに残さない）
+  st.players.u.battle = []; st.players.v.battle = [];
+  const dh = A.byName('デーモン・ハンド');
+  const plan = effectPlan({ type: 'destroy' }, dh.text.find((t) => /破壊/.test(t)), { k: null });
+  assert.strictEqual(plan.auto, true, '候補が0枚なら選ぶものがない');
+  assert.strictEqual(await plan.run(), 'none', '何もしないで終わる（false＝やめた、ではない）');
+});

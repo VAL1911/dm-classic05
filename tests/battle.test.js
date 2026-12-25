@@ -709,6 +709,13 @@ test('効果レビュー段階3：フレンジー・ドラムはクリーチャ�
   assert.strictEqual(B.find(s, fd).zone, 'grave', 'バトルに勝っても攻撃の後に破壊');
 });
 
+test('効果レビュー段階4：聖霊王アルカディアスがいると、S・トリガーでも光ではない呪文は唱えられない', () => {
+  const { s } = board([], ['聖霊王アルカディアス']);
+  assert.match(B.rules.sTriggerLocked(s, byName('デーモン・ハンド'), 'u') || '', /光ではない呪文/, '闇の呪文はS・トリガーでも唱えられない');
+  assert.strictEqual(B.rules.sTriggerLocked(s, byName('ホーリー・スパーク'), 'u'), null, '光の呪文は唱えられる');
+  assert.strictEqual(B.rules.sTriggerLocked(s, byName('アクア・ガード'), 'u'), null, 'クリーチャーは召喚できる');
+});
+
 test('効果レビュー段階3：大昆虫ギガマンティス：自分の他の自然のクリーチャーは墓地のかわりにマナへ', () => {
   let { s, get } = board(['大昆虫ギガマンティス', '青銅の鎧', 'ボルシャック・ドラゴン'], ['青銅の鎧']);
   assert.strictEqual(B.rules.destroyReplace(s, get('u', '青銅の鎧'), true).to, 'mana', '自分の他の自然はマナへ');

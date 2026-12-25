@@ -3569,9 +3569,10 @@
       const ks = cs.length <= ds.length ? cs.map((c) => c.k) : await askPick(`「W・ブレイカー」を得るクリーチャーを${ds.length}体選んでください`, cs, ds.length, ds.length);
       if (ks && ks.length) send({ t: 'buff', k: ks[0], more: ks.slice(1), kws: ['W・ブレイカー'], ...srcOf(src) }); }],
     // ---- バトルゾーンに出た時 ----
-    [/^このクリーチャーがバトルゾーンに出たとき、バトルゾーンにある自分の他のクリーチャー2体を自分の墓地に置く。そうしなければ、このクリーチャーを自分の墓地に置く/, '自分の他のクリーチャー2体を墓地へ（置かなければこのクリーチャーを墓地へ）', async (src) => {
+    [/^このクリーチャーがバトルゾーンに出たとき、バトルゾーンにある自分の他のクリーチャー2体を自分の墓地に置く。そうしなければ、このクリーチャーを自分の墓地に置く/, '自分の他のクリーチャー2体を墓地へ（2体いなければこのクリーチャーを墓地へ）', async (src) => {
       const me = bt.net.uid, cs = myCreatures().filter((c) => c.k !== src.k).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'battle', label: '自分' }));
-      const ks = cs.length >= 2 ? await askPick('墓地に置く自分の他のクリーチャーを2体選んでください（選ばなければこのクリーチャーを墓地へ）', cs, 0, 2) : [];
+      // 他のクリーチャーが2体以上いれば、2体を置くのは強制（dmwiki《ギガベロス》）。いなければこのクリーチャーを墓地へ
+      const ks = cs.length > 2 ? await askPick('墓地に置く自分の他のクリーチャーを2体選んでください', cs, 2, 2) : cs.length === 2 ? cs.map((c) => c.k) : [];
       if (ks === null) return false;
       if (ks.length === 2) { for (const k of ks) { mv(k, 'grave'); await sleep(60); } } else { toast('2体を置けないので、このクリーチャーを墓地に置きます'); mv(src.k, 'grave'); } }],
     [/^このクリーチャーがバトルゾーンに出たとき、相手のシールドをすべて見る。その後、そのシールドを元の場所に戻す/, '相手のシールドをすべて見る', () => showShields(oppOf())],
@@ -4211,11 +4212,12 @@
     const NP = anyNum ? 99 : N, upTo = tg.upTo || anyNum;
     const pickAnd = (zones, label, act) => ({
       desc: `${label}：${anyNum ? describeTarget({ ...tg, n: '', upTo: false }).replace(/枚$/, '') + 'を好きな枚数' : describeTarget(tg)}`,
-      // 選ぶものがない：「すべて」か、必ず選ぶ効果で候補が枚数以下
-      get auto() { const n = candidates(tg, zones, src.k).length; return n > 0 && (tg.all || (!upTo && n <= NP)); },
+      // 選ぶものがない：「すべて」か、必ず選ぶ効果で候補が枚数以下か、候補が0枚
+      // 対象が1枚もない時も選ぶものがないので、そのまま終わる（処理待ちに残さない）
+      get auto() { const n = candidates(tg, zones, src.k).length; return n === 0 || tg.all || (!upTo && n <= NP); },
       run: async () => {
         const cs = candidates(tg, zones, src.k);
-        if (!cs.length) { toast('対象になるカードがありません'); return upTo ? 'none' : false; }
+        if (!cs.length) { toast('対象になるカードがないので、この効果は何もしません'); return 'none'; }
         const ks = tg.all || (!upTo && cs.length <= NP) ? cs.map((c) => c.k) : await askPick(`${label}するカードを選んでください（${anyNum ? '好きな枚数' : upTo ? `${NP}枚まで` : `${NP}枚`}）`, cs, upTo ? 0 : Math.min(NP, cs.length), Math.min(NP, cs.length));
         if (!ks) return false;
         for (const k of ks) await act(k);
@@ -4239,7 +4241,8 @@
         }
       }
       // falls through
-      case 'draw0': return { desc: `カードを${N}枚${tg.upTo ? 'まで' : ''}引く`, run: async () => { let n = N; if (/まで/.test(text)) { const d = await drawEach(N); return d === null ? false : d ? true : 'none'; } send({ t: 'draw', n }); return true; } };
+      // 「N枚まで引く」は途中で止められる。「N枚引いてもよい」は引かないかN枚（公式Q&A 34998。キング・ポセイドンなど）
+      case 'draw0': return { desc: /まで/.test(text) ? `カードを${N}枚まで引く` : tg.upTo && N > 1 ? `カードを${N}枚引く（引かないか${N}枚）` : `カードを${N}枚引く`, run: async () => { let n = N; if (/まで/.test(text)) { const d = await drawEach(N); return d === null ? false : d ? true : 'none'; } send({ t: 'draw', n }); return true; } };
       case 'deckToMana': {
         const tapped = /マナゾーンにタップして/.test(text);
         // 「自分のマナゾーンにあるカードと同じ枚数」（クリスタル・フュージョン）は、処理する時のマナの枚数

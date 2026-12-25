@@ -427,6 +427,10 @@
     // 闘匠メサイヤ：このクリーチャーがブレイクしたシールドの「S・トリガー」は使えない
     const atk = s.pending && find(s, s.pending.k);
     if (atk && has(s.infoOf(atk.card.id), /^誰も、このクリーチャーがブレイクしたシールドの「S・トリガー」を使うことはできない/)) return `「${s.nameOf(atk.card.id)}」がブレイクしたシールドのS・トリガーは使えません`;
+    // 唱える・召喚することを禁じる効果は、S・トリガーで使う時も効く（聖霊王アルカディアス：光ではない呪文を唱えられない）
+    const as = info.type === '呪文' ? 'cast' : rules.isCreature(info) ? 'summon' : null;
+    const pl = as && user && playLock(s, info, user, as);
+    if (pl) return pl;
     return null;
   }
   /** 召喚・呪文・TT能力・山札を見ることの禁止。as：'summon'|'cast'|'tt'|'look'。禁止されていれば理由の文 */
@@ -2346,6 +2350,7 @@
         const evoT = a.use && rules.isCreature(s.infoOf(c.id)) && s.infoOf(c.id).type.includes('進化') ? find(s, a.onto) : null;
         if (a.use && rules.isCreature(s.infoOf(c.id)) && s.infoOf(c.id).type.includes('進化')
           && !(evoT && evoT.zone === 'battle' && !evoT.parent && evoT.p === a.by && evoOk(s, c.id, evoT.card, a.by))) return warn('進化元のクリーチャーを選んでください');
+        if (a.use && sTriggerLocked(s, s.infoOf(c.id), a.by)) return warn(sTriggerLocked(s, s.infoOf(c.id), a.by));
         pd.broken = pd.broken.filter((k) => k !== c.k);
         if (a.use) {
           const info = s.infoOf(c.id);
