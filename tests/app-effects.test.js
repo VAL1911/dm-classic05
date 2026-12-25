@@ -361,3 +361,20 @@ test('DM10-13 #2：効果で出す時、進化元のない進化クリーチャ�
   assert.match(picks[1][0], /重ねる進化元/);
   assert.deepStrictEqual(moves, [['czs', 'battle', { onto: 'cb2' }]]);
 });
+
+test('DM10-13 #3：pickCreatures は相手の選べないクリーチャーを出さず、すべてタップでも不屈のウレックスはタップしない', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.battle = [mk('青銅の鎧', 'my'), mk('不屈のウレックス', 'mu')];
+  st.players.v.battle = [mk('聖皇エール・ソニアス', 'so'), mk('不屈のウレックス', 'ur'), mk('青銅の鎧', 'br')];
+  let cands;
+  A.set('askPick', async (t, cs) => { cands = cs.map((c) => c.k); return []; });
+  await A.get('pickCreatures')('x', () => true, 0, 1);
+  assert.deepStrictEqual(cands.sort(), ['cbr', 'cmu', 'cmy', 'cur'], '選べないソニアスは出ない');
+  await A.get('pickCreatures')('x', () => true, 0, 1, true);
+  assert.deepStrictEqual(cands.sort(), ['cbr', 'cmu', 'cmy'], 'タップする効果ではウレックスも出ない');
+  const taps = [];
+  A.set('send', (a) => { if (a.t === 'tap') taps.push(a.k); }); A.set('sleep', async () => {});
+  await A.get('tapAllWhere')(() => true);
+  assert.deepStrictEqual(taps.sort(), ['cbr', 'cmu', 'cmy', 'cso'], '相手のウレックスだけタップしない（ソニアスは選ぶ効果ではないのでタップ）');
+});

@@ -2197,3 +2197,15 @@ test('DM10-13 #2：効果で進化クリーチャーを出す時は進化元に�
   assert.strictEqual(s.players.u.battle.length, 2);
   assert.ok(!(s.summonThisTurn || {}).u, '効果で出したので召喚ではない');
 });
+
+test('DM10-13 #3：バトル・コロシアムのその他のクリーチャーをすべてタップは、相手の不屈のウレックスをタップしない', () => {
+  const { s, get } = board(['青銅の鎧', '不屈のウレックス'], ['不屈のウレックス', 'アクア・ガード', '聖皇エール・ソニアス']);
+  Object.assign(s, { log: [], asks: [{ id: 'q1', by: 'u', to: 'v', kind: 'keepOne', n: 1, f: {}, selfK: get('u', '青銅の鎧').k, done: false }], offers: [], events: {}, seed: 1, game: 1 });
+  for (const u of ['u', 'v']) s.players[u].deck.push({ k: 'd' + u, id: byName('青銅の鎧').id, tapped: false, under: [], gears: [] });
+  assert.ok(B.apply(s, { id: 'a1', t: 'answerAsk', by: 'v', sid: 'q1', pick: get('v', 'アクア・ガード').k }));
+  const t = (u, n) => get(u, n).tapped;
+  assert.strictEqual(t('v', '不屈のウレックス'), false, '相手（唱えた人から見て）のウレックスはタップしない');
+  assert.strictEqual(t('u', '不屈のウレックス'), true, '自分のウレックスはタップする');
+  assert.strictEqual(t('v', '聖皇エール・ソニアス'), true);
+  assert.strictEqual(t('u', '青銅の鎧'), false); assert.strictEqual(t('v', 'アクア・ガード'), false);
+});

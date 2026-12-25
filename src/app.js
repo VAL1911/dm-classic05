@@ -2781,6 +2781,7 @@
         if (z === 'battle' && !tg.gear && x.type === 'クロスギア') continue;
         if (z !== 'battle' && tg.gearOnly && x.type !== 'クロスギア') continue; // 「クロスギアを1枚、自分の墓地から」など
         if (tg.other && c.k === srcK) continue;
+        if (z === 'battle' && tg.all && tg.forTap && u !== me && noTapByOpp(c)) continue; // 「すべてタップ」でも不屈のウレックスはタップしない（選ぶ効果ではないので、選べないクリーチャーはタップする）
         if (z === 'battle' && !tg.all && R.untargetable(s, c, me, tg.forTap)) continue; // 相手の効果で選べない（ペトローバ・エール・ソニアス・ウレックスなど）。「すべて」は選ぶ効果ではないので除かない
         if (tg.maxPower && R.power(s, c) > +tg.maxPower) continue;
         if (tg.minPower && R.power(s, c) < +tg.minPower) continue;
@@ -3406,7 +3407,7 @@
       const n = 1 + extra, note = `（1つ＋墓地の《${nm}》${extra}枚分。${n}つまで）`;
       if (nm === 'クローン・バイス') { const h0 = s.players[opp].hand.length; if (!h0) { toast('相手の手札がありません'); return; } const m = Math.min(n, h0); const d = m > 1 ? await askOption(`相手の手札を何枚捨てさせますか？${note}`, Array.from({ length: m }, (_, i) => [`${i + 1}枚`, i + 1])) : 1; if (!d) return false; send({ t: 'randomDiscard', target: opp, n: d }); return; }
       const oppOnly = nm !== 'クローン・スパイラル', p3 = nm === 'クローン・クラッシュ';
-      const ks = await pickCreatures(`${{ 'クローン・ライトニング': 'タップする', 'クローン・スパイラル': '手札に戻す', 'クローン・クラッシュ': '破壊する' }[nm]}クリーチャーを選んでください${note}`, (c, u) => (!oppOnly || u !== me) && (u === me || !R.untargetable(s, c, me)) && (!p3 || R.power(s, c) <= 3000), 1, n);
+      const ks = await pickCreatures(`${{ 'クローン・ライトニング': 'タップする', 'クローン・スパイラル': '手札に戻す', 'クローン・クラッシュ': '破壊する' }[nm]}クリーチャーを選んでください${note}`, (c, u) => (!oppOnly || u !== me) && (!p3 || R.power(s, c) <= 3000), 1, n, nm === 'クローン・ライトニング');
       if (!ks) return false;
       for (const k of ks) { if (nm === 'クローン・ライトニング') send({ t: 'tap', k, v: true }); else if (nm === 'クローン・スパイラル') mv(k, 'hand'); else mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
     }],
@@ -3583,7 +3584,7 @@
       for (const k of ks) send({ t: 'discard', k }); }],
     // ---- 「それが〜であれば」 ----
     [/^バトルゾーンにある相手のクリーチャーを1体選び、タップする。それがドラゴンであれば、自分の山札の上から1枚目を裏向きのまま自分のシールドに加える/, '相手のクリーチャーを1体タップ。ドラゴンなら山札の上から1枚をシールドへ', async () => {
-      const ks = await pickCreatures('タップする相手のクリーチャーを選んでください', (c, u) => u !== bt.net.uid, 1, 1);
+      const ks = await pickCreatures('タップする相手のクリーチャーを選んでください', (c, u) => u !== bt.net.uid, 1, 1, true);
       if (!ks) return false; if (!ks.length) return;
       const f = DMBattle.find(bt.state, ks[0]); send({ t: 'tap', k: ks[0], v: true });
       if (isDragon(f.card)) { await sleep(60); send({ t: 'deckTop', to: 'shield', n: 1 }); } }],
@@ -4144,8 +4145,9 @@
   }
   const isDragon = (c) => R.races(bt.state, c).some((r) => r.includes('ドラゴン'));
   /** バトルゾーンのクリーチャーから選ぶ（pred(c, 持ち主)）。候補がなければ []、やめたら null */
-  async function pickCreatures(msg, pred, min, max) {
-    const s = bt.state, cs = s.order.flatMap((u) => s.players[u].battle.filter((c) => R.isCreature(card(c.id)) && pred(c, u)).map((c) => ({ k: c.k, id: c.id, uid: u, zone: 'battle', label: u === bt.net.uid ? '自分' : '相手' })));
+  /** バトルゾーンのクリーチャーを選ぶ。相手の「選べない」クリーチャー（聖皇エール・ソニアスなど）は出さない。forTap：タップする効果（不屈のウレックスも出さない） */
+  async function pickCreatures(msg, pred, min, max, forTap) {
+    const s = bt.state, cs = s.order.flatMap((u) => s.players[u].battle.filter((c) => R.isCreature(card(c.id)) && pred(c, u) && !R.untargetable(s, c, bt.net.uid, !!forTap)).map((c) => ({ k: c.k, id: c.id, uid: u, zone: 'battle', label: u === bt.net.uid ? '自分' : '相手' })));
     if (!cs.length) { toast('対象になるクリーチャーがいません'); return []; }
     return askPick(msg, cs, Math.min(min, cs.length), Math.min(max, cs.length));
   }
@@ -4158,8 +4160,11 @@
   const allCreatures = () => bt.state.order.flatMap((u) => bt.state.players[u].battle.filter((c) => R.isCreature(card(c.id))));
   /** 同じ名前のものが2つ以上あるカード */
   const sameName = (list) => { const n = {}; for (const c of list) n[card(c.id).name] = (n[card(c.id).name] || 0) + 1; return list.filter((c) => n[card(c.id).name] >= 2); };
+  /** 不屈のウレックス：相手はこのクリーチャーをタップできない */
+  const noTapByOpp = (c) => (card(c.id).text || []).some((t) => /^相手はこのクリーチャーをタップできない/.test(t));
   async function tapAllWhere(pred) {
-    for (const c of allCreatures()) if (!c.tapped && pred(c)) { send({ t: 'tap', k: c.k, v: true }); await sleep(40); }
+    const me = bt.net.uid;
+    for (const c of allCreatures()) if (!c.tapped && pred(c) && !(DMBattle.find(bt.state, c.k).p !== me && noTapByOpp(c))) { send({ t: 'tap', k: c.k, v: true }); await sleep(40); }
   }
 
   /**

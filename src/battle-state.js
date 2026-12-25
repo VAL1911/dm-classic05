@@ -1868,7 +1868,8 @@
         // keepOne：2人が1体ずつ選び、その他のクリーチャーをすべてタップ（バトル・コロシアム）
         if (x.kind === 'keepOne') {
           const keep = [x.selfK, a.pick].filter(Boolean);
-          for (const u of s.order) for (const b of s.players[u].battle) if (!keep.includes(b.k) && !(s.infoOf(b.id) || { type: '' }).type.includes('クロスギア')) b.tapped = true;
+          // 不屈のウレックス（相手はこのクリーチャーをタップできない）：唱えた人（x.by）の相手のものはタップしない
+          for (const u of s.order) for (const b of s.players[u].battle) if (!keep.includes(b.k) && !(s.infoOf(b.id) || { type: '' }).type.includes('クロスギア') && !(u !== x.by && has(s.infoOf(b.id), /^相手はこのクリーチャーをタップできない/))) b.tapped = true; // 「選ぶ」効果ではないので、選べないクリーチャー（エール・ソニアス）はタップする
           x.done = true; log(`「${x.src ? name(x.src) : '効果'}」：選んだクリーチャー以外をすべてタップ`); return true;
         }
         // keepShields：相手が残すシールドを選び、残りを手札に加える（S・トリガーは使える。憎悪と怒りの獄門）
