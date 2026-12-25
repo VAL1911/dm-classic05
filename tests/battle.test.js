@@ -2322,3 +2322,18 @@ test('DM10-13 #8：妖舞皇女ユリアで手札に加えたシールドの S�
     assert.strictEqual(s.pending, null);
   } else assert.strictEqual(s.pending, null);
 });
+
+test('DM10-13 #9：崩壊と灼熱の牙を2回唱えても選択の id が重ならない・各プレイヤーが引いた分の記録（アステリア）', () => {
+  const { s, get } = board([], ['青銅の鎧']);
+  Object.assign(s, { log: [], asks: [], offers: [], events: {}, seed: 1, game: 1 });
+  for (const u of ['u', 'v']) s.players[u].deck.push(...[1, 2, 3, 4].map((i) => ({ k: 'd' + u + i, id: byName('アクア・ガード').id, tapped: false, under: [], gears: [] })));
+  B.apply(s, { id: 'p1', t: 'playerFx', by: 'u', kind: 'collapse', target: 'v', until: 5 });
+  B.apply(s, { id: 'p2', t: 'playerFx', by: 'u', kind: 'collapse', target: 'v', until: 5 });
+  B.apply(s, { id: 'm1', t: 'move', by: 'u', k: get('v', '青銅の鎧').k, to: 'grave', as: 'destroy' });
+  const ids = s.asks.map((x) => x.id);
+  assert.strictEqual(ids.length, 4); assert.strictEqual(new Set(ids).size, 4);
+  assert.ok(B.apply(s, { id: 'p3', t: 'playerFx', by: 'u', kind: 'attackDraw', target: 'u', until: 5 }), 'インスペクト・シードの効果を受け付ける');
+  s.asks.push({ id: 'q9', by: 'u', to: 'v', kind: 'drawEach', n: 2, selfN: 1, f: {}, done: false });
+  B.apply(s, { id: 'a9', t: 'answerAsk', by: 'v', sid: 'q9' });
+  assert.deepStrictEqual((s.events.a9 || []).filter((e) => e.t === 'drew').map((e) => [e.uid, e.n]), [['u', 1], ['v', 2]]);
+});

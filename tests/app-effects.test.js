@@ -482,3 +482,31 @@ test('DM10-13 #8：対象・条件の読み違い（天動の化身・ハリケ�
   await sp('妖舞皇女ユリア', /シールド/);
   assert.deepStrictEqual(picks, [1]); assert.strictEqual(sent.at(-1).t, 'shieldToHand'); assert.strictEqual(sent.at(-1).k, 'cs2');
 });
+
+test('DM10-13 #9：緊急再誕・インスペクト・シード・ギガブランド', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i, o = {}) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [], ...o });
+  const moves = [], sent = [];
+  A.set('sleep', async () => {}); A.set('send', (a) => sent.push(a));
+  // 緊急再誕：破壊したら、マナの枚数以下のコストのクリーチャーを手札から出す
+  st.players.u.battle = [mk('青銅の鎧', 'b1')]; st.players.u.mana = [mk('青銅の鎧', 'm1'), mk('青銅の鎧', 'm2')];
+  st.players.u.hand = [mk('アクア・ガード', 'h1'), mk('ボルシャック・ドラゴン', 'h2')];
+  A.set('mv', (k, to, x) => { moves.push([k, to, x]); if (to === 'grave') { const pl = st.players.u; pl.grave.push(...pl.battle.splice(pl.battle.findIndex((y) => y.k === k), 1)); } });
+  const picks = [];
+  A.set('askPick', async (t, cs) => { picks.push(cs.map((c) => c.k)); return [cs[0].k]; });
+  const t = A.byName('緊急再誕').text.find((x) => /手札から出す/.test(x));
+  await A.get('specialPlan')(t, { k: 'cks' }).run();
+  assert.deepStrictEqual(picks[1], ['ch1'], 'コスト2以下だけ');
+  assert.deepStrictEqual(moves.at(-1), ['ch1', 'battle', {}]);
+  // インスペクト・シード：使った時は引かず、このターンの攻撃の時に聞く（行全体には使うかを聞かない）
+  const ins = A.byName('インスペクト・シード').text.find((x) => /^SS/.test(x));
+  assert.ok(A.get('PARTIAL_MAY').test(ins));
+  await A.get('specialPlan')(ins, { k: 'cis' }).run();
+  assert.strictEqual(sent.at(-1).t, 'playerFx'); assert.strictEqual(sent.at(-1).kind, 'attackDraw');
+  // ギガブランド：自分のターンでも、相手が2枚以上引いていれば
+  st.players.u.battle = [mk('ギガブランド', 'gb')]; st.active = 'u'; st.drawCount = { v: 2 };
+  const gl = A.byName('ギガブランド').text.find((x) => /2枚以上/.test(x));
+  const sp = A.get('endSpec')(gl, st.players.u.battle[0], st.players.u.battle[0], 'u');
+  assert.ok(sp, '自分のターンでも働く');
+  await sp.run(); assert.deepStrictEqual(sent.at(-1), { t: 'discardAll', target: 'v' });
+});

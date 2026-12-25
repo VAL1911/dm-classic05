@@ -1980,7 +1980,7 @@
       if (b.k === k && /^このクリーチャーまたは/.test(t)) return true;
       if (b.k === k && f.zone !== 'battle') return false; // バトルゾーンを離れたカード自身は「このクリーチャーまたは〜」のときだけ
       if (/^他のクリーチャーが/.test(t)) return b.k !== k;
-      const m = t.match(/(?:^|^相手のターン中に)(自分|相手)の(他の)?([^、。]+?)が(?:攻撃する|ブロックした|破壊された|相手プレイヤーを攻撃してブロックされなかった)時/);
+      const m = t.match(/(?:^相手のターン中に|^)(自分|相手)の(他の)?([^、。]+?)が(?:攻撃する|ブロックした|破壊された|相手プレイヤーを攻撃してブロックされなかった)時/); // 「相手のターン中に」を先に外す（命運の伝道師ラミエル）
       if (!m) return false;
       if ((m[1] === '自分') !== (owner === u)) return false;
       if (m[2] && b.k === k) return false;
@@ -2104,7 +2104,7 @@
       for (const b of bt.state.players[bt.net.uid].battle) { const t = card(b.id).text.find((x) => /^このクリーチャーがバトルゾーンにあり、自分の他の闇のクリーチャーがバトルゾーンから墓地に置かれたとき、その闇のクリーチャーを自分の手札に戻してよい/.test(x)); if (t && b.k !== ev.k) queueSpecial(b.id, b.k, t, { left: ev.k }); }
     }
     // 神秘と創造の石碑：このターン、自分のクリーチャーを召喚した時、山札から同じ名前のクリーチャーを1体出してもよい
-    if (((a.t === 'move' && a.as === 'summon') || a.t === 'evolve') && a.by === bt.net.uid && (bt.state.playerFx || []).some((x) => x.uid === a.by && x.until >= bt.state.turn && x.kind === 'sekihi')) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, SEKIHI_TEXT, {}); }
+    if (((a.t === 'move' && a.as === 'summon') || a.t === 'evolve') && a.by === bt.net.uid && (bt.state.playerFx || []).some((x) => x.uid === a.by && x.until >= bt.state.turn && x.kind === 'sekihi')) { const id = idOf(a.k); const n = R.playerFxOf(bt.state, a.by, 'sekihi').length; /* 2回唱えたら、召喚1回につき2回 */ if (id) for (let i = 0; i < n; i++) queueSpecial(id, a.k, SEKIHI_TEXT, {}); }
     if (a.t === 'attack' && !atkGone && a.by === bt.net.uid && lureFx(bt.state, a.by)) { const id = idOf(a.k); if (id) queueSpecial(id, a.k, MC_TEXT, {}); }
     // S・トリガーX：ジェネレートしたクロスギアを、自分のクリーチャーがいれば1体にクロスする（公式Q&Aではクリーチャーがいるならクロスは強制）
     if (a.t === 'trigger' && a.use && a.by === bt.net.uid) { const id = idOf(a.k); if (id && card(id).type === 'クロスギア' && card(id).text.some((t) => /^S・トリガーX/.test(t))) queueSpecial(id, a.k, 'S・トリガーX', {}); }
@@ -2117,6 +2117,7 @@
       // クロスしたクロスギアの「これをクロスしたクリーチャーが攻撃する時」
       const af = DMBattle.find(s, a.k);
       for (const g of (af && af.card.gears) || []) addHint(g.id, 'attack', a.by, g.k);
+      if (a.by === bt.net.uid) for (const fx of R.playerFxOf(s, a.by, 'attackDraw')) queueSpecial(fx.src || idOf(a.k), null, INSPECT_TEXT, {}); // インスペクト・シード
       // 攻撃する時の効果を待っている：案内（手動の行）が出たら「ブロックへ進む」を押してもらう。自動処理だけなら終わりしだい進む
       if (a.hold && a.by === bt.net.uid) bt.attackFx = { k: a.k, manual: (bt.hints || []).map((x) => x.id).join() !== hintsBefore };
       // 攻撃されたクリーチャーの「攻撃された時」
@@ -2177,7 +2178,14 @@
     // バトルゾーンを離れた時
     for (const ev of (s.events && s.events[a.id]) || []) {
       if (ev.t !== 'leave' || ev.uid !== bt.net.uid) continue;
-      for (const t of card(ev.id).text) if (/(?:バトルゾーンを)?離れた時/.test(t) && specialOf(t)) queueSpecial(ev.id, ev.k, t, { left: ev.k });
+      for (const t of card(ev.id).text) {
+        if (/(?:バトルゾーンを)?離れた時/.test(t) && specialOf(t)) queueSpecial(ev.id, ev.k, t, { left: ev.k });
+        // 「攻撃した時またはバトルゾーンを離れた時」（聖獣王ペガサス・英霊王スターマン）：行の分類は「攻撃した時」なので、離れた時もその行の効果を積む
+        else if (/攻撃した時またはバトルゾーンを離れた時/.test(t)) {
+          const l = DMEffects.classifyLine(t, card(ev.id));
+          bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId: ev.id, srcK: ev.k, timing: 'leave', line: { ...l, text: t, timing: 'leave' }, step: 0, asked: false }];
+        }
+      }
     }
     // 頼んだ選択の答え：相手が選んだら、こちらも動く（ウェーブ・クロウラー：このクリーチャーを手札に戻す）
     if (a.t === 'answerAsk') {
@@ -2189,6 +2197,7 @@
     if (cast) eventHints({ kind: 'spell', uid: a.by, civ: card(idOf(a.k)).civ });
     if (a.t === 'trigger' && a.use) eventHints({ kind: 'sTrigger', uid: a.by });
     if (a.t === 'draw') eventHints({ kind: 'draw', uid: a.by, n: a.n || 1, src: a.src });
+    for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'drew') eventHints({ kind: 'draw', uid: ev.uid, n: ev.n }); // 各プレイヤーが引く効果（drawEach）で引いた分も
     if (a.t === 'move' && a.as === 'generate') eventHints({ kind: 'generate', uid: a.by });
     for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'discard') eventHints({ kind: 'discard', uid: ev.uid, n: ev.n });
     // マリブ・ダンサー：このクリーチャーがブロックする時
@@ -2268,6 +2277,7 @@
   /** 「可能であればブロックさせる」相手のブロッカーを選ぶ能力（大勇者「猛虎の怒り」） */
   const LURE_LINE = /^このクリーチャーが攻撃するとき、相手の「ブロッカー」を持つクリーチャーを1体選んでもよい/;
   const MIRACLE_TEXT = 'ミラクル・サーチャーの効果：自分のクリーチャーがシールドをブレイクしたので、カードを2枚引いてもよい';
+  const INSPECT_TEXT = 'インスペクト・シードの効果：自分のクリーチャーが攻撃するので、カードを1枚引いてもよい';
   const MC_TEXT = 'マインド・キャプチャーの効果：相手のアンタップされている「ブロッカー」を持つクリーチャーを1体選んでもよい（そのクリーチャーだけがブロックできる）';
   /** マインド・キャプチャーの効果がこのターン自分にかかっているか */
   const SEKIHI_TEXT = '神秘と創造の石碑の効果：自分の山札から、召喚したクリーチャーと同じ名前のクリーチャーを1体出してもよい。その後、山札をシャッフルする';
@@ -2388,9 +2398,9 @@
       return act !== u && (s.attackersThisTurn || {})[act] ? untapSelf(c.k, '相手のクリーチャーが攻撃したので、このクリーチャーをアンタップ') : null;
     }
     if (/^相手プレイヤーは、カードを2枚以上引いたターンの終わりに/.test(t)) {
-      if (act === u) return null;
-      const n = (s.drawCount || {})[act] || 0;
-      return n >= 2 ? { desc: `このターンにカードを${n}枚引いたので、手札をすべて捨てる（相手の「${card(c.id).name}」）`, run: async () => { send({ t: 'discardAll', target: act }); } } : null;
+      // どちらのターンでも、相手がそのターンに2枚以上引いていれば（ギガブランドの持ち主のターンに引かせた時も）
+      const opp = s.order.find((x) => x !== u), n = (s.drawCount || {})[opp] || 0;
+      return n >= 2 ? { desc: `このターンにカードを${n}枚引いたので、相手は手札をすべて捨てる（「${card(c.id).name}」）`, run: async () => { send({ t: 'discardAll', target: opp }); } } : null;
     }
     m = t.match(/^(?:このクリーチャーがバトルゾーンにある間、)?(?:(.+?)、)?(自分の)?ターン(?:の終わりに|が終わる(?:とき|時))、?(.+)$/);
     if (!m) return null;
@@ -3164,6 +3174,17 @@
       for (const k of ks || []) mv(k, 'hand');
     }],
     // ---- DM-10〜13 の見直しで直した行 ----
+    // 緊急再誕：自分のクリーチャーを1体破壊してもよい。そうしたら、マナの枚数以下のコストのクリーチャーを1体、手札から出す（進化は進化元がある時だけ）
+    [/^自分のクリーチャーを1体破壊してもよい。そうしたら、自分のマナゾーンにあるカードの枚数以下のコストを持つクリーチャーを1体、手札から出す/, '自分のクリーチャーを1体破壊し、マナの枚数以下のコストのクリーチャーを手札から出す', async () => {
+      const me = bt.net.uid;
+      const ks = await pickCreatures('破壊する自分のクリーチャーを選んでください', (c, u) => u === me, 1, 1); if (!ks) return false; if (!ks.length) return;
+      mv(ks[0], 'grave', { as: 'destroy' }); await sleep(250);
+      if ((DMBattle.find(bt.state, ks[0]) || {}).zone === 'battle') { toast('破壊されなかったので、手札から出しません'); return; }
+      const n = bt.state.players[me].mana.length;
+      const cs = bt.state.players[me].hand.filter((x) => R.isCreature(card(x.id)) && card(x.id).cost <= n && canPutBattle(x.id)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+      if (!cs.length) { toast(`手札にコスト${n}以下の出せるクリーチャーがありません`); return; }
+      const pick = await askPick(`手札から出すクリーチャーを選んでください（コスト${n}以下）`, cs, 1, 1); if (!pick || !pick.length) return;
+      await putBattle(pick[0]); }],
     // 天動の化身：マナをすべて手札に戻し、同時に、手札をすべてマナにタップして置く（入れ替える）
     [/^このクリーチャーをバトルゾーンに出した時、自分のマナゾーンにあるカードをすべて自分の手札に戻し、同時に、自分の手札をすべて自分のマナゾーンにタップして置く/, 'マナと手札を入れ替える（手札はタップしてマナへ）', async () => {
       const me = bt.net.uid, pl = bt.state.players[me], mana = pl.mana.map((x) => x.k), hand = pl.hand.map((x) => x.k);
@@ -3764,6 +3785,11 @@
       send({ t: 'playerFx', kind: 'anyGraveToMana', target: bt.net.uid, until: bt.state.turn, ...srcOf(src), ...(src.k ? { srcK: src.k } : {}) }); }],
     [LURE_LINE, '相手のブロッカーを1体選んでもよい（そのクリーチャーだけがブロックでき、可能であればブロックする）', (src) => pickLure(src, false)],
     [/^このターン、自分のクリーチャーがシールドをブレイクするたびに、カードを2枚引いてもよい/, 'このターン、自分のクリーチャーがシールドをブレイクするたびに、2枚引くか選ぶ（唱えた時には引かない）', (src) => { send({ t: 'playerFx', kind: 'breakDraw', target: bt.net.uid, until: bt.state.turn, n: 2, ...srcOf(src) }); }],
+    // インスペクト・シード（SS）：このターン、自分のクリーチャーが攻撃する時、1枚引いてもよい（使った時は引かない）
+    [/^(?:SS\s*[−\-ー]\s*)?このターン、自分のクリーチャーが攻撃する時、カードを1枚引いてもよい/, 'このターン、自分のクリーチャーが攻撃する時、1枚引いてもよい', async (src) => {
+      send({ t: 'playerFx', kind: 'attackDraw', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
+    [new RegExp('^' + INSPECT_TEXT + '$'), '攻撃するので、カードを1枚引いてもよい（インスペクト・シード）', async () => {
+      if (await askConfirm('インスペクト・シードの効果：クリーチャーが攻撃します。カードを1枚引きますか？', '1枚引く', '引かない')) send({ t: 'draw', n: 1 }); }],
     [new RegExp('^' + MIRACLE_TEXT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'), 'シールドをブレイクしたので、カードを2枚引いてもよい（ミラクル・サーチャー）', async () => {
       const yes = await askConfirm('ミラクル・サーチャーの効果：シールドをブレイクしました。カードを2枚引きますか？（引かないか2枚）', '2枚引く', '引かない');
       if (yes) send({ t: 'draw', n: 2 }); }],
@@ -4689,7 +4715,7 @@
   /** 「〜てもよい」が山札から探す部分（選ぶ枚数）だけにかかる行：行全体には「使う／使わない」を聞かず、山札は必ず見てシャッフルする */
   const optionalInsideSearch = (l) => (l.effects[0] || {}).type === 'search' && !!(searchSpec(l.text) || {}).may;
   /** 「〜てもよい」が行の後半だけにかかる行（前半は強制）：行全体には「使う／使わない」を聞かない（雷撃と火炎の城塞） */
-  const PARTIAL_MAY = /^相手のパワー3000以下のクリーチャーを1体破壊する。その後、相手のクリーチャーを1体選び、タップしてもよい/;
+  const PARTIAL_MAY = /^相手のパワー3000以下のクリーチャーを1体破壊する。その後、相手のクリーチャーを1体選び、タップしてもよい|^(?:SS\s*[−\-ー]\s*)?このターン、自分のクリーチャーが攻撃する時、カードを1枚引いてもよい/; // インスペクト・シード：引くかは攻撃の時に聞く
   async function runStep(item, skip) {
     if (bt.effBusy) return;
     bt.effBusy = true;
