@@ -4132,6 +4132,18 @@
     for (const c of allCreatures()) if (!c.tapped && pred(c)) { send({ t: 'tap', k: c.k, v: true }); await sleep(40); }
   }
 
+  /**
+   * 選ぶ画面の見出し（pickAnd の label から）。「破壊」「タップ」は「〜する」、動詞で終わるものはそのまま、
+   * 「手札を捨てる」は「捨てる手札を」、「マナゾーンに置く（手札から）」は「手札からマナゾーンに置く」にする
+   */
+  function pickTitle(label, zones, tg = {}) {
+    const fm = label.match(/^(.+?)（(.+?)から）$/);
+    let v = fm ? `${fm[2]}から${fm[1]}` : label, what = zones.length === 1 && zones[0] === 'battle' && !tg.gear ? 'クリーチャー' : 'カード';
+    const om = v.match(/^(手札|シールド)を(.+)$/);
+    if (om) { v = om[2]; what = om[1]; }
+    if (!/[うくすつぬぶむるぐ]$/.test(v)) v += 'する';
+    return `${v}${what}を選んでください`;
+  }
   /** 「〜てもよい。そうした場合、〜」のコストになる効果。手札を捨てる・マナを墓地へ・自分のクリーチャーを墓地へ */
   const COST_TYPES = ['selfDiscard', 'manaToGrave', 'toGrave'];
   /** コストの行は、コスト（「そうした」より前）の効果を最初の手順にする */
@@ -4275,7 +4287,7 @@
       run: async () => {
         const cs = candidates(tg, zones, src.k);
         if (!cs.length) { toast('対象になるカードがないので、この効果は何もしません'); return 'none'; }
-        const ks = tg.all || (!upTo && cs.length <= NP) ? cs.map((c) => c.k) : await askPick(`${label}するカードを選んでください（${anyNum ? '好きな枚数' : upTo ? `${NP}枚まで` : `${NP}枚`}）`, cs, upTo ? 0 : Math.min(NP, cs.length), Math.min(NP, cs.length));
+        const ks = tg.all || (!upTo && cs.length <= NP) ? cs.map((c) => c.k) : await askPick(`${pickTitle(label, zones, tg)}（${anyNum ? '好きな枚数' : upTo ? `${NP}枚まで` : `${NP}枚`}）`, cs, upTo ? 0 : Math.min(NP, cs.length), Math.min(NP, cs.length));
         if (!ks) return false;
         for (const k of ks) await act(k);
         return ks.length ? true : 'none';
