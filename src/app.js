@@ -2139,11 +2139,14 @@
         for (const g of (uf && uf.card.gears) || []) addHint(g.id, 'unblocked', ev.by, g.k);
       }
     }
-    if (a.t === 'block' && bt.lastAttack) bt.lastAttack.blocker = a.k || null;
-    if (a.t === 'block' && bt.lastAttack) {
+    // 指定したブロッカーの自動ブロック（大勇者「猛虎の怒り」・マインド・キャプチャー）も普通のブロックと同じく誘発する（盤面の出来事 block の lured）
+    const lured = ((s.events && s.events[a.id]) || []).find((ev) => ev.t === 'block' && ev.lured);
+    const blk = a.t === 'block' ? a : lured ? { k: lured.k, by: lured.by } : null;
+    if (blk && bt.lastAttack) bt.lastAttack.blocker = blk.k || null;
+    if (blk && bt.lastAttack) {
       // クロスしたクロスギアの「これをクロスしたクリーチャーがブロックされた／されなかった時」も出す（ネオ・スレッジハンマー）
       const gearHints = (k, timing, by) => { const f = DMBattle.find(s, k); for (const g of (f && f.card.gears) || []) addHint(g.id, timing, by, g.k); };
-      if (a.k) { if (!morphed(a.k)) { addHint(idOf(a.k), 'block', a.by, a.k); raceHints('raceBlock', a.k, a.by); } if (!morphed(bt.lastAttack.k)) addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); gearHints(bt.lastAttack.k, 'blocked', bt.lastAttack.by); }
+      if (blk.k) { if (!morphed(blk.k)) { addHint(idOf(blk.k), 'block', blk.by, blk.k); raceHints('raceBlock', blk.k, blk.by); } if (!morphed(bt.lastAttack.k)) addHint(idOf(bt.lastAttack.k), 'blocked', bt.lastAttack.by, bt.lastAttack.k); gearHints(bt.lastAttack.k, 'blocked', bt.lastAttack.by); }
       // 相手プレイヤーへの攻撃は、盤面側の出来事（unblocked）で出す
       else if (!morphed(bt.lastAttack.k) && bt.lastAttack.target !== 'player') { addHint(idOf(bt.lastAttack.k), 'unblocked', bt.lastAttack.by, bt.lastAttack.k); gearHints(bt.lastAttack.k, 'unblocked', bt.lastAttack.by); }
     }
@@ -3821,6 +3824,11 @@
       const ks = cs.length <= 2 ? cs.map((c) => c.k) : await askPick('手札に戻すマナゾーンのクリーチャーを2体選んでください', cs, 2, 2); if (!ks) return false;
       for (const k of ks) { mv(k, 'hand'); await sleep(50); } }],
     [/^このクリーチャーが攻撃した時またはバトルゾーンを離れた時、自分の山札の上から1枚目を裏向きのまま、新しいシールドとして自分のシールドゾーンに加える/, '山札の上から1枚をシールドへ', () => { send({ t: 'deckTop', to: 'shield', n: 1 }); }],
+    // エンペラー・マロル：ブロックされた時、バトルは行われない（battleKills）。戻すのはブロックしたクリーチャーだけ
+    [/^このクリーチャーがブロックされたとき、バトルは行われない。ブロックしたクリーチャーを持ち主の手札に戻す/, 'ブロックしたクリーチャーを持ち主の手札に戻す（バトルは行われない）', () => {
+      const pd = bt.state.pending, f = pd && pd.blocker && DMBattle.find(bt.state, pd.blocker);
+      if (!f || f.zone !== 'battle') { toast('ブロックしたクリーチャーがバトルゾーンにいません'); return; }
+      mv(pd.blocker, 'hand'); }],
     // ダイヤモンド・カッター：ルールを変える効果なので、唱えた後に出たクリーチャーにも効く（dmwiki）。クリーチャーごとの一時効果ではなくプレイヤーにかける
     [/^このターン、相手プレイヤーを攻撃することができない効果をすべて無視する/, 'このターン、自分のクリーチャーは相手プレイヤーを攻撃できない効果（召喚酔いも）をすべて無視する', (src) => { send({ t: 'playerFx', kind: 'anyPlayer', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
     [/^このクリーチャーが攻撃する時、そのターン中、誰も[「｢]S・トリガー[」｣]を使えない/, 'このターン、誰もS・トリガーを使えない', (src) => { send({ t: 'playerFx', kind: 'noSTrigger', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],

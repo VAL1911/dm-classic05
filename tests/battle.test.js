@@ -2079,3 +2079,30 @@ test('DM06-09 #2：ガザリアス・ドラゴン（シールド0で+4000とW・
   ({ s, get } = board(['大勇者「大地の猛攻」', '白銀の牙'], []));
   assert.strictEqual(B.rules.power(s, get('u', '白銀の牙')), B.rules.basePower(s, get('u', '白銀の牙')), 'タップされていない大地の猛攻は効かない');
 });
+
+test('DM06-09 #3：指定したブロッカーの自動ブロックも普通のブロック（block の出来事・ブロックされた時のブレイク）', () => {
+  const r = stRoom(['大勇者「猛虎の怒り」', 'アクア・ガード', '青銅の鎧', 'ボルシャック・ドラゴン', '汽車男', 'ホーリー・スパーク', 'フェアリー・ライフ', '解体人形ジェニー', 'デーモン・ハンド', 'アクア・ソルジャー']);
+  const at = r.put(r.P, 'ボルシャック・ドラゴン'); r.add(r.P, 'end');
+  const ag = r.put(r.O, 'アクア・ガード'); r.add(r.O, 'end');
+  let s = r.add(r.P, 'attack', { k: at, target: 'player', breaks: [r.S().players[r.O].shield[0].k] });
+  assert.strictEqual(s.pending.stage, 'block');
+  s = r.add(r.P, 'setLure', { lure: ag });
+  assert.strictEqual(s.pending.blocker, ag, 'アクア・ガードがブロックした');
+  assert.ok(r.card(ag).tapped);
+  const lastId = r.S().events && Object.keys(r.S().events).pop();
+  assert.ok((s.events[lastId] || []).some((ev) => ev.t === 'block' && ev.k === ag && ev.lured), '画面が誘発を拾う block の出来事');
+});
+
+test('DM06-09 #4：鳥神兵クウザはクリーチャーを攻撃中だけブロックされない・肉弾兵ウルティモはTRでタップされていないクリーチャーを攻撃できる', () => {
+  let { s, get } = board(['鳥神兵クウザ'], ['青銅の鎧']);
+  const kz = get('u', '鳥神兵クウザ');
+  assert.strictEqual(B.rules.unblockable(s, kz, get('v', '青銅の鎧')), true, 'クリーチャーを攻撃中はブロックされない');
+  assert.strictEqual(B.rules.unblockable(s, kz, 'player'), 0, '相手プレイヤーへの攻撃はブロックされる');
+  ({ s, get } = board(['肉弾兵ウルティモ'], ['青銅の鎧']));
+  const ul = get('u', '肉弾兵ウルティモ');
+  s.attackersThisTurn = { u: 1 }; s.brokeThisTurn = { u: ['x'] };
+  assert.ok(B.rules.prefixActive(s, 'TR', ul), 'TRが有効');
+  assert.strictEqual(B.rules.canAttackUntapped(s, ul, get('v', '青銅の鎧')), true, 'TRが有効ならアンタップのクリーチャーを攻撃できる');
+  s.brokeThisTurn = {};
+  assert.strictEqual(B.rules.canAttackUntapped(s, ul, get('v', '青銅の鎧')), false, 'TRが無効なら攻撃できない');
+});

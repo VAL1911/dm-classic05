@@ -199,3 +199,16 @@ test('効果レビュー段階7：1枚のカードの中の効果は同じまと
   A.get('enqueueEffects')(A.byName('ハイドロ・ハリケーン').id, 'spell', 'u', null);
   assert.notStrictEqual(A.bt.effQueue[2].batch, q[0].batch, '別のカードは別のまとまり');
 });
+
+test('DM06-09 #3：エンペラー・マロルはブロックしたクリーチャーだけを手札に戻す', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.battle = [mk('エンペラー・マロル', 'em')]; st.players.v.battle = [mk('アクア・ガード', 'ag'), mk('青銅の鎧', 'br')];
+  st.pending = { k: 'cem', by: 'u', def: 'v', target: 'player', blocker: 'cag', stage: 'resolve' };
+  const moves = [];
+  A.set('mv', (k, to) => moves.push([k, to]));
+  A.set('askPick', async () => { throw new Error('選ぶ画面は出さない'); });
+  const t = A.byName('エンペラー・マロル').text.find((x) => /ブロックされたとき/.test(x));
+  await A.get('specialPlan')(t, { k: 'cem' }).run();
+  assert.deepStrictEqual(moves, [['cag', 'hand']]);
+});

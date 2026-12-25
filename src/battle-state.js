@@ -401,7 +401,8 @@
       const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
       if (!prefixActive(s, pfx, uid, attacker)) continue;
       let m;
-      if (/(?:タップされていない|タップされてない|アンタップしている)クリーチャーを攻撃(?:できる|することができる)/.test(body)) {
+      // 「攻撃でき、「パワーアタッカー+4000」を得る」（肉弾兵ウルティモ）の「攻撃でき、」も読む
+      if (/(?:タップされていない|タップされてない|アンタップしている)クリーチャーを攻撃(?:できる|することができる|でき、|することができ、)/.test(body)) {
         const cond = body.match(/^(.+?)、このクリーチャーの/);
         if (cond && TEMPORARY.test(cond[1])) continue;
         if (cond && condOK(s, cond[1], uid, attacker) === false) continue;
@@ -850,8 +851,9 @@
         // 条件つき：「〇〇なら、このクリーチャーはブロックされない」
         const cm = body.match(/^(.+?(?:なら|あれば|ならば|時))、このクリーチャー(?:のパワーは|は)/);
         if (cm && !/^このクリーチャー|^クリーチャーを攻撃中|^攻撃中/.test(cm[1]) && condOK(s, cm[1], uid, c) !== true) continue;
+        // 鳥神兵クウザ：「クリーチャーを攻撃中、」はクリーチャーを攻撃している時だけ（先に見る。下の一般の「ブロックされない」に当てない）
+        if (/^(?:クリーチャーを攻撃中、このクリーチャーはブロックされない|このクリーチャーは、クリーチャーを攻撃するときブロックされない)/.test(body)) { if (vsCreature) return true; continue; }
         if (/(?:このクリーチャーは、?|され、)ブロックされ(?:ない|ず)/.test(body)) return true;
-        if (/^(?:クリーチャーを攻撃中、このクリーチャーはブロックされない|このクリーチャーは、クリーチャーを攻撃するときブロックされない)/.test(body) && vsCreature) return true;
         if ((m = body.match(/パワー([0-9]+)以下のクリーチャーに(?:攻撃または)?ブロックされない/))) n = Math.max(n, +m[1]);
       }
       // ステルス：相手のマナゾーンにその文明のカードがあればブロックされない（「闇ステルス」を得る、も）
@@ -1375,6 +1377,45 @@
    * シールドがなければダイレクトアタック。選んでいなければ攻撃した側が選ぶ段階（resolve）へ
    */
   /** 攻撃の宣言（と攻撃する時の効果）の後、ブロックの段階へ進める。ブロックできるクリーチャーがいなければ、そのまま進む */
+  /**
+   * ブロックする（block の操作と、大勇者「猛虎の怒り」・マインド・キャプチャーで指定したブロッカーの自動ブロックで同じ処理）。
+   * f はブロックするクリーチャー。lured なら指定ブロック（「ブロックした時」「ブロックされた時」も普通のブロックと同じく誘発する：画面は block の出来事で拾う）
+   */
+  function blockWith(s, pd, f, aid, a, lured) {
+    const c = f.card, pl = s.players[pd.def], cn = `「${s.nameOf(c.id)}」`;
+    c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
+    // ブロックされた時、相手のシールドを1枚ブレイクする（ガイアクロウ・ワスプ・カーボナイト・ビートル・爆転の化身・獣達の挽歌）
+    const bb = blockedBreak(s, pd);
+    // デジロン：手札の進化ではないブロッカーをタップして置き、このクリーチャーは手札へ。置いたクリーチャーがかわりにバトルする
+    if (a.swap && has(s.infoOf(c.id), /^このクリーチャーがブロックした時、進化クリーチャーではない、「ブロッカー」を持つクリーチャーを1体、自分の手札からバトルゾーンにタップして置いてもよい/)) {
+      const hc = pl.hand.find((x) => x.k === a.swap), hi = hc && s.infoOf(hc.id);
+      if (hc && hi && hi.type.includes('クリーチャー') && !hi.type.includes('進化') && rules.blocker(s, hc)) {
+        pl.hand.splice(pl.hand.indexOf(hc), 1);
+        const nx = fresh(hc); nx.tapped = true; nx.entered = s.turn; pl.battle.push(nx); recordEvent(s, aid, { t: 'enter', k: nx.k, uid: a.by });
+        f.list.splice(f.idx, 1); for (const g of c.gears) pl.battle.push(fresh(g)); pl.hand.push(fresh(c), ...c.under.map(fresh));
+        pd.blocker = nx.k;
+        s.log.push({ by: a.by, text: `「${cn}」の効果で、手札の「${s.nameOf(nx.id)}」をタップして置き、「${cn}」は手札へ（かわりに「${s.nameOf(nx.id)}」がバトルする）`, attack: true });
+      }
+    }
+    // 粛清者アイザク：ブロックする時に選んだ自分のクリーチャーを、バトルの後でアンタップする
+    if (a.untapAfter && has(s.infoOf(c.id), /^このクリーチャーがブロックする時、バトルゾーンにある自分のクリーチャーを1体選んでもよい。このクリーチャーのバトルの後、選んだクリーチャーをアンタップする/)) {
+      const u = find(s, a.untapAfter); if (u && u.zone === 'battle' && u.p === a.by && !u.parent) pd.untapAfter = u.card.k;
+    }
+    s.log.push({ at: a.at, by: a.by, text: lured ? `${pl.name} の${cn}は可能であればブロックするので、ブロックした` : `${pl.name} が${cn}でブロック`, attack: true });
+    akashicCheck(s, pd, aid);
+    if (bb && s.players[pd.def].shield.length) {
+      // ブレイクするシールドは攻撃した側が選ぶ（2枚以上あれば stage 'bbPick'。bbPick 操作で続きへ）
+      const sh = s.players[pd.def].shield;
+      if (sh.length > 1) {
+        s.pending = { ...pd, stage: 'bbPick', bbName: bb, bbPrev: pd.stage };
+        s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイクする。${s.players[pd.by].name} がシールドを選んでいます）`, attack: true });
+      } else {
+        s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイク）`, attack: true });
+        breakShields(s, { by: pd.by, def: pd.def, k: pd.k, target: 'player', stage: 'break', broken: [], extra: true, resume: pd }, [sh[0].k], aid);
+      }
+    }
+    recordEvent(s, aid, { t: 'block', k: c.k, by: pd.def, lured: !!lured });
+  }
   function toBlockStage(s, pd, aid) {
     const atk = find(s, pd.k), dp = s.players[pd.def];
     if (!atk || atk.zone !== 'battle') { pd.stage = 'resolve'; return; } // 効果で攻撃クリーチャーがいなくなった（パネルで終える）
@@ -1385,12 +1426,7 @@
     // 大勇者「猛虎の怒り」・マインド・キャプチャー：選んだブロッカーは可能であればブロックし、他のクリーチャーにはブロックされない
     if (pd.lure) {
       const lb = canBlock.find((b) => b.k === pd.lure);
-      if (lb) {
-        lb.tapped = true; pd.blocker = lb.k; pd.stage = 'resolve';
-        s.log.push({ by: pd.def, text: `${dp.name} の「${s.nameOf(lb.id)}」は可能であればブロックするので、ブロックした`, attack: true });
-        akashicCheck(s, pd, aid);
-        return;
-      }
+      if (lb) { blockWith(s, pd, find(s, lb.k), aid, { by: pd.def }, true); return; }
       canBlock = [];
     }
     pd.stage = canBlock.length ? 'block' : 'resolve';
@@ -2459,37 +2495,7 @@
         if (!pd || pd.stage !== 'block' || pd.def !== a.by) return false;
         if (a.k == null) { pd.stage = 'resolve'; log(`${p.name} はブロックしない`); akashicCheck(s, pd, a.id); if (pd.target === 'player') { pd.unblockedNoted = true; noteUnblocked(s, pd, a.id); } aquaStep(s, pd); return true; }
         if (f.p !== a.by || f.zone !== 'battle' || f.parent || c.tapped) return warn('そのクリーチャーではブロックできません');
-        c.tapped = true; pd.blocker = c.k; pd.stage = 'resolve';
-        // ブロックされた時、相手のシールドを1枚ブレイクする（ガイアクロウ・ワスプ・カーボナイト・ビートル・爆転の化身・獣達の挽歌）
-        const bb = blockedBreak(s, pd);
-        // デジロン：手札の進化ではないブロッカーをタップして置き、このクリーチャーは手札へ。置いたクリーチャーがかわりにバトルする
-        if (a.swap && has(s.infoOf(c.id), /^このクリーチャーがブロックした時、進化クリーチャーではない、「ブロッカー」を持つクリーチャーを1体、自分の手札からバトルゾーンにタップして置いてもよい/)) {
-          const hc = p.hand.find((x) => x.k === a.swap), hi = hc && s.infoOf(hc.id);
-          if (hc && hi && hi.type.includes('クリーチャー') && !hi.type.includes('進化') && rules.blocker(s, hc)) {
-            p.hand.splice(p.hand.indexOf(hc), 1);
-            const nx = fresh(hc); nx.tapped = true; nx.entered = s.turn; p.battle.push(nx); recordEvent(s, a.id, { t: 'enter', k: nx.k, uid: a.by });
-            f.list.splice(f.idx, 1); for (const g of c.gears) p.battle.push(fresh(g)); p.hand.push(fresh(c), ...c.under.map(fresh));
-            pd.blocker = nx.k;
-            s.log.push({ by: a.by, text: `「${cn}」の効果で、手札の「${name(nx.id)}」をタップして置き、「${cn}」は手札へ（かわりに「${name(nx.id)}」がバトルする）`, attack: true });
-          }
-        }
-        // 粛清者アイザク：ブロックする時に選んだ自分のクリーチャーを、バトルの後でアンタップする
-        if (a.untapAfter && has(s.infoOf(c.id), /^このクリーチャーがブロックする時、バトルゾーンにある自分のクリーチャーを1体選んでもよい。このクリーチャーのバトルの後、選んだクリーチャーをアンタップする/)) {
-          const u = find(s, a.untapAfter); if (u && u.zone === 'battle' && u.p === a.by && !u.parent) pd.untapAfter = u.card.k;
-        }
-        log(`${p.name} が${cn}でブロック`, { attack: true });
-        akashicCheck(s, pd, a.id);
-        if (bb && s.players[pd.def].shield.length) {
-          // ブレイクするシールドは攻撃した側が選ぶ（2枚以上あれば stage 'bbPick'。bbPick 操作で続きへ）
-          const sh = s.players[pd.def].shield;
-          if (sh.length > 1) {
-            s.pending = { ...pd, stage: 'bbPick', bbName: bb, bbPrev: pd.stage };
-            s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイクする。${s.players[pd.by].name} がシールドを選んでいます）`, attack: true });
-          } else {
-            s.log.push({ by: pd.by, text: `（「${bb}」の効果で、ブロックされたので相手のシールドを1枚ブレイク）`, attack: true });
-            breakShields(s, { by: pd.by, def: pd.def, k: pd.k, target: 'player', stage: 'break', broken: [], extra: true, resume: pd }, [sh[0].k], a.id);
-          }
-        }
+        blockWith(s, pd, f, a.id, a, false);
         return true;
       }
       case 'evolve': {
