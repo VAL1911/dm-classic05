@@ -926,7 +926,7 @@
       if (bt.pick && !DMBattle.find(bt.state, bt.pick.k)) bt.pick = null;
       if (ui.tab === 'battle') { closeMenu(); render(); try { if (mvRun(prevState, bt.state, snap, freshActs)) render(); } catch (e) { console.warn(e); } }
       if (bt.effQueue && bt.effQueue.length) setTimeout(runImmediate, 0);
-      setTimeout(maybeAttackGo, 0); setTimeout(maybeOffer, 0); setTimeout(maybeAutoResolve, 0);
+      setTimeout(maybeAttackGo, 0); setTimeout(maybeOffer, 0); setTimeout(maybeAutoResolve, 0); setTimeout(maybeDefDone, 300);
       setTimeout(answerAsks, 0);
       // 入室より前に始まっていたターンには出さない
       const lastTurnAct = [...bt.actions].reverse().find((x) => ['end', 'extraTurn', 'start'].includes(x.t));
@@ -1711,6 +1711,7 @@
   function maybeAutoResolve() {
     const s = bt.state, me = bt.net.uid, pd = s && s.pending;
     if (!pd || s.winner || pd.stage !== 'resolve' || pd.by !== me || manualOn() || bt.effBusy || $('#modal').classList.contains('on')) return;
+    if (pd.defHold) return; // 相手の「攻撃された時」の処理を待つ（エコロバルーン・ビートルなど）
     const atk = DMBattle.find(s, pd.k);
     if (!atk) return;
     const inBattle = (k) => { const f = k && DMBattle.find(s, k); return f && f.zone === 'battle' ? f : null; };
@@ -1729,6 +1730,14 @@
     if (!foe) { send({ t: 'resolve', direct: true }); return; }
     const bk = R.battleKills(s, atk.card, foe.card, R.power(s, atk.card, true, foe.card), R.power(s, foe.card, false, atk.card), !!pd.blocker);
     setTimeout(() => send({ t: 'resolve', destroy: [bk.killA ? atk.card.k : null, bk.killD ? foe.card.k : null].filter(Boolean) }), 250);
+  }
+  /** 守る側：「攻撃された時」の処理（effQueue）が終わったら、攻撃側に知らせる（defDone） */
+  function maybeDefDone() {
+    const s = bt.state, pd = s && s.pending;
+    if (!pd || !pd.defHold || pd.def !== bt.net.uid || bt.effBusy || (bt.effQueue || []).length || $('#modal').classList.contains('on')) return;
+    const key = `${s.turn}:${pd.k}:def`;
+    if (bt.defDoneSent === key) return;
+    bt.defDoneSent = key; send({ t: 'defDone' });
   }
   /** 自動で確定するバトルか（手動モードがオフで、攻撃した側がまだ確定していない） */
   const autoBattle = (s, pd) => !manualOn() && pd.stage === 'resolve' && (!!pd.blocker || pd.target !== 'player' || !s.players[pd.def].shield.length);
@@ -1776,6 +1785,7 @@
       if (pd.blocker && !blocker) body = me !== pd.by ? h('div.note', null, `${ap.name} が攻撃を終えています…`)
         : [h('div.note', null, 'ブロックしたクリーチャーは、もうバトルゾーンにいません（パワーが0以下で破壊など）。バトルは行われません。'),
           h('div.row', { style: 'gap:6px;margin-top:6px' }, h('button.btn.primary', { onclick: () => send({ t: 'resolve', destroy: [] }) }, '攻撃を終える'))];
+      else if (pd.defHold) body = h('div.note', null, me === pd.by ? `${s.players[pd.def].name} の「攻撃された時」の処理を待っています…` : '「攻撃された時」の効果を処理してください（終わるとバトルに進みます）');
       else if (me !== pd.by) body = h('div.note', null, `${ap.name} が${foe ? 'バトル' : 'ブレイク'}を処理しています…`);
       else if (autoBattle(s, pd)) {
         body = h('div.note', null, foe ? 'バトルの結果を処理しています…' : 'ダイレクトアタック！');
@@ -2150,18 +2160,13 @@
     if (a.t === 'declineReplace') { const k = String(a.offer).split(':').pop(); addHint(idOf(k), 'destroyed', ownerOf(k), k); raceHints('raceDestroyed', k, ownerOf(k)); }
     if (a.t === 'replaceDestroy' && a.saver && !offered(a.saver)) addHint(idOf(a.saver), 'destroyed', ownerOf(a.saver), a.saver);
     // バトルに勝った時（攻撃したクリーチャーと、ブロックしたか攻撃されたクリーチャーのバトル）
-    if (a.t === 'resolve' && bt.lastAttack) {
-      const la = bt.lastAttack, other = la.blocker || (la.target !== 'player' ? la.target : null), dl = a.destroy || [];
-      if (other) for (const [w, l, role] of [[la.k, other, 'attacker'], [other, la.k, la.blocker ? 'blocker' : 'target']]) {
-        if (dl.includes(w) || !dl.includes(l)) continue;
-        const wf = DMBattle.find(s, w);
-        if (!wf || wf.zone !== 'battle' || wf.p !== bt.net.uid) continue;
-        const lostId = (DMBattle.find(s, l) || { card: {} }).card.id;
-        for (const src of [wf.card, ...(wf.card.gears || [])]) for (const t of card(src.id).text) {
-          if (!/バトルに勝った時/.test(t) || !specialOf(t)) continue;
-          if (/ブロックしてバトルに勝った時/.test(t) && role !== 'blocker') continue;
-          queueSpecial(src.id, src.k, t, { winner: w, loser: l, lostId });
-        }
+    // 盤面の出来事 battleWin：パワーで勝って相手を破壊した（スレイヤーで自分も破壊されても勝った扱い。雷炎賢者エイジス）
+    for (const ev of (s.events && s.events[a.id]) || []) {
+      if (ev.t !== 'battleWin' || ev.uid !== bt.net.uid) continue;
+      for (const [sk, sid] of [[ev.k, ev.id], ...(ev.gears || [])]) for (const t of card(sid).text) {
+        if (!/バトルに勝った時/.test(t) || !specialOf(t)) continue;
+        if (/ブロックしてバトルに勝った時/.test(t) && ev.role !== 'blocker') continue;
+        queueSpecial(sid, sk, t, { winner: ev.k, loser: ev.lost, lostId: ev.lostId });
       }
     }
     // ブルー・メルキス：ブレイクしたシールドのS・トリガー呪文を、攻撃した側が唱える
@@ -3147,7 +3152,7 @@
   /** バトルの処理（battle-state の battleKills）で自動処理される行。誘発の効果として処理しない（黒神龍ジャグラヴィーン） */
   // ブロックした時のアンタップ（風撃の求道者ラ・バイル・開眼者クーカイ・竜巻草）は battle-state の resolve、ボーン・スライムの「攻撃の後、破壊する」は afterAttack、
   // 大昆虫ギガマンティスの「かわりにマナゾーンに置く」は destroyReplace で処理する
-  const BATTLE_RULE = /^このクリーチャーがブロックした時、バトルの後でこのクリーチャーを破壊する|^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする|^このクリーチャーをブロックのためにタップしたときは、バトルのあとでアンタップする|^このクリーチャーが相手プレイヤーを攻撃する時、攻撃の後、破壊する|^このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する|^このクリーチャーがバトルゾーンにある間に、自分の他の自然のクリーチャーがバトルゾーンから墓地に置かれるとき、その自然のクリーチャーを自分のマナゾーンに置く/;
+  const BATTLE_RULE = /^このクリーチャーがブロックした時、バトルの後でこのクリーチャーを破壊する|^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする|^このクリーチャーをブロックのためにタップしたときは、バトルのあとでアンタップする|^このクリーチャーが相手プレイヤーを攻撃する時、攻撃の後、破壊する|^このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する|^このクリーチャーがバトルゾーンにある間に、自分の他の自然のクリーチャーがバトルゾーンから墓地に置かれるとき、その自然のクリーチャーを自分のマナゾーンに置く|^このクリーチャーが攻撃された時、バトルの後、攻撃クリーチャーを持ち主の手札に戻す/; // バイバイ・アメーバ：盤面がバトルの後に攻撃クリーチャーだけを戻す
   // ---------- 行ごとの処理（決まった言い回しの呪文など） ----------
   /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面。「〜てもよい」の部分は処理の中で聞く（行全体の「使いますか？」は出さない） */
   const SPECIALS = [
@@ -3908,6 +3913,7 @@
       if (!ks.length) return;
       send({ t: 'buff', k: ks[0], winUntap: '無限掌', ...srcOf(src) }); }],
     [/^このクリーチャーがバトルに勝った時、このクリーチャーをアンタップしてもよい/, 'バトルに勝ったので、アンタップしてもよい', async (src) => {
+      const f = DMBattle.find(bt.state, src.k); if (!f || f.zone !== 'battle') { toast('バトルゾーンにいないので、アンタップできません'); return; } // スレイヤーで破壊されたなど
       if (await askConfirm('バトルに勝ちました。このクリーチャーをアンタップしますか？', 'アンタップする', 'しない')) send({ t: 'tap', k: src.k, v: false }); }],
     [/^このクリーチャーがバトルに勝った時、相手のマナゾーンからカードを1枚選び、持ち主の墓地に置く/, 'バトルに勝ったので、相手のマナを1枚墓地へ', async () => {
       const opp = oppOf(), cs = bt.state.players[opp].mana.map((x) => ({ k: x.k, id: x.id, uid: opp, zone: 'mana', label: '相手のマナ' }));
@@ -4639,7 +4645,7 @@
         if (item.step < effs.length) { render(); return; } // 次の効果は「実行」を押して進める
       }
       finishItem(item);
-    } finally { bt.effBusy = false; render(); setTimeout(() => { maybeAttackGo(); maybeAutoResolve(); }, 0); }
+    } finally { bt.effBusy = false; render(); setTimeout(() => { maybeAttackGo(); maybeAutoResolve(); maybeDefDone(); }, 0); }
   }
   /** 選ぶもののない効果か（「〜てもよい」でなく、手順がすべて選ぶものなしで実行できる） */
   function isImmediate(item) {
@@ -4680,7 +4686,7 @@
     setTimeout(runImmediate, 50);
   }
   // 効果の処理が終わったら、止めていた攻撃・バトルの確定・置き換えの確認を進める（盤面の更新を待たない。マインド・キャプチャーで止まっていた）
-  function finishItem(item) { bt.effQueue = bt.effQueue.filter((x) => x !== item); setTimeout(() => { maybeAttackGo(); maybeAutoResolve(); maybeOffer(); }, 0); }
+  function finishItem(item) { bt.effQueue = bt.effQueue.filter((x) => x !== item); setTimeout(() => { maybeAttackGo(); maybeAutoResolve(); maybeOffer(); maybeDefDone(); }, 0); }
 
   /** サイレントスキル：ターン開始時、タップされたままのSS持ちクリーチャーごとに「使う／アンタップ」を選ぶ */
   function silentSkillPanel() {

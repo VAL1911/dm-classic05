@@ -2276,3 +2276,34 @@ test('DM10-13 #6：置き換えでマナに行く多色はタップ・ガシガ�
   B.apply(s, { id: 'm1', t: 'moveAll', by: 'u', from: 'reveal', to: 'grave' });
   assert.deepStrictEqual([s.players.u.grave.length, s.players.u.mana.length, s.players.u.mana.every((x) => x.tapped)], [0, 2, true]);
 });
+
+test('DM10-13 #7：守る側の「攻撃された時」（エコロバルーン・ビートル）が終わるまでバトルを確定しない', () => {
+  const r = room(DECK.map((n) => (n === '汽車男' ? 'エコロバルーン・ビートル' : n)));
+  let s = r.R();
+  const bz = r.get(s, r.P, '青銅の鎧');
+  s = r.add(r.P, 'move', { k: bz.k, to: 'battle' }); s = r.add(r.P, 'end');
+  const eb = r.get(s, r.O, 'エコロバルーン・ビートル'), ag = r.get(s, r.O, 'ボルシャック・ドラゴン');
+  s = r.add(r.O, 'move', { k: eb.k, to: 'battle' }); s = r.add(r.O, 'move', { k: ag.k, to: 'battle' });
+  s = r.add(r.O, 'tap', { k: ag.k, v: true }); s = r.add(r.O, 'end');
+  s = r.add(r.P, 'attack', { k: bz.k, target: ag.k });
+  if (s.pending.stage === 'attackFx') s = r.add(r.P, 'attackGo', {});
+  assert.strictEqual(s.pending.stage, 'resolve');
+  assert.strictEqual(s.pending.defHold, true, '相手の処理を待つ');
+  s = r.add(r.P, 'resolve', { destroy: [bz.k] });
+  assert.ok(s.pending, 'まだ確定できない');
+  s = r.add(r.O, 'defDone', {});
+  assert.ok(!s.pending.defHold);
+  s = r.add(r.P, 'resolve', { destroy: [bz.k] });
+  assert.strictEqual(s.pending, null);
+});
+
+test('DM10-13 #7：スレイヤーで自分も破壊されても、パワーで勝っていれば battleWin の出来事を記録する（雷炎賢者エイジス）', () => {
+  const { s, get } = board(['ギガジール'], ['雷炎賢者エイジス']);
+  Object.assign(s, { log: [], asks: [], offers: [], events: {}, seed: 1, game: 1 });
+  for (const u of ['u', 'v']) s.players[u].deck.push({ k: 'd' + u, id: byName('青銅の鎧').id, tapped: false, under: [], gears: [] });
+  const gz = get('u', 'ギガジール'), ag = get('v', '雷炎賢者エイジス');
+  s.pending = { k: gz.k, by: 'u', def: 'v', target: 'player', blocker: ag.k, stage: 'resolve' };
+  B.apply(s, { id: 'r1', t: 'resolve', by: 'u', destroy: [gz.k, ag.k] });
+  const ev = (s.events.r1 || []).filter((e) => e.t === 'battleWin');
+  assert.deepStrictEqual(ev.map((e) => [e.k, e.role, e.lost]), [[ag.k, 'blocker', gz.k]]);
+});

@@ -101,6 +101,7 @@ Unity の作業は Unity MCP で Claude が行う前提。決める順番はホ�
     - 2026-12-25（Web版・DM06-09 #1〜#7）：battle-state に blockWith（指定したブロッカーの自動ブロックも普通のブロックと同じ処理。出来事 block に lured）、一時効果 winUntap（無限掌：バトルに勝ったらアンタップ）、攻撃できないクリーチャーの TT を拒否、常在の能力の（）を外して読む、unblockable の「クリーチャーを攻撃中、」、canAttackUntapped の「攻撃でき、」を足した。effect-parse.js の parseTarget に raceHas（「種族にドラゴンとある」「ドラゴンをすべて」）。effects.js の TIMINGS で「自分の他の「サイバー」と付く種族が出たとき」を otherEnter に。ほかは画面側の処理（SPECIALS・searchSpec の「好きな枚数」・deckTop の topOnly）。詳しくは rules-decisions.md
     - 2026-12-25（Web版・DM06-09 #8）：一時効果に races（種族の追加。レジェンド・アタッカー）。battle-state の infoC（バトルゾーンのカードの種族に、このターン追加された種族を足す）と rules.races を足し、種族の判定（進化元・specMatch・vsMatch・ブロック・攻撃の制限など）はこれを使う。grantedPA は常在の能力を見るとき一時効果を除く（staticKeyword の noTmp）。effect-parse.js の parseBuff に「パワーが+N」「種族に○○を追加」
     - 2026-12-25（Web版・DM06-09 #9）：操作 move に top（一番上のカードだけを動かす。大自然の意志）。battle-state の splitUnder が、平らに並んだ進化元を進化のカードの数（進化Vは2）で読み直して、重なりを保ってバトルゾーンに残す。ソウル・フェニックスも同じ処理
+    - 2026-12-26（Web版・DM10-13 #1〜#7）：move の onto/onto2（効果で進化クリーチャーを出す）、force の target は唱えた時にいるクリーチャーごとの記録（ent 付き）、出来事 battleWin（バトルに勝った）、pending.defHold と操作 defDone（守る側の「攻撃された時」を待つ）、生命と霊力の変換を deckTop・moveAll にも、置き換えでマナへ行く多色はタップ、staticPower は自分自身の「すべて」も数える、grantedPA は与えている行の値（staticKeyword の hits）、canAttackUntapped にほかのカードが与える行。詳しくは rules-decisions.md
 - VRにも手動モードを置く（カードをゾーンの間で動かす・タップ／アンタップ・1枚引く・シャッフル）。手動の操作も台への要求として送り、ログに残り、1手戻すで戻せる。使えるのは対戦者だけ。ふだんはオフ
 - おまけの台：カードの扱いから効果の処理まで、ほぼすべて手動の台（VRでカードと台だけがある状態）。すべての仕様が決まり、最初の台ができてから検討する
 

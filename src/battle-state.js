@@ -1464,6 +1464,11 @@
     }
     recordEvent(s, aid, { t: 'block', k: c.k, by: pd.def, lured: !!lured });
   }
+  /** 守る側に、攻撃されたクリーチャー target で誘発する「攻撃された時」の能力があるか（バイバイ・アメーバは盤面がバトルの後に処理するので除く） */
+  function defAttackedFx(s, pd, target) {
+    if (has(s.infoOf(target.id), /^このクリーチャーが攻撃された(?:時|とき)、(?!バトルの後、攻撃クリーチャーを持ち主の手札に戻す)/)) return true;
+    return s.players[pd.def].battle.some((b) => has(s.infoOf(b.id), /^自分のクリーチャーが攻撃された(?:時|とき)/));
+  }
   function toBlockStage(s, pd, aid) {
     const atk = find(s, pd.k), dp = s.players[pd.def];
     if (!atk || atk.zone !== 'battle') { pd.stage = 'resolve'; return; } // 効果で攻撃クリーチャーがいなくなった（パネルで終える）
@@ -1478,6 +1483,8 @@
       canBlock = [];
     }
     pd.stage = canBlock.length ? 'block' : 'resolve';
+    // ブロックできるクリーチャーがいない時も、守る側の「攻撃された時」の処理が終わるまでバトルを確定しない（defDone で外す）
+    if (!canBlock.length && t && defAttackedFx(s, pd, t.card)) pd.defHold = true;
     if (!canBlock.length) akashicCheck(s, pd, aid);
     if (!canBlock.length) {
       s.log.push({ by: pd.by, text: ub === true ? '（このクリーチャーはブロックされない）' : `（${dp.name} はブロックできるクリーチャーがいません）` });
@@ -2235,6 +2242,13 @@
         breakShields(s, back, rest, a.id);
         return true;
       }
+      case 'defDone': {
+        // 守る側の「攻撃された時」の処理（エコロバルーン・ビートル・予言者ポラリスなど）が終わった。攻撃側はこれを待ってからバトルを確定する
+        const pd = s.pending;
+        if (!pd || !pd.defHold || pd.def !== a.by) return false;
+        delete pd.defHold;
+        return true;
+      }
       case 'attackGo': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'attackFx' || pd.by !== a.by) return false;
@@ -2248,6 +2262,7 @@
       case 'resolve': {
         const pd = s.pending;
         if (!pd || pd.stage !== 'resolve' || pd.by !== a.by) return false;
+        if (pd.defHold) return warn('相手の「攻撃された時」の処理が終わるのを待っています');
         const dp = s.players[pd.def];
         const destroyed = [];
         // 剛勇傀儡ガシガシ：バトルに負ける時、墓地に置くかわりに、バトルしている2体を持ち主のマナゾーンへ
@@ -2259,6 +2274,11 @@
         // 「バトルに負ける時」：パワーが相手以下の時だけ（パワーで勝っていてスレイヤーで破壊される時は負けではない。dmwiki「スレイヤー」）
         const pw = (k) => { const f = find(s, k), o = fighters.find((x) => x !== k), of = o && find(s, o); return f ? rules.power(s, f.card, k === pd.k, of && of.card) : 0; };
         const loses = (k) => { const o = fighters.find((x) => x !== k); return !o || !find(s, o) || pw(k) <= pw(o); };
+        // バトルに勝った（パワーが相手より大きく、相手が破壊される）。スレイヤーで自分も破壊されても勝った扱い（雷炎賢者エイジス。dmwiki「スレイヤー」）。画面が「バトルに勝った時」に使う
+        if (fighters.length === 2 && !(pd.blocker && !((find(s, pd.blocker) || {}).zone === 'battle'))) for (const w of fighters) {
+          const l = fighters.find((x) => x !== w), wf = find(s, w), lf = find(s, l);
+          if (wf && lf && dl.includes(l) && pw(w) > pw(l)) recordEvent(s, a.id, { t: 'battleWin', k: w, id: wf.card.id, uid: wf.p, gears: (wf.card.gears || []).map((g) => [g.k, g.id]), lost: l, lostId: lf.card.id, role: w === pd.k ? 'attacker' : pd.blocker ? 'blocker' : 'target' });
+        }
         const gk = fighters.find((k) => dl.includes(k) && loses(k) && (() => { const f = find(s, k); return f && f.zone === 'battle' && has(s.infoOf(f.card.id), /^このクリーチャーがバトルに負ける時、このクリーチャーを墓地に置くかわりに、そのバトルをしているクリーチャーを2体とも持ち主のマナゾーンに置く/); })());
         if (gk) {
           const by = name(find(s, gk).card.id), moved = [];
