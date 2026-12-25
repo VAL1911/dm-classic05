@@ -122,3 +122,25 @@ test('効果レビュー段階4：ギガベロス・引く枚数の表示・対�
   assert.strictEqual(plan.auto, true, '候補が0枚なら選ぶものがない');
   assert.strictEqual(await plan.run(), 'none', '何もしないで終わる（false＝やめた、ではない）');
 });
+
+test('効果レビュー段階5：サバイバーはほかのサバイバーの SV 能力（攻撃する時・破壊された時・出た時・ターンの終わり）も持つ', () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  const enq = A.get('enqueueEffects'), shared = A.get('svSharedLines');
+  const queued = (nm, timing, k) => { A.bt.effQueue = []; const rest = enq(A.byName(nm).id, timing, 'u', k); return [...A.bt.effQueue.map((x) => x.line.orig || x.line.text), ...rest].join('\n'); };
+  // 攻撃する時：ツインヘッド・タートルβが攻撃すると、ダーク・ティアラγの「相手は手札を1枚捨てる」も誘発する
+  st.players.u.battle = [mk('ダーク・ティアラγ', 't'), mk('ツインヘッド・タートルβ', 'h'), mk('青銅の鎧', 'b')];
+  assert.match(queued('ツインヘッド・タートルβ', 'attack', 'ch'), /手札を1枚選び、捨てる/, 'タートルβの攻撃でティアラγの能力');
+  assert.match(queued('ダーク・ティアラγ', 'attack', 'ct'), /カードを1枚引いてもよい/, 'ティアラγの攻撃でタートルβの能力');
+  assert.ok(!/手札を1枚選び、捨てる\n.*手札を1枚選び、捨てる/s.test(queued('ダーク・ティアラγ', 'attack', 'ct')), '自分の能力と同じ行は二重にしない');
+  assert.strictEqual(shared(A.byName('青銅の鎧'), 'cb', 'u').length, 0, 'サバイバーでなければ共有しない');
+  // 破壊された時：フウセンアワダケβがいれば、破壊されたほかのサバイバーもマナへ
+  st.players.u.battle = [mk('フウセンアワダケβ', 'f')]; st.players.u.grave = [mk('ツインヘッド・タートルβ', 'h2')];
+  assert.match(queued('ツインヘッド・タートルβ', 'destroyed', 'ch2'), /破壊された時、自分のマナゾーンに置く/);
+  // 出た時：シェル・ファクトリーγがいれば、出たサバイバーも山札からサバイバーを探す
+  st.players.u.grave = []; st.players.u.battle = [mk('シェル・ファクトリーγ', 's'), mk('ツインヘッド・タートルβ', 'h3')];
+  assert.match(queued('ツインヘッド・タートルβ', 'enter', 'ch3'), /サバイバーを1体選び/);
+  // ターンの終わり：戦空の伝道士バルスβの「これをアンタップする」をほかのサバイバーも持つ
+  st.players.u.battle = [mk('戦空の伝道士バルスβ', 'v'), mk('ツインヘッド・タートルβ', 'h4')];
+  assert.ok(shared(A.byName('ツインヘッド・タートルβ'), 'ch4', 'u').some((l) => l.timing === 'turnEnd' && /アンタップ/.test(l.text)));
+});

@@ -1615,7 +1615,8 @@
     const s = bt.state, f = DMBattle.find(s, k);
     if (!f) return false;
     if (lureFx(s, f.p)) return true;
-    return [f.card, ...(f.card.gears || [])].some((bc) => DMEffects.classifyCard(card(bc.id)).lines.some((l) => {
+    // サバイバーは、ほかのサバイバーの SV 能力（ダーク・ティアラγの「攻撃する時」など）も持つ
+    return [f.card, ...(f.card.gears || [])].some((bc) => [...DMEffects.classifyCard(card(bc.id)).lines, ...(bc === f.card ? svSharedLines(card(bc.id), bc.k, f.p) : [])].some((l) => {
       if (l.kind !== 'ability' || l.timing !== 'attack') return false;
       const m = l.text.match(ATTACK_FX);
       if (!m || (/攻撃の後|ブロックされない/.test(l.text) && !LURE_LINE.test(l.text))) return false;
@@ -1920,8 +1921,8 @@
   }
 
   /** あるタイミングに処理する能力の行（src/effects.js の分類による。呪文はタイミングのない行も含む） */
-  function linesAt(c, timing) {
-    const lines = DMEffects.classifyCard(c).lines.filter((l) => l.kind === 'ability');
+  function linesAt(c, timing, srcK, owner) {
+    const lines = [...DMEffects.classifyCard(c).lines, ...svSharedLines(c, srcK, owner)].filter((l) => l.kind === 'ability');
     if (timing === 'spell') return lines.filter((l) => l.timing === 'spell' || !l.timing).map((l) => l.text);
     if (timing === 'silentSkill') return lines.filter((l) => l.timing === 'silentSkill' || l.prefix === 'SS').map((l) => l.text);
     return lines.filter((l) => l.timing === timing).map((l) => l.text);
@@ -1936,7 +1937,7 @@
     const c = card(cardId);
     if (!c) return;
     const rest = enqueueEffects(cardId, timing, owner, srcK);
-    const lines = rest.filter((t) => linesAt(c, timing).includes(t));
+    const lines = rest.filter((t) => linesAt(c, timing, srcK, owner).includes(t));
     if (!lines.length) return;
     bt.hints = (bt.hints || []).filter((x) => !(x.cardId === cardId && x.timing === timing));
     bt.hints.unshift({ id: Math.random().toString(36).slice(2), cardId, timing, lines });
@@ -2229,6 +2230,16 @@
   const SEKIHI_TEXT = '神秘と創造の石碑の効果：自分の山札から、召喚したクリーチャーと同じ名前のクリーチャーを1体出してもよい。その後、山札をシャッフルする';
   const lureFx = (s, uid) => (s.playerFx || []).some((x) => x.uid === uid && x.until >= s.turn && x.kind === 'lure');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /**
+   * サバイバーが共有している、ほかのサバイバーの SV 能力の行（rules.abilityLines。自分の文と同じ行は除かれる）。
+   * srcK はバトルゾーンにいる（いた）そのクリーチャー。破壊された時は墓地にいても、バトルゾーンのほかのサバイバーから共有する
+   */
+  function svSharedLines(c, srcK, owner) {
+    const f = srcK && DMBattle.find(bt.state, srcK);
+    if (!f || !R.isCreature(c) || !owner) return [];
+    return R.abilityLines(bt.state, f.card, owner).filter((x) => x.src.k !== f.card.k)
+      .map((x) => ({ ...DMEffects.classifyLine(x.t, card(x.src.id)), text: x.t, sharedFrom: x.src.id }));
+  }
   /** 手札を n 枚までシールドに加え、同じ枚数のシールドを手札に加える（S・トリガーは使えない。シールドからの移動なので確認は出ない） */
   async function handShieldSwap(src, n) {
     const me = bt.net.uid, hand = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
@@ -2294,7 +2305,8 @@
     const tapsOwn = s.players[act].battle.some((b) => card(b.id).text.some((t) => /^自分のターンの終わりに、バトルゾーンにある自分のクリーチャーを2体タップする/.test(t)));
     for (const u of s.order) for (const host of s.players[u].battle) for (const c of [host, ...host.gears]) {
       const x = card(c.id);
-      for (const l of DMEffects.classifyCard(x).lines) {
+      // サバイバーは、ほかのサバイバーの SV 能力（戦空の伝道士バルスβの「自分のターンの終わりに、これをアンタップする」など）も持つ
+      for (const l of [...DMEffects.classifyCard(x).lines, ...(c === host ? svSharedLines(x, c.k, u) : [])]) {
         if (l.kind !== 'ability' || l.timing !== 'turnEnd' || l.prefix === 'TT' || l.prefix === 'SS') continue;
         const pre = ['WS', 'MM', 'AC', 'TR'].includes(l.prefix) ? l.prefix : null;
         const text = l.text.replace(/^(?:SV|WS|MM|AC|TR)\s*[−\-ー]/, ''), k = c.k;
@@ -4418,7 +4430,8 @@
       return !!(srcCard && srcCard.zone === 'battle' && R.prefixActive(bt.state, l.prefix, srcCard.card));
     };
     const notes = [];
-    const lines = DMEffects.classifyCard(c).lines.map((l) => {
+    // サバイバー：ほかのサバイバーの SV 能力も、このクリーチャーの能力として持つ（ダーク・ティアラγ・ツインヘッド・タートルβなど）
+    const lines = [...DMEffects.classifyCard(c).lines, ...svSharedLines(c, srcK, owner)].map((l) => {
       if (l.kind === 'ability' && BATTLE_RULE.test(l.text)) return null; // バトルの処理で自動
       if (l.kind !== 'ability' || !l.conditional) return l;
       if (isAutoReplace(l.text)) return null; // 盤面の処理で自動的に置き換わる

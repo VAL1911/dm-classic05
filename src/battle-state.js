@@ -919,7 +919,7 @@
     isCreature: (info) => !!info && info.type.includes('クリーチャー'),
     /** 召喚酔い：このターンに出た進化でないクリーチャー（スピードアタッカーは除く） */
     sick: (s, c) => c.entered === s.turn && !c.evo && !(c.orig && (s.infoOf(c.id) || { type: '' }).type.includes('進化')) && !has(s.infoOf(c.id), kw('スピードアタッカー')) && !staticKeyword(s, c, 'スピードアタッカー'),
-    cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier, payCost, civMatch, payCheck, payPick, playLock, untargetable, grantedTT,
+    cantBeAttacked, canAttackUntapped, sTriggerLocked, costModifier, payCost, civMatch, payCheck, payPick, playLock, abilityLines, untargetable, grantedTT,
     /** 「このターン」の一時効果（なければ null） */
     tmp: tmpOf,
     /** 相手プレイヤーを攻撃できない効果を無視できるか（1：「攻撃できない」も無視　2：召喚酔いも無視） */
