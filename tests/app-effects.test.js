@@ -406,3 +406,79 @@ test('DM10-13 #5：魂縛・強制突撃は相手のターンに唱えるとそ�
   await A.get('effectPlan')({ type: 'mustAttack' }, t, { k: 'cks' }).run();
   assert.strictEqual(sent.at(-1).turn, st.turn + 1, '自分のターンに唱えたら、相手の次のターン');
 });
+
+test('DM10-13 #8：対象・条件の読み違い（天動の化身・ハリケーン・ボルバルザーク・ルナ・ウイング・ダブルソード・ベリックス・ブロンクス・ドラゴン・シャウト・ゲッチェル・ベルセバ・城塞・ユリア）', async () => {
+  const A = load(), P = globalThis.DMParse, E = globalThis.DMEffects;
+  const st = A.bt.state, mk = (n, i, o = {}) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [], ...o });
+  const line = (n, re) => A.byName(n).text.find((t) => re.test(t));
+  let moves = [], sent = [], picks = [];
+  const reset = () => { moves = []; sent = []; picks = []; st.players.u = { ...st.players.u, battle: [], mana: [], hand: [], shield: [], grave: [] }; st.players.v = { ...st.players.v, battle: [], mana: [], hand: [], shield: [], grave: [] }; };
+  A.set('mv', (k, to, x) => { moves.push([k, to, x]); }); A.set('send', (a) => sent.push(a)); A.set('sleep', async () => {});
+  const sp = (n, re, src = 'cs') => A.get('specialPlan')(line(n, re), { k: src }).run();
+  // 天動の化身：マナ→手札、手札→マナ（タップ）
+  reset(); st.players.u.mana = [mk('青銅の鎧', 'm1')]; st.players.u.hand = [mk('アクア・ガード', 'h1')];
+  await sp('天動の化身', /同時に/);
+  assert.deepStrictEqual(moves, [['cm1', 'hand', undefined], ['ch1', 'mana', { tapped: true }]]);
+  // ハリケーン・クロウラー：手札2枚をマナへ。その後、2枚を選んで戻す（元のマナ1枚＋置いた2枚の中から）
+  reset(); st.players.u.mana = [mk('青銅の鎧', 'm1')]; st.players.u.hand = [mk('アクア・ガード', 'h1'), mk('アクア・ガード', 'h2')];
+  A.set('mv', (k, to) => { moves.push([k, to]); const pl = st.players.u; const i = pl.hand.findIndex((x) => x.k === k); if (to === 'mana' && i >= 0) pl.mana.push(...pl.hand.splice(i, 1)); });
+  A.set('askPick', async (t, cs, min, max) => { picks.push([cs.length, min, max]); return cs.slice(0, min).map((c) => c.k); });
+  await sp('ハリケーン・クロウラー', /同じ枚数/);
+  assert.deepStrictEqual(picks, [[3, 2, 2]]);
+  assert.strictEqual(moves.filter((m) => m[1] === 'hand').length, 2);
+  A.set('mv', (k, to, x) => { moves.push([k, to, x]); });
+  // ボルバルザーク：相手のパワー6000も（自分自身は除く）
+  const bt0 = P.parseTarget(line('無双竜機ボルバルザーク', /パワー6000/));
+  assert.strictEqual(bt0.owner, 'any'); assert.ok(bt0.other);
+  // ルナ・ウイング：バトルゾーンのカードも候補
+  reset(); st.players.v.battle = [mk('青銅の鎧', 'b1')]; st.players.u.mana = [mk('アクア・ガード', 'm1')];
+  A.set('askPick', async (t, cs) => { picks.push(cs.map((c) => c.k)); return [cs[0].k]; });
+  await sp('ルナ・ウイング', /どちらかのプレイヤー/);
+  assert.deepStrictEqual(picks[0].sort(), ['cb1', 'cm1']);
+  // ダブルソード：合計パワーが自分（7000?）より小さい時だけ破壊
+  reset(); st.players.u.battle = [mk('ダブルソード・レッド・ドラゴン', 'ds')]; st.players.v.battle = [mk('ボルシャック・ドラゴン', 'b1', { tapped: true }), mk('青銅の鎧', 'b2', { tapped: true })];
+  const my = A.get('srcPower')('cds');
+  A.set('askPick', async (t, cs) => cs.map((c) => c.k));
+  await sp('ダブルソード・レッド・ドラゴン', /合計パワー/, 'cds');
+  assert.deepStrictEqual(moves.length, 6000 + 1000 < my ? 2 : 0, `合計7000と${my}`);
+  // ベリックス：呪文カードだけ
+  reset(); st.players.u.mana = [mk('青銅の鎧', 'm1'), mk('ホーリー・スパーク', 'm2')];
+  const cs = A.get('candidates')(P.parseTarget(line('宣凶師ベリックス', /呪文カード/)), ['mana'], 'cbx');
+  assert.deepStrictEqual(cs.map((c) => c.k), ['cm2']);
+  // ブロンクス：一番小さいパワーだけ
+  reset(); st.players.u.battle = [mk('ボルシャック・ドラゴン', 'b1')]; st.players.v.battle = [mk('青銅の鎧', 'b2'), mk('アクア・ガード', 'b3')];
+  A.set('askPick', async (t, cs) => { picks.push(cs.map((c) => c.k)); return [cs[0].k]; });
+  await sp('殴神兵ブロンクス', /一番小さい/);
+  assert.deepStrictEqual(picks[0].sort(), ['cb2'].concat(A.byName('アクア・ガード').power === '1000' ? ['cb3'] : []).sort());
+  // ドラゴン・シャウト：選んだ数字と同じパワーだけ
+  reset(); st.players.u.battle = [mk('ボルシャック・ドラゴン', 'b1')]; st.players.v.battle = [mk('青銅の鎧', 'b2')];
+  let opts; A.set('askOption', async (m, o) => { opts = o.map((x) => x[1]); return 1000; });
+  await sp('ドラゴン・シャウト', /数字/);
+  assert.deepStrictEqual(opts, [1000, 6000]); assert.deepStrictEqual(moves.map((m) => m[0]), ['cb2']);
+  // ゲッチェル：マナかシールドを選ぶ
+  reset(); st.players.u.hand = [mk('青銅の鎧', 'h1')];
+  A.set('askPick', async (t, cs) => [cs[0].k]); A.set('askOption', async (m, o) => { opts = o.map((x) => x[1]); return 'mana'; });
+  await sp('放出のゲッチェル', /マナゾーンか/);
+  assert.deepStrictEqual(opts, ['mana', 'shield']); assert.deepStrictEqual(moves, [['ch1', 'mana', undefined]]);
+  // ベルセバ：自分が持ち主なら自分のマナだけ
+  reset(); st.players.u.mana = [mk('青銅の鎧', 'm1')]; st.players.v.mana = [mk('青銅の鎧', 'm2')];
+  A.set('askPick', async (t, cs) => { picks.push(cs.map((c) => c.k)); return [cs[0].k]; });
+  const bl = line('死皇帝ベルセバ', /持ち主/);
+  const plan = A.get('effectPlan')({ type: 'manaToGrave' }, bl, { k: 'cbs' });
+  await plan.run();
+  assert.deepStrictEqual(moves.map((m) => m[0]), ['cm1']);
+  // 城塞：破壊は強制（行全体に使うかを聞かない）・タップはパワーを問わない
+  reset(); st.players.v.battle = [mk('青銅の鎧', 'b1'), mk('ボルシャック・ドラゴン', 'b2')];
+  const tl = line('雷撃と火炎の城塞', /タップしてもよい/);
+  assert.ok(A.get('PARTIAL_MAY').test(tl));
+  A.set('askPick', async (t, cs, min) => { picks.push([cs.map((c) => c.k), min]); return [cs[cs.length - 1].k]; });
+  await sp('雷撃と火炎の城塞', /タップしてもよい/);
+  assert.deepStrictEqual(picks[0], [['cb1'], 1]);
+  // ユリア：強制（使うかを聞かない）。盤面の shieldToHand を送る
+  const yu = A.byName('妖舞皇女ユリア'), yl = E.classifyLine(yu.text.find((t) => /シールド/.test(t)), yu);
+  assert.strictEqual(yl.optional, false);
+  reset(); st.players.u.shield = [mk('青銅の鎧', 's1'), mk('ホーリー・スパーク', 's2')];
+  A.set('askPick', async (t, cs, min) => { picks.push(min); return [cs[1].k]; });
+  await sp('妖舞皇女ユリア', /シールド/);
+  assert.deepStrictEqual(picks, [1]); assert.strictEqual(sent.at(-1).t, 'shieldToHand'); assert.strictEqual(sent.at(-1).k, 'cs2');
+});

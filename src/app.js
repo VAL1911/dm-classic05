@@ -3163,6 +3163,67 @@
       const ks = await pickZone('grave', 'mine', `墓地から手札に戻すクリーチャーを選んでください（${races.join('・')}。1体まで）`, 0, 1, (c) => R.isCreature(card(c.id)) && (card(c.id).races || []).some((r) => races.includes(r)));
       for (const k of ks || []) mv(k, 'hand');
     }],
+    // ---- DM-10〜13 の見直しで直した行 ----
+    // 天動の化身：マナをすべて手札に戻し、同時に、手札をすべてマナにタップして置く（入れ替える）
+    [/^このクリーチャーをバトルゾーンに出した時、自分のマナゾーンにあるカードをすべて自分の手札に戻し、同時に、自分の手札をすべて自分のマナゾーンにタップして置く/, 'マナと手札を入れ替える（手札はタップしてマナへ）', async () => {
+      const me = bt.net.uid, pl = bt.state.players[me], mana = pl.mana.map((x) => x.k), hand = pl.hand.map((x) => x.k);
+      for (const k of mana) { mv(k, 'hand'); await sleep(30); }
+      for (const k of hand) { mv(k, 'mana', { tapped: true }); await sleep(30); } }],
+    // ハリケーン・クロウラー：手札をすべてマナへ。その後、置いた枚数と同じ枚数をマナから手札へ
+    [/^このクリーチャーが出た時、自分の手札をすべてマナゾーンに置く。その後、それと同じ枚数のカードを自分のマナゾーンから手札に戻す/, '手札をすべてマナへ。その後、同じ枚数をマナから手札へ', async () => {
+      const me = bt.net.uid, hand = bt.state.players[me].hand.map((x) => x.k), n = hand.length;
+      for (const k of hand) { mv(k, 'mana'); await sleep(30); }
+      if (!n) { toast('手札がなかったので、マナから戻しません'); return; }
+      await sleep(200);
+      const cs = bt.state.players[me].mana.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
+      const m = Math.min(n, cs.length), ks = cs.length <= m ? cs.map((c) => c.k) : await askPick(`手札に戻すマナゾーンのカードを選んでください（${m}枚）`, cs, m, m);
+      if (!ks) return false;
+      for (const k of ks) { mv(k, 'hand'); await sleep(30); } }],
+    // ルナ・ウイング：バトルゾーンか、どちらかのマナゾーンのカードを1枚、持ち主の手札へ
+    [/^(?:SS\s*[−\-ー]\s*)?バトルゾーンか、どちらかのプレイヤーのマナゾーンからカードを1枚選び、持ち主の手札に戻す/, 'バトルゾーンかマナゾーンのカードを1枚、持ち主の手札へ', async () => {
+      const s = bt.state, me = bt.net.uid;
+      const cs = s.order.flatMap((u) => [...s.players[u].battle.filter((c) => !R.untargetable(s, c, me)).map((c) => ({ k: c.k, id: c.id, uid: u, zone: 'battle', label: u === me ? '自分のバトルゾーン' : '相手のバトルゾーン' })),
+        ...s.players[u].mana.map((c) => ({ k: c.k, id: c.id, uid: u, zone: 'mana', label: u === me ? '自分のマナ' : '相手のマナ' }))]);
+      if (!cs.length) { toast('選べるカードがありません'); return; }
+      const ks = await askPick('持ち主の手札に戻すカードを選んでください', cs, 1, 1); if (!ks) return false;
+      for (const k of ks) mv(k, 'hand'); }],
+    // ダブルソード・レッド・ドラゴン：相手のタップされているクリーチャーを2体まで選び、合計パワーがこのクリーチャーより小さければ破壊
+    [/^(?:TT\s*[−\-ー]\s*)?バトルゾーンにある相手のタップされているクリーチャーを2体まで選ぶ。選んだクリーチャーの合計パワーの方が、このクリーチャーのパワーより小さければ、選んだクリーチャーを破壊する/, '相手のタップされているクリーチャーを2体まで選び、合計パワーがこのクリーチャーより小さければ破壊', async (src) => {
+      const s = bt.state, me = bt.net.uid, my = srcPower(src.k);
+      const ks = await pickCreatures(`相手のタップされているクリーチャーを2体まで選んでください（合計パワーが${my == null ? 'このクリーチャー' : my}より小さければ破壊）`, (c, u) => u !== me && c.tapped, 0, 2);
+      if (!ks) return false; if (!ks.length) return;
+      const sum = ks.reduce((n, k) => n + R.power(s, DMBattle.find(s, k).card), 0);
+      if (my == null || sum >= my) { toast(`合計パワー${sum}が${my == null ? 'このクリーチャーのパワー' : my}より小さくないので、破壊しません`); return; }
+      for (const k of ks) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); } }],
+    // 殴神兵ブロンクス：パワーの一番小さいクリーチャーを1体破壊（同じなら選ぶ）
+    [/^このクリーチャーをバトルゾーンに出した時、バトルゾーンにあるパワーの一番小さいクリーチャーを1体破壊する/, 'パワーの一番小さいクリーチャーを1体破壊', async () => {
+      const s = bt.state, all = allCreatures();
+      if (!all.length) return;
+      const min = Math.min(...all.map((c) => R.power(s, c)));
+      const ks = await pickCreatures(`破壊する、パワーの一番小さい（${min}）クリーチャーを選んでください`, (c) => R.power(s, c) === min, 1, 1); if (!ks) return false;
+      for (const k of ks) mv(k, 'grave', { as: 'destroy' }); }],
+    // ドラゴン・シャウト：6000以下の数字を選び、そのパワーのクリーチャーをすべて破壊
+    [/^6000以下の数字をひとつ選ぶ。その数字と同じパワーを持つクリーチャーをすべて破壊する/, '6000以下の数字を選び、同じパワーのクリーチャーをすべて破壊', async () => {
+      const s = bt.state, pws = [...new Set(allCreatures().map((c) => R.power(s, c)).filter((p) => p <= 6000))].sort((a, b) => a - b);
+      if (!pws.length) { toast('パワー6000以下のクリーチャーがいないので、何も破壊しません'); return; }
+      const n = await askOption('数字を選んでください（そのパワーのクリーチャーをすべて破壊）', pws.map((p) => [`${p}（${allCreatures().filter((c) => R.power(s, c) === p).length}体）`, p]));
+      if (n == null) return false;
+      for (const c of allCreatures().filter((x) => R.power(bt.state, x) === n)) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); } }],
+    // 放出のゲッチェル：手札を1枚、マナゾーンかシールドゾーンに置いてもよい
+    [/^このクリーチャーが攻撃する時、自分の手札を1枚、自分のマナゾーンか自分のシールドゾーンに置いてもよい/, '手札を1枚、マナゾーンかシールドゾーンに置く', async () => {
+      const me = bt.net.uid, cs = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+      if (!cs.length) { toast('手札がありません'); return; }
+      const ks = await askPick('マナゾーンかシールドゾーンに置く手札を選んでください（置かなくてもよい）', cs, 0, 1); if (!ks) return false; if (!ks.length) return;
+      const to = await askOption('どちらに置きますか？', [['マナゾーン', 'mana'], ['シールドゾーン', 'shield']]); if (!to) return false;
+      mv(ks[0], to); }],
+    // 雷撃と火炎の城塞：相手のパワー3000以下を1体破壊（強制）。その後、相手のクリーチャーを1体タップしてもよい（パワーは問わない）
+    [/^相手のパワー3000以下のクリーチャーを1体破壊する。その後、相手のクリーチャーを1体選び、タップしてもよい/, '相手のパワー3000以下を1体破壊。その後、相手のクリーチャーを1体タップしてもよい', async () => {
+      const s = bt.state, me = bt.net.uid;
+      const ks = await pickCreatures('破壊する相手のパワー3000以下のクリーチャーを選んでください', (c, u) => u !== me && R.power(s, c) <= 3000, 1, 1); if (!ks) return false;
+      for (const k of ks) mv(k, 'grave', { as: 'destroy' });
+      await sleep(200);
+      const ts = await pickCreatures('タップする相手のクリーチャーを選んでください（しなくてもよい）', (c, u) => u !== me && !c.tapped, 0, 1, true); if (!ts) return;
+      for (const k of ts) send({ t: 'tap', k, v: true }); }],
     // ---- 2回目の見直しで直した行（数え方「〜につき」・数・範囲・「その後」） ----
     // エニグマ・カスケード：手札を好きな枚数捨て、同じ枚数引く
     [/^自分の手札を、好きな枚数捨てる。その後、同じ枚数のカードを引く/, '手札を好きな枚数捨て、同じ枚数引く', async () => {
@@ -3809,6 +3870,12 @@
       mv(ks[0], 'shield'); }],
     [/^このクリーチャーをバトルゾーンに出した時、自分の手札を2枚まで、裏向きにして自分のシールドに加える。その後、同じ枚数の自分のシールドを選び、自分の手札に加える/, '手札を2枚までシールドに加え、同じ枚数のシールドを手札に加える（S・トリガーは使えない）', (src) => handShieldSwap(src, 2)],
     [/^(?:SS\s*[−\-ー]\s*)?自分の手札を1枚選び、裏向きにして自分のシールドに加えてもよい。そうした場合、自分のシールドを1枚選び、自分の手札に加える/, '手札を1枚シールドに加えてもよい。そうしたら、シールドを1枚手札に加える（S・トリガーは使えない）', (src) => handShieldSwap(src, 1)],
+    // 妖舞皇女ユリア：自分のシールドを1枚選んで手札に加える（強制）。その「S・トリガー」を使ってもよい（盤面の shieldToHand がトリガーの段階にする）
+    [/^このクリーチャーをバトルゾーンに出した時、自分のシールドを1枚選び、自分の手札に加える。（その「S・トリガー」を使ってもよい）/, '自分のシールドを1枚手札に加える（S・トリガーを使ってもよい）', async (src) => {
+      const me = bt.net.uid, cs = bt.state.players[me].shield.map((x, i) => ({ k: x.k, id: x.id, uid: me, zone: 'shield', label: `シールド ${i + 1}枚目` }));
+      if (!cs.length) { toast('シールドがありません'); return; }
+      const ks = cs.length === 1 ? [cs[0].k] : await askPick('手札に加えるシールドを選んでください', cs, 1, 1); if (!ks || !ks.length) return false;
+      send({ t: 'shieldToHand', k: ks[0], ...srcOf(src) }); }],
     [/^(?:TT\s*[−\-ー]\s*)?バトルゾーンにある自分のクリーチャーを1体選び、裏向きにして自分のシールドに加える/, '自分のクリーチャーを1体、裏向きにしてシールドに加える', async () => {
       const ks = await pickCreatures('シールドに加える自分のクリーチャーを選んでください', (c, u) => u === bt.net.uid, 1, 1); if (!ks) return false;
       if (ks.length) mv(ks[0], 'shield'); }],
@@ -4462,7 +4529,10 @@
       }
       case 'graveToHand': return pickAnd(['grave'], '墓地から手札に戻す', (k) => mv(k, 'hand'));
       case 'manaToHand': return /墓地とマナゾーンから/.test(text) ? pickAnd(['grave', 'mana'], '墓地とマナゾーンから手札に戻す', (k) => mv(k, 'hand')) : pickAnd(['mana'], 'マナゾーンから手札に戻す', (k) => mv(k, 'hand'));
-      case 'manaToGrave': return /各プレイヤー/.test(text) ? null : pickAnd(['mana'], 'マナゾーンから墓地に置く', (k) => mv(k, 'grave'));
+      case 'manaToGrave':
+        if (/各プレイヤー/.test(text)) return null;
+        if (/そのクリーチャーの持ち主は自分自身のマナゾーンから/.test(text)) tg.owner = 'self'; // 死皇帝ベルセバ：自分のクリーチャーなら自分のマナだけ（相手のは相手に頼む）
+        return pickAnd(['mana'], 'マナゾーンから墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToGrave': return pickAnd(['shield'], 'シールドを墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToHand': return pickAnd(['shield'], 'シールドを手札に加える', (k) => mv(k, 'hand'));
       case 'toShieldNew':
@@ -4618,12 +4688,14 @@
   }
   /** 「〜てもよい」が山札から探す部分（選ぶ枚数）だけにかかる行：行全体には「使う／使わない」を聞かず、山札は必ず見てシャッフルする */
   const optionalInsideSearch = (l) => (l.effects[0] || {}).type === 'search' && !!(searchSpec(l.text) || {}).may;
+  /** 「〜てもよい」が行の後半だけにかかる行（前半は強制）：行全体には「使う／使わない」を聞かない（雷撃と火炎の城塞） */
+  const PARTIAL_MAY = /^相手のパワー3000以下のクリーチャーを1体破壊する。その後、相手のクリーチャーを1体選び、タップしてもよい/;
   async function runStep(item, skip) {
     if (bt.effBusy) return;
     bt.effBusy = true;
     try {
       const l = item.line;
-      if (!skip && l.optional && !item.asked && !optionalInsideSearch(l)) {
+      if (!skip && l.optional && !item.asked && !optionalInsideSearch(l) && !PARTIAL_MAY.test(l.text)) {
         const yes = await askConfirm(`「${card(item.cardId).name}」の効果を使いますか？\n${l.text}`, '使う', '使わない');
         item.asked = true;
         if (!yes) { finishItem(item); return; }

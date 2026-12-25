@@ -2307,3 +2307,18 @@ test('DM10-13 #7：スレイヤーで自分も破壊されても、パワーで�
   const ev = (s.events.r1 || []).filter((e) => e.t === 'battleWin');
   assert.deepStrictEqual(ev.map((e) => [e.k, e.role, e.lost]), [[ag.k, 'blocker', gz.k]]);
 });
+
+test('DM10-13 #8：妖舞皇女ユリアで手札に加えたシールドの S・トリガーを使える（shieldToHand）', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const sh = s.players[r.P].shield.find((x) => B.rules.sTrigger(byId[x.id])) || null;
+  assert.ok(sh, 'この並びではS・トリガーがシールドにある');
+  const k = sh.k;
+  s = r.add(r.P, 'shieldToHand', { k });
+  assert.ok(s.players[r.P].hand.some((x) => x.k === k));
+  if (sh) {
+    assert.strictEqual(s.pending.stage, 'trigger'); assert.deepStrictEqual(s.pending.broken, [k]);
+    s = r.add(r.P, 'trigger', { k, use: false });
+    assert.strictEqual(s.pending, null);
+  } else assert.strictEqual(s.pending, null);
+});

@@ -168,7 +168,8 @@
     if (!timing && !effects.length && STATIC.test(body)) timing = 'static';
     return {
       kind: 'ability', prefix, timing, effects,
-      optional: /てもよい|てよい/.test(body),
+      // かっこ内の「（その「S・トリガー」を使ってもよい）」「（ただし、〜してもよい）」は、効果を使うかどうかではない（妖舞皇女ユリアは強制）
+      optional: /てもよい|てよい/.test(body.replace(/（(?:その「S・トリガー」を使ってもよい|ただし[^）]*)）/g, '')),
       conditional: /なら|場合|時に限り|あれば|なければ|多ければ|かわりに|代わりに|以外/.test(body),
     };
   }

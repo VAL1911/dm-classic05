@@ -2613,6 +2613,14 @@
         recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p });
         log(`${p.name} が${whose(f.p)}「${cn}」の一番上のカードを${ZONE_NAME[to]}へ（「${name(nx.id)}」が残る）`); return true;
       }
+      case 'shieldToHand': {
+        // 効果で自分のシールドを手札に加え、その「S・トリガー」を使ってもよい（妖舞皇女ユリア）。ブレイクではない（ブレイクした時の能力は働かない）
+        if (f.zone !== 'shield' || f.p !== a.by) return false;
+        f.list.splice(f.idx, 1); const x = fresh(c); p.hand.push(x);
+        log(`${p.name} がシールドを1枚手札に加えた（「${a.src ? name(a.src) : '効果'}」）`);
+        if (rules.sTrigger(s.infoOf(x.id)) && !s.winner) s.pending = { by: a.by, def: a.by, k: null, target: 'player', stage: 'trigger', broken: [x.k], extra: true, resume: s.pending };
+        return true;
+      }
       case 'shieldUp': {
         // シールドを表向きにする（処罰の精霊ウラルス・アクア・マスター）。シールドゾーンにある間は表向きのまま
         if (f.zone !== 'shield' || c.up) return false;
