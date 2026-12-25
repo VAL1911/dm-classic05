@@ -412,8 +412,8 @@ test('可能であれば攻撃する・攻撃先の強制・可能であれば�
   assert.strictEqual(B.rules.mustAttack(s, card(dg)), true, 'ドラグライドは毎ターン攻撃する');
   assert.strictEqual(B.rules.mustAttack(s, card(br)), false);
   // 強制突撃のような効果：相手のクリーチャーすべてを次のターン
+  const ob = put(O, '青銅の鎧'); // 唱えた時にいるクリーチャーだけにかかる（DM10-13 #5）
   s = r.add(P, 'force', { target: O, turn: s.turn + 1 });
-  const ob = put(O, '青銅の鎧');
   assert.strictEqual(B.rules.mustAttack(s, card(ob)), false, 'まだ自分のターン');
   s = r.add(P, 'end');
   assert.strictEqual(B.rules.mustAttack(s, card(ob)), true, '相手のターンにかかる');
@@ -2224,4 +2224,26 @@ test('DM10-13 #4：常在のパワー（「すべて」は自分も・ザック�
   ({ s, get } = board([['霊光の化身', { tapped: true }], '青銅の鎧'], ['シェル・レガシー']));
   const br = get('u', '青銅の鎧');
   assert.strictEqual(B.rules.power(s, br, true) - B.rules.power(s, br), 1500, '与えていないシェル・レガシーの値は拾わない');
+});
+
+test('DM10-13 #5：エターナル・フェニックス・チッタ・ペロルは他のクリーチャーにも、ジルバの SS は常在ではない・強制突撃は唱えた時にいるクリーチャーだけ', () => {
+  let { s, get } = board(['龍炎鳳エターナル・フェニックス', 'ボルシャック・ドラゴン', '青銅の鎧'], ['アクア・ガード']);
+  const ag = get('v', 'アクア・ガード');
+  assert.strictEqual(B.rules.canAttackUntapped(s, get('u', 'ボルシャック・ドラゴン'), ag), true, '自分のドラゴンにも');
+  assert.strictEqual(B.rules.canAttackUntapped(s, get('u', '龍炎鳳エターナル・フェニックス'), ag), true);
+  assert.strictEqual(B.rules.canAttackUntapped(s, get('u', '青銅の鎧'), ag), false);
+  ({ s, get } = board(['照準野郎ジルバ'], ['アクア・ガード']));
+  assert.strictEqual(B.rules.canAttackUntapped(s, get('u', '照準野郎ジルバ'), get('v', 'アクア・ガード')), false, 'SS を使っていなければジルバ自身はできない');
+  ({ s, get } = board(['チッタ・ペロル', 'ボルシャック・ドラゴン'], ['アクア・ガード']));
+  assert.strictEqual(B.rules.canAttackUntapped(s, get('u', 'チッタ・ペロル'), get('v', 'アクア・ガード')), false, 'チッタ・ペロル自身はドラゴンではない');
+  assert.strictEqual(B.rules.canAttackUntapped(s, get('u', 'ボルシャック・ドラゴン'), get('v', 'アクア・ガード')), true);
+  // 強制突撃：唱えた時にいる相手のクリーチャーだけ
+  ({ s, get } = board([], ['アクア・ガード']));
+  Object.assign(s, { log: [], asks: [], offers: [], events: {}, seed: 1, game: 1 });
+  for (const u of ['u', 'v']) s.players[u].deck.push({ k: 'd' + u, id: byName('青銅の鎧').id, tapped: false, under: [], gears: [] });
+  B.apply(s, { id: 'f1', t: 'force', by: 'u', target: 'v', turn: 6 });
+  s.players.v.battle.push({ k: 'late', id: byName('青銅の鎧').id, tapped: false, under: [], gears: [], entered: 5 });
+  s.turn = 6; s.active = 'v';
+  assert.strictEqual(B.rules.mustAttack(s, get('v', 'アクア・ガード')), true);
+  assert.strictEqual(B.rules.mustAttack(s, s.players.v.battle[1]), false, '後から出たクリーチャーは強制しない');
 });

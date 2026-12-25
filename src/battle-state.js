@@ -417,6 +417,8 @@
       const pm = t.match(PFX), pfx = pm && pm[1], body = pm ? t.slice(pm[0].length) : t;
       if (!prefixActive(s, pfx, uid, attacker)) continue;
       let m;
+      // 「このターン、」の一時効果（照準野郎ジルバの SS：使った時に他のクリーチャーへ付ける）と、ほかのクリーチャーに与える行（下で見る）は、自分の常在の能力ではない
+      if (TEMPORARY.test(body) || /^(?:このターン、)?バトルゾーンにある/.test(body)) continue;
       // 「攻撃でき、「パワーアタッカー+4000」を得る」（肉弾兵ウルティモ）の「攻撃でき、」も読む
       if (/(?:タップされていない|タップされてない|アンタップしている)クリーチャーを攻撃(?:できる|することができる|でき、|することができ、)/.test(body)) {
         const cond = body.match(/^(.+?)、このクリーチャーの/);
@@ -426,6 +428,14 @@
       }
       if ((m = body.match(/(?:タップされていない|タップされてない)((?:光|水|闇|火|自然)(?:と(?:光|水|闇|火|自然))*)のクリーチャーを攻撃できる/))) {
         if (ti && m[1].split('と').some((cv) => ti.civ.includes(cv))) return true;
+      }
+    }
+    // 龍炎鳳エターナル・フェニックス「バトルゾーンにある自分の、ドラゴンまたはフェニックスはすべて、〜攻撃できる」（自分自身も含む）・
+    // チッタ・ペロル「バトルゾーンにあるドラゴンはすべて、〜」（どちらのプレイヤーのドラゴンも）
+    for (const u of s.order) for (const src of s.players[u].battle) {
+      for (const t of (s.infoOf(src.id) || { text: [] }).text) {
+        const m = t.match(/^バトルゾーンにある(自分の、?)?(他の)?(.+?)はすべて、タップされていないクリーチャーを攻撃できる/);
+        if (m && !(m[1] && u !== uid) && !(m[2] && src.k === attacker.k) && specList(m[3], infoC(s, attacker))) return true;
       }
     }
     return false;
@@ -714,7 +724,7 @@
     const uid = ownerOf(s, c.k), info = s.infoOf(c.id);
     if (!uid || !info) return false;
     if (info.text.some((t) => MUST_ATK.test(t))) return true;
-    if ((s.forced || []).some((e) => e.turn === s.turn && (e.k ? e.k === c.k : e.uid === uid))) return true;
+    if ((s.forced || []).some((e) => e.turn === s.turn && (e.k ? e.k === c.k && (e.ent == null || e.ent === (c.entered | 0)) : e.uid === uid))) return true;
     for (const u of s.order) for (const src of s.players[u].battle) {
       const si = s.infoOf(src.id);
       if (!si) continue;
@@ -2013,8 +2023,9 @@
         }
         const tp = s.players[a.target];
         if (!tp) return false;
-        (s.forced ||= []).push({ uid: a.target, turn });
-        log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${tp.name}のクリーチャーはすべて、次のターン可能であれば攻撃する`);
+        // 唱えた時にいるクリーチャーだけ（後から出たクリーチャーは強制しない。強制突撃 dmwiki）。出し直したものに効かないよう、出たターン（ent）も覚える
+        for (const b of tp.battle) if (rules.isCreature(s.infoOf(b.id))) (s.forced ||= []).push({ k: b.k, ent: b.entered | 0, turn });
+        log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${tp.name}のクリーチャーはすべて、${turn === s.turn ? 'このターン' : '次のターン'}可能であれば攻撃する`);
         return true;
       }
       case 'draw': {

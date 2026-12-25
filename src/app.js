@@ -4465,11 +4465,12 @@
         return /マナゾーンのカード/.test(text) ? pickAnd(['mana'], 'マナゾーンからシールドに加える', (k) => mv(k, 'shield'))  : /手札/.test(text) ? pickAnd(['hand'], '手札をシールドに加える', (k) => mv(k, 'shield')) : /山札/.test(text) || !/このクリーチャー|このカード|この呪文/.test(text) ? null : { desc: 'このカードをシールドに加える', run: async () => { mv(src.k, 'shield'); return true; } };
       case 'mustAttack': {
         // 強制突撃・ファントム・ベール（相手のクリーチャーすべて）、魂縛（相手のクリーチャー1体）
-        const turn = s.turn + 1;
+        // 「自分の次のターンのはじめまで」：自分のターンに唱えたら相手の次のターン、相手のターンに（S・トリガーで）唱えたらその相手のターン
+        const turn = s.active === me ? s.turn + 1 : s.turn;
         const srcId = (() => { const f = src.k && DMBattle.find(s, src.k); return f ? f.card.id : undefined; })();
         if (/種族|このターン|このクリーチャー(?:は|の攻撃)/.test(text.replace(/[｢「]このクリーチャーは可能であれば攻撃する[｣」]/, ''))) return null;
-        if (/相手のクリーチャーを1体選/.test(text)) return { ...pickAnd(['battle'], '次のターン攻撃させる', (k) => send({ t: 'force', k, turn, src: srcId })), desc: '相手のクリーチャー1体を、次のターン「可能であれば攻撃する」にする' };
-        if (/相手のクリーチャー(?:はすべて|は)/.test(text)) return { desc: '相手のクリーチャーすべてを、次のターン「可能であれば攻撃する」にする', auto: true, run: async () => { send({ t: 'force', target: opp, turn, src: srcId }); return true; } };
+        if (/相手のクリーチャーを1体選/.test(text)) return { ...pickAnd(['battle'], '可能であれば攻撃させる', (k) => send({ t: 'force', k, turn, src: srcId })), desc: '相手のクリーチャー1体を、自分の次のターンのはじめまで「可能であれば攻撃する」にする' };
+        if (/相手のクリーチャー(?:はすべて|は)/.test(text)) return { desc: '相手のクリーチャーすべて（いまいるもの）を、自分の次のターンのはじめまで「可能であれば攻撃する」にする', auto: true, run: async () => { send({ t: 'force', target: opp, turn, src: srcId }); return true; } };
         return null;
       }
       case 'shieldPeek': return { desc: 'シールドを見る（相手のシールドを押して「見る」）', run: async () => true };

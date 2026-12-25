@@ -313,7 +313,7 @@ test('DM06-09 #10：選ぶ画面の見出しは、どの label でも自然な�
     [['battle'], '手札に戻す', '手札に戻すクリーチャーを選んでください'],
     [['battle'], '墓地に置く', '墓地に置くクリーチャーを選んでください'],
     [['battle'], '山札の上に置く', '山札の上に置くクリーチャーを選んでください'],
-    [['battle'], '次のターン攻撃させる', '次のターン攻撃させるクリーチャーを選んでください'],
+    [['battle'], '可能であれば攻撃させる', '可能であれば攻撃させるクリーチャーを選んでください'],
     [['hand'], '手札を捨てる', '捨てる手札を選んでください'],
     [['hand'], '手札をシールドに加える', 'シールドに加える手札を選んでください'],
     [['shield'], 'シールドを墓地に置く', '墓地に置くシールドを選んでください'],
@@ -390,4 +390,19 @@ test('DM10-13 #4：偶発と弾幕の要塞は「6000+」のパワーを6000と�
   await A.get('specialPlan')(t, { k: 'cyo' }).run();
   assert.deepStrictEqual(moves, [['cbr', 'grave']]);
   for (const n of ['ロイヤル・ドリアン', 'マッチョ・メロン', 'ニンジャ・パンプキン']) assert.deepStrictEqual(A.byName(n).races, ['ワイルド・ベジーズ'], n);
+});
+
+test('DM10-13 #5：魂縛・強制突撃は相手のターンに唱えるとそのターン', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.v.battle = [mk('青銅の鎧', 'br')];
+  const sent = [];
+  A.set('send', (a) => sent.push(a)); A.set('sleep', async () => {});
+  const t = A.byName('強制突撃').text.find((x) => /可能であれば攻撃/.test(x));
+  st.active = 'v';
+  await A.get('effectPlan')({ type: 'mustAttack' }, t, { k: 'cks' }).run();
+  assert.strictEqual(sent.at(-1).turn, st.turn, '相手のターンに唱えたら、そのターン');
+  st.active = 'u';
+  await A.get('effectPlan')({ type: 'mustAttack' }, t, { k: 'cks' }).run();
+  assert.strictEqual(sent.at(-1).turn, st.turn + 1, '自分のターンに唱えたら、相手の次のターン');
 });
