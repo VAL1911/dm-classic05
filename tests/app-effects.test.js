@@ -541,3 +541,43 @@ test('DM10-13 #9：メロッペがいると、「選ぶ」効果で相手のシ�
   await A.get('effectPlan')({ type: 'shieldToGrave' }, gz, { k: 'cgz' }).run();
   assert.strictEqual(asked.length, 0);
 });
+
+test('DM10-13 #10：墳墓のマナは両者を合わせて数える・象徴はブロッカー1枚・挽歌は唱えた時のクリーチャーだけ・スピリチュアルスター・宝剣は相手を待つ', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  const moves = [], sent = [];
+  A.set('mv', (k, to) => moves.push([k, to])); A.set('send', (a) => sent.push(a)); A.set('sleep', async () => {}); A.set('toast', () => {});
+  const sp = (n, re, src = 'cs') => A.get('specialPlan')(A.byName(n).text.find((t) => re.test(t)), { k: src }).run();
+  // 墳墓：自分と相手に1枚ずつの同名カードも墓地へ
+  st.players.u.mana = [mk('青銅の鎧', 'm1'), mk('アクア・ガード', 'm2')]; st.players.v.mana = [mk('青銅の鎧', 'm3')];
+  await sp('天使と悪魔の墳墓', /マナゾーンに同じ名前/);
+  assert.deepStrictEqual(moves.map((m) => m[0]).sort(), ['cm1', 'cm3']);
+  // 象徴：ブロッカーが2枚なら1枚を選ぶ。残りは山札の下へ
+  moves.length = 0;
+  st.players.u.reveal = []; const shown = [mk('アクア・ガード', 'r1'), mk('アクア・ガード', 'r2'), mk('青銅の鎧', 'r3'), mk('青銅の鎧', 'r4')];
+  A.set('send', (a) => { sent.push(a); if (a.t === 'revealTop') st.players.u.reveal.push(...shown); });
+  let picked; A.set('askPick', async (t, cs) => { picked = cs.map((c) => c.k); return [cs[1].k]; });
+  let bottom; A.set('toBottomInOrder', async (cs) => { bottom = cs.map((c) => c.k); });
+  await sp('守護と偶然の象徴', /ブロッカー/);
+  assert.deepStrictEqual(picked, ['cr1', 'cr2']); assert.deepStrictEqual(moves, [['cr2', 'hand']]); assert.deepStrictEqual(bottom, ['cr1', 'cr3', 'cr4']);
+  // 挽歌：ブレイクの能力は唱えた時にいるクリーチャーだけ（ks）
+  st.players.u.battle = [mk('青銅の鎧', 'b1')]; sent.length = 0;
+  await sp('獣達の挽歌', /ブロックされた時/);
+  assert.deepStrictEqual(sent.find((a) => a.t === 'playerFx').ks, ['cb1']);
+  // スピリチュアルスター：ドラゴンから進化するものだけ
+  moves.length = 0;
+  st.players.u.deck = [mk('超竜バジュラ', 'd1'), mk('青銅の鎧', 'd2'), mk('超巨岩獣ドボルガイザー', 'd3')];
+  A.set('askPick', async (t, cs) => { picked = cs.map((c) => c.k); return [cs[0].k]; });
+  await sp('スピリチュアルスター・ドラゴン', /進化する/);
+  assert.deepStrictEqual(picked, ['cd1']); assert.deepStrictEqual(moves, [['cd1', 'hand']]); assert.strictEqual(sent.at(-1).t, 'shuffle');
+  assert.ok(A.get('PARTIAL_MAY').test(A.byName('スピリチュアルスター・ドラゴン').text[1]), '山札を見るかは聞かない');
+  // 英知と追撃の宝剣：相手がクリーチャーを選び終わってから、マナを選ぶ
+  st.players.v.battle = [mk('青銅の鎧', 'v1'), mk('アクア・ガード', 'v2')]; st.players.v.mana = [mk('青銅の鎧', 'vm1'), mk('青銅の鎧', 'vm2'), mk('青銅の鎧', 'vm3')];
+  st.asks = []; const order = [];
+  A.set('send', (a) => { sent.push(a); if (a.t === 'ask') { order.push('ask:' + a.zone); st.asks.push({ id: 'q' + st.asks.length, by: 'u', kind: a.kind, done: false }); } });
+  A.set('sleep', async () => { const q = st.asks.find((x) => !x.done); if (q) { q.done = true; order.push('answered'); } });
+  st.players.v.battle.push(mk('青銅の鎧', 'v3'));
+  A.set('askPick', async (t, cs) => { order.push('pick:' + (/マナ/.test(t) ? 'mana' : 'cre')); return cs.slice(0, 2).map((c) => c.k); });
+  await sp('英知と追撃の宝剣', /2体選ぶ/);
+  assert.deepStrictEqual(order, ['pick:cre', 'ask:battle', 'answered', 'pick:mana', 'ask:mana']);
+});

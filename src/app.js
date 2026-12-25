@@ -3184,6 +3184,20 @@
       for (const k of ks || []) mv(k, 'hand');
     }],
     // ---- DM-10〜13 の見直しで直した行 ----
+    // スピリチュアルスター・ドラゴン：山札から、種族にドラゴンとあるクリーチャーから進化するクリーチャーを1体、見せて手札へ（0か1体）。その後シャッフル
+    [/^このクリーチャーをバトルゾーンに出した時、自分の山札を見る。その中から、種族にドラゴンとあるクリーチャーから進化するクリーチャーを1体選び、相手に見せてから自分の手札に加えてもよい/, '山札から、ドラゴンから進化するクリーチャーを1体見せて手札へ。その後シャッフル', async () => {
+      const me = bt.net.uid;
+      const fromDragon = (x) => { // 進化元の指定の行に「ドラゴン」を含む種族がある
+        const l = (x.text || []).find((t) => /^進化V?\s*[−\-ー:：]/.test(t)), m = l && l.match(/^進化V?\s*[−\-ー:：]\s*(?:自分の)?(.+?)(?:を重ねた上|の上)に置く/);
+        return !!m && m[1].replace(/1体/g, '').split(/と|または/).some((r) => r.includes('ドラゴン'));
+      };
+      send({ t: 'look' });
+      const cs = bt.state.players[me].deck.filter((x) => { const i = card(x.id); return R.isCreature(i) && i.type.includes('進化') && fromDragon(i); }).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
+      if (!cs.length) toast('山札に、ドラゴンから進化するクリーチャーがありません');
+      const ks = cs.length ? await askPick('相手に見せて手札に加えるクリーチャーを選んでください（ドラゴンから進化するもの。加えなくてもよい）', cs, 0, 1) : [];
+      if (!ks) return false;
+      if (ks.length) { send({ t: 'chat', text: `山札から見せて手札に加える：「${card(DMBattle.find(bt.state, ks[0]).card.id).name}」` }); mv(ks[0], 'hand'); await sleep(60); }
+      send({ t: 'shuffle' }); }],
     // 緊急再誕：自分のクリーチャーを1体破壊してもよい。そうしたら、マナの枚数以下のコストのクリーチャーを1体、手札から出す（進化は進化元がある時だけ）
     [/^自分のクリーチャーを1体破壊してもよい。そうしたら、自分のマナゾーンにあるカードの枚数以下のコストを持つクリーチャーを1体、手札から出す/, '自分のクリーチャーを1体破壊し、マナの枚数以下のコストのクリーチャーを手札から出す', async () => {
       const me = bt.net.uid;
@@ -3410,8 +3424,12 @@
       const me = bt.net.uid, before = bt.state.players[me].reveal.length;
       send({ t: 'revealTop', n: 4 }); await sleep(150);
       const shown = bt.state.players[me].reveal.slice(before), isBlocker = (c) => card(c.id).text.some((t) => /^(?:(?:光|水|闇|火|自然|ドラゴン)・?)*ブロッカー(?=$|[（(])/.test(t));
-      for (const c of shown.filter(isBlocker)) { mv(c.k, 'hand'); await sleep(60); }
-      await toBottomInOrder(shown.filter((c) => !isBlocker(c)).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'reveal' })));
+      // 手札に加える「ブロッカー」を持つカードは1枚（「他の3枚」。dmwiki《守護と偶然の象徴》）。2枚以上なら選ぶ
+      const bl = shown.filter(isBlocker);
+      const pick = bl.length <= 1 ? bl.map((c) => c.k) : await askPick('手札に加える「ブロッカー」を持つカードを1枚選んでください', bl.map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'reveal', label: '表向き', open: true })), 1, 1);
+      const take = (pick && pick.length ? pick : bl.slice(0, 1).map((c) => c.k));
+      for (const k of take) { mv(k, 'hand'); await sleep(60); }
+      await toBottomInOrder(shown.filter((c) => !take.includes(c.k)).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'reveal' })));
     }],
     // 凶骨の邪将クエイクス：自分の他の闇のクリーチャー1体につき、相手の手札を見ないで1枚捨てさせる
     [/^このクリーチャーをバトルゾーンに出した時、バトルゾーンにある自分の他の闇のクリーチャー1体につき相手の手札を1枚見ないで選び、捨てさせる/, '自分の他の闇のクリーチャーの数だけ、相手の手札を見ないで捨てさせる', (src) => {
@@ -3546,8 +3564,15 @@
       const oc = s.players[opp].battle.filter((c) => R.isCreature(card(c.id)) && !R.untargetable(s, c, me)).map((c) => ({ k: c.k, id: c.id, uid: opp, zone: 'battle' }));
       const ck = oc.length <= 2 ? oc.map((c) => c.k) : await askPick('相手のクリーチャーを2体選んでください', oc, 2, 2);
       if (!ck) return false;
-      if (ck.length) send({ t: 'ask', to: opp, kind: 'oneOfTwo', n: 1, ks: ck, rest: 'destroy', zone: 'battle', text: '選ばれたクリーチャーのうち1体を手札に加え、もう1体を破壊する', ...srcOf(src) });
-      const om = s.players[opp].mana.map((c) => ({ k: c.k, id: c.id, uid: opp, zone: 'mana' }));
+      if (ck.length) {
+        const before = new Set((bt.state.asks || []).map((x) => x.id));
+        send({ t: 'ask', to: opp, kind: 'oneOfTwo', n: 1, ks: ck, rest: 'destroy', zone: 'battle', text: '選ばれたクリーチャーのうち1体を手札に加え、もう1体を破壊する', ...srcOf(src) });
+        // 「その後」：相手が選び終わってから、マナを選ぶ（最大3分待つ）
+        let x = null;
+        for (let i = 0; i < 600 && !(x && x.done); i++) { await sleep(300); x = (bt.state.asks || []).find((y) => !before.has(y.id) && y.by === me && y.kind === 'oneOfTwo'); }
+        if (!x || !x.done) toast('相手がまだ選んでいませんが、マナを選びます');
+      }
+      const om = bt.state.players[opp].mana.map((c) => ({ k: c.k, id: c.id, uid: opp, zone: 'mana' }));
       const mk = om.length <= 2 ? om.map((c) => c.k) : await askPick('相手のマナゾーンのカードを2枚選んでください', om, 2, 2);
       if (!mk) return false;
       if (mk.length) send({ t: 'ask', to: opp, kind: 'oneOfTwo', n: 1, ks: mk, rest: 'grave', zone: 'mana', text: '選ばれたマナのうち1枚を手札に戻し、もう1枚を墓地に置く', ...srcOf(src) });
@@ -3619,8 +3644,8 @@
       for (const c of sameName(allCreatures())) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); }
     }],
     [/^マナゾーンに同じ名前のカードが2枚以上あれば、それらをすべて持ち主の墓地に置く/, 'マナゾーンに同じ名前のカードが2枚以上あれば、それらをすべて墓地へ', async () => {
-      // 同じ名前はそれぞれのマナゾーンの中で数える
-      for (const u of bt.state.order) for (const c of sameName(bt.state.players[u].mana)) { mv(c.k, 'grave'); await sleep(60); }
+      // 同じ名前は両方のプレイヤーのマナゾーンを合わせて数える（公式Q&A、dmwiki《天使と悪魔の墳墓》）
+      for (const c of sameName(bt.state.order.flatMap((u) => bt.state.players[u].mana))) { mv(c.k, 'grave'); await sleep(60); }
     }],
     [/^このターン、自分のクリーチャーが破壊される時、墓地に置くかわりに自分のマナゾーンに置く/, 'このターン、自分のクリーチャーが破壊される時、墓地のかわりにマナゾーンへ', (src) => {
       send({ t: 'playerFx', kind: 'destroyToMana', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
@@ -3950,7 +3975,8 @@
     [/^このターンの終わりまで、バトルゾーンにある自分のクリーチャーすべてのパワーは\+4000され、「このクリーチャーが相手プレイヤーを攻撃してブロックされた時、相手のシールドを1枚ブレイクする」を得る/, '自分のクリーチャーすべてのパワー+4000。相手プレイヤーを攻撃してブロックされたら、相手のシールドを1枚ブレイク', (src) => {
       const mine = bt.state.players[bt.net.uid].battle.filter((c) => R.isCreature(card(c.id)));
       if (mine.length) send({ t: 'buff', k: mine[0].k, more: mine.slice(1).map((c) => c.k), power: 4000, ...srcOf(src) });
-      send({ t: 'playerFx', kind: 'blockedBreak', target: bt.net.uid, until: bt.state.turn, n: 1, ...srcOf(src) }); }],
+      // 与える能力も、唱えた時にいるクリーチャーだけ（ks）
+      if (mine.length) send({ t: 'playerFx', kind: 'blockedBreak', target: bt.net.uid, until: bt.state.turn, n: 1, ks: mine.map((c) => c.k), ...srcOf(src) }); }],
     [/^S・トリガーX$/, 'S・トリガーX：自分のクリーチャー1体にクロス', async (src) => {
       const me = bt.net.uid, f = src.k && DMBattle.find(bt.state, src.k);
       if (!f || f.zone !== 'battle' || f.parent) return;
@@ -4780,7 +4806,7 @@
   /** 「〜てもよい」が山札から探す部分（選ぶ枚数）だけにかかる行：行全体には「使う／使わない」を聞かず、山札は必ず見てシャッフルする */
   const optionalInsideSearch = (l) => (l.effects[0] || {}).type === 'search' && !!(searchSpec(l.text) || {}).may;
   /** 「〜てもよい」が行の後半だけにかかる行（前半は強制）：行全体には「使う／使わない」を聞かない（雷撃と火炎の城塞） */
-  const PARTIAL_MAY = /^相手のパワー3000以下のクリーチャーを1体破壊する。その後、相手のクリーチャーを1体選び、タップしてもよい|^(?:SS\s*[−\-ー]\s*)?このターン、自分のクリーチャーが攻撃する時、カードを1枚引いてもよい/; // インスペクト・シード：引くかは攻撃の時に聞く
+  const PARTIAL_MAY = /^相手のパワー3000以下のクリーチャーを1体破壊する。その後、相手のクリーチャーを1体選び、タップしてもよい|^(?:SS\s*[−\-ー]\s*)?このターン、自分のクリーチャーが攻撃する時、カードを1枚引いてもよい|^このクリーチャーをバトルゾーンに出した時、自分の山札を見る。その中から、種族にドラゴンとあるクリーチャーから進化するクリーチャーを1体選び/; // インスペクト・シード：引くかは攻撃の時に聞く。スピリチュアルスター：山札は必ず見て、選ぶ時に0枚にできる
   async function runStep(item, skip) {
     if (bt.effBusy) return;
     bt.effBusy = true;
@@ -5600,7 +5626,7 @@
     const duel = started; // 対戦中：盤面だけを画面いっぱいに出す（観戦者も同じ形）
     // 操作ボタン：対戦中は自分の山札・墓地の列に縦に並べる
     const controls = started && seated ? h('div.controls', null,
-      h('button.btn.primary', { disabled: !myTurn || effLock() || !!s.pending || s.asks.some((x) => x.by === me && !x.done), onclick: () => endTurnFlow('end', confirmEndTurn), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
+      (s.exReady && s.exReady.uid === me && myTurn) ? null : h('button.btn.primary', { disabled: !myTurn || effLock() || !!s.pending || s.asks.some((x) => x.by === me && !x.done), onclick: () => endTurnFlow('end', confirmEndTurn), title: '相手のターンになり、相手のカードのアンタップと1枚ドローが自動で行われます' }, 'ターン終了'),
       s.exReady && s.exReady.uid === me && myTurn ? h('button.btn.ex', {
         disabled: effLock(),
         onclick: () => endTurnFlow('extraTurn', () => askConfirm(`このターンを終えて、EXターン（追加ターン）を始めます。\n自分のカードをすべてアンタップして1枚ドローします（「${s.exReady.name}」）。`, 'EXターン開始')),

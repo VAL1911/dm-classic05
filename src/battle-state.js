@@ -1334,7 +1334,7 @@
     const info = s.infoOf(atk.card.id);
     if (has(info, /^このクリーチャーがブロックされるとき、相手のシールドが1枚でもあれば、そのうちの1枚をブレイクする/)) return info.name;
     if (pd.target === 'player' && info && info.text.some((t) => /^TR\s*[−\-ー]\s*このクリーチャーが相手プレイヤーを攻撃してブロックされたとき、相手のシールドが1枚でもあれば/.test(t)) && prefixActive(s, 'TR', pd.by, atk.card)) return info.name;
-    const fx = (s.playerFx || []).find((x) => x.uid === pd.by && x.until >= s.turn && x.kind === 'blockedBreak' && (!x.civ || info.civ.includes(x.civ)) && (!x.n || pd.target === 'player'));
+    const fx = (s.playerFx || []).find((x) => x.uid === pd.by && x.until >= s.turn && x.kind === 'blockedBreak' && (!x.civ || info.civ.includes(x.civ)) && (!x.n || pd.target === 'player') && (!x.ks || x.ks.includes(pd.k))); // ks：唱えた時にいたクリーチャーだけ（獣達の挽歌）
     return fx ? (fx.src ? s.nameOf(fx.src) : 'このターンの効果') : null;
   }
   /** このターンにシールドをブレイクしたクリーチャー（ターボラッシュの判定用。ターンが変わると消す） */
@@ -1839,6 +1839,7 @@
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
         if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure', 'blockedBreak', 'sekihi', 'collapse', 'anyPlayer', 'breakDraw', 'attackDraw'].includes(a.kind) || !s.players[a.target]) return false;
         const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)), srcK: a.srcK ? String(a.srcK).slice(0, 20) : null };
+        if (Array.isArray(a.ks)) x.ks = a.ks.filter((k) => typeof k === 'string').slice(0, 40).map((k) => k.slice(0, 20)); // 効果を受けるクリーチャー（唱えた時にいたもの）
         if (x.kind === 'collapse') { x.by = a.by; (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、${s.players[x.uid].name}のクリーチャーが破壊された時、${s.players[x.uid].name}はマナとシールドを1枚ずつ墓地に置く`); return true; }
         if (x.kind === 'sekihi') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーを召喚した時、山札から同じ名前のクリーチャーを1体出してもよい`); return true; }
         if (x.kind === 'blockedBreak') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分の${x.civ ? x.civ + 'の' : ''}クリーチャーが${x.n ? '相手プレイヤーを' : ''}攻撃してブロックされた時、相手のシールドを1枚ブレイクする`); return true; }
@@ -2010,6 +2011,8 @@
       }
       case 'end': {
         if (s.active !== a.by) return warn(`${p.name} のターンではありません`);
+        // 無双竜機ボルバルザーク・聖剣炎獣バーレスク：追加ターンは必ず行う（普通のターン終了で飛ばせない）
+        if (s.exReady && s.exReady.uid === a.by) return warn(`「${s.exReady.name}」の追加ターンがあるので、「EXターン開始」でターンを終えてください`);
         // 相手がまだ答えていない「〜してもよい」の確認があれば、ターンを終えずに待つ
         if (s.offers.some((o) => o.uid !== a.by && offerIntact(s, o))) return warn('相手が確認に答えるまで、ターンを終えられません');
         // 攻撃の途中（ブロック・S・トリガーの確認・バトルの結果待ち）や、相手に選ばせている途中はターンを終えられない

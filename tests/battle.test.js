@@ -167,7 +167,9 @@ test('EXターン：ボルバルザークは出たターンだけ、バーレス
   assert.ok(!r.S().exReady, 'バーレスクはバトルゾーンにいるだけでは追加ターンを得ない');
   const bol = r.put(r.P, '無双竜機ボルバルザーク');
   assert.ok(r.S().exReady, 'ボルバルザークは出たターンに追加ターンを得る');
-  s = r.add(r.P, 'end'); s = r.add(r.O, 'end');
+  s = r.add(r.P, 'end');
+  assert.strictEqual(s.active, r.P, '追加ターンは必ず行う（普通のターン終了では飛ばせない。DM10-13 #10）');
+  s = r.add(r.P, 'extraTurn'); s = r.add(r.P, 'end'); s = r.add(r.O, 'end');
   assert.ok(!s.exReady, '前のターンから残っているボルバルザークでは追加ターンを得ない');
   r.add(r.P, 'move', { k: bol, to: 'hand' });
   s = r.add(r.P, 'attack', { k: bur, target: 'player' });
@@ -180,7 +182,7 @@ test('EXターン：ボルバルザークは出たターンだけ、バーレス
     else break;
   }
   s = r.add(r.P, 'extraTurn');
-  assert.strictEqual(s.active, r.P); assert.strictEqual(s.turn, 4, 'EXターンが始まる');
+  assert.strictEqual(s.active, r.P); assert.strictEqual(s.turn, 5, 'EXターンが始まる');
 });
 test('S・トリガーで出たクリーチャーも「タップして出る」効果を受ける（聖霊王エルフェウス）', () => {
   const r = stRoom(['聖霊王エルフェウス', '予言者コロン', ...DECK.slice(0, 8)]);
