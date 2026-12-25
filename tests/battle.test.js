@@ -2209,3 +2209,19 @@ test('DM10-13 #3：バトル・コロシアムのその他のクリーチャー�
   assert.strictEqual(t('v', '聖皇エール・ソニアス'), true);
   assert.strictEqual(t('u', '青銅の鎧'), false); assert.strictEqual(t('v', 'アクア・ガード'), false);
 });
+
+test('DM10-13 #4：常在のパワー（「すべて」は自分も・ザック・ランバー）とパワーアタッカーの値（与えている行だけ）', () => {
+  // 予言者ラメール：WS（3体）で自分のクリーチャーすべて +1000。自分自身も
+  let { s, get } = board(['予言者ラメール', '予言者ラメール', '予言者ラメール', '青銅の鎧'], []);
+  assert.deepStrictEqual(s.players.u.battle.map((b) => B.rules.power(s, b)), [4500, 4500, 4500, 4000]);
+  // ザック・ランバー：マナがすべてタップされている時 +2000
+  ({ s, get } = board(['剣撃士ザック・ランバー'], [], { u: { mana: ['青銅の鎧', '青銅の鎧'] } }));
+  const zk = get('u', '剣撃士ザック・ランバー');
+  assert.strictEqual(B.rules.power(s, zk), 1000);
+  s.players.u.mana.forEach((m) => { m.tapped = true; });
+  assert.strictEqual(B.rules.power(s, zk), 3000);
+  // 霊光の化身（タップ中、自分の他のクリーチャーに +1500）と相手のシェル・レガシー（相手の光と火に +3000）
+  ({ s, get } = board([['霊光の化身', { tapped: true }], '青銅の鎧'], ['シェル・レガシー']));
+  const br = get('u', '青銅の鎧');
+  assert.strictEqual(B.rules.power(s, br, true) - B.rules.power(s, br), 1500, '与えていないシェル・レガシーの値は拾わない');
+});

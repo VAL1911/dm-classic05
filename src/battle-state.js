@@ -223,11 +223,13 @@
     return null;
   }
   /** 「自分のシールドが1枚もない時、〜」「このカードがどのクリーチャーにもクロスされていない時、〜」：常在の条件を外した本文。条件を満たさなければ null */
-  const STATIC_COND = /^(自分のシールドが1枚もない時|このカードがどのクリーチャーにもクロスされていない時|バトルゾーンに(?:自分|相手)の.+?が1体でもあれば|バトルゾーンに自分の他の.+?があれば)、/;
+  const STATIC_COND = /^(自分のマナゾーンのカードがすべてタップされている時|自分のシールドが1枚もない時|このカードがどのクリーチャーにもクロスされていない時|バトルゾーンに(?:自分|相手)の.+?が1体でもあれば|バトルゾーンに自分の他の.+?があれば)、/;
   function staticBody(s, body, uid, src) {
     const m = body.match(STATIC_COND);
     if (!m) return body;
     let cond = m[1];
+    // 剣撃士ザック・ランバー：自分のマナゾーンのカードがすべてタップされている時（マナが0枚の時は満たさない）
+    if (cond === '自分のマナゾーンのカードがすべてタップされている時') { const mana = s.players[uid].mana; return mana.length && mana.every((x) => x.tapped) ? body.slice(m[0].length) : null; }
     const om = cond.match(/^バトルゾーンに自分の他の(.+?)があれば$/);
     if (om) cond = `バトルゾーンに自分の${om[1]}が他に1体でもあれば`;
     return condOK(s, cond, uid, src) === true ? body.slice(m[0].length) : null;
@@ -308,8 +310,8 @@
       }
     }
     // 他のカード（バトルゾーンのクリーチャーとクロスギア）の能力
+    // 自分自身の「自分のクリーチャーすべて」も数える（予言者ラメール・星雲の精霊キルスティン）。「他の」は specMatch が除く
     for (const u of s.order) for (const srcCard of s.players[u].battle.flatMap((b) => [b, ...b.gears])) {
-      if (srcCard.k === c.k) continue;
       const info = s.infoOf(srcCard.id);
       if (!info) continue;
       for (const t of info.text) {
@@ -338,29 +340,34 @@
     powerDepth++;
     try { return rules.power(s, c) >= n; } finally { powerDepth--; }
   };
-  function staticKeyword(s, c, kwName, noTmp) {
+  /**
+   * hits を渡すと、能力を与えている行（常在の能力・ほかのカードの能力）をすべて集めて返す（grantedPA で、実際に与えている「パワーアタッカー+N」の値を見るため）。
+   * そのときクロスギアと前置きつきの自分の行（SV−パワーアタッカー+N など）は集めない（grantedPA が別に数える）
+   */
+  function staticKeyword(s, c, kwName, noTmp, hits) {
     const uid = ownerOf(s, c.k);
     if (!uid) return false;
-    if (!noTmp && tmpKw(s, c, kwName)) return true;
+    if (!hits && !noTmp && tmpKw(s, c, kwName)) return true;
     const q = '「' + kwName;
+    const hit = (t) => { if (!hits) return true; hits.push(t); return false; };
     // クロスギアで得る能力：「これをクロスしたクリーチャーは（、パワーがN以上の時、）「W・ブレイカー」を得る」
-    for (const g of gearInfos(s, c)) for (const t of g.text) {
+    if (!hits) for (const g of gearInfos(s, c)) for (const t of g.text) {
       const m = t.match(/^これをクロスしたクリーチャーは(?:、パワーが([0-9]+)以上の(?:時|とき)、)?(.+?)を得/);
       if (m && m[2].includes(q) && (!m[1] || powerAtLeast(s, c, +m[1]))) return true;
     }
     for (const { t } of abilityLines(s, c, uid)) {
       const pm = t.match(PFX), pfx = pm && pm[1], body = (pm ? t.slice(pm[0].length) : t).replace(/（[^）]*）/g, ''); // かっこ内の説明文（「バトルする時」など）は見ない
       if (!prefixActive(s, pfx, uid, c)) continue;
-      if (pfx && body.startsWith(kwName)) return true; // SV−ブロッカー など
+      if (pfx && body.startsWith(kwName)) { if (!hits) return true; continue; } // SV−ブロッカー など
       // 「このクリーチャーは、パワーが6000以上の時、「W・ブレイカー」を得る」
       const pw = body.match(/^このクリーチャーは、パワーが([0-9]+)以上の(?:時|とき)、「(.+?)」を得る/);
-      if (pw) { if (pw[2] === kwName && powerAtLeast(s, c, +pw[1])) return true; continue; }
+      if (pw) { if (pw[2] === kwName && powerAtLeast(s, c, +pw[1]) && hit(body)) return true; continue; }
       const sb = staticBody(s, body, uid, c);
       if (sb === null) continue;
-      if (sb !== body) { if (/^このクリーチャー(?:は|に|のパワーは\+[0-9]+され、)、?/.test(sb) && sb.includes(q) && /を(?:得|与え)/.test(sb)) return true; continue; } // ガザリアス・ドラゴン：「パワーは+4000され、「W・ブレイカー」を得る」
+      if (sb !== body) { if (/^このクリーチャー(?:は|に|のパワーは\+[0-9]+され、)、?/.test(sb) && sb.includes(q) && /を(?:得|与え)/.test(sb) && hit(sb)) return true; continue; } // ガザリアス・ドラゴン：「パワーは+4000され、「W・ブレイカー」を得る」
       if (TEMPORARY.test(body) || !body.includes(q)) continue;
       const m = body.match(/^(?:(.+?)、)?このクリーチャー(?:のパワーは\+[0-9]+され、|は|に)/);
-      if (m && /を(?:得|与え)/.test(body) && (!m[1] || condOK(s, m[1], uid, c))) return true;
+      if (m && /を(?:得|与え)/.test(body) && (!m[1] || condOK(s, m[1], uid, c)) && hit(body)) return true;
     }
     // 「自分のクリーチャーすべてに」は、能力を持つクリーチャー自身も含む（紅神龍ジャガルザー）。「他の」は specMatch で除く
     for (const u of s.order) for (const src of s.players[u].battle) {
@@ -374,10 +381,10 @@
         const m = body.match(/^(?:(このクリーチャーがバトルゾーンにある間|このクリーチャーがタップされている(?:時|間))、)?(?:バトルゾーンにある、?)?(.+?)(?:すべて)?(?:のパワーは\+[0-9]+され、|はすべて、?|は|に)、?「/);
         if (!m || /^このクリーチャー/.test(m[2])) continue;
         if (m[1] && !condOK(s, m[1], u, src)) continue;
-        if (specMatch(s, m[2].replace(/(?:はすべて|すべて)$/, ''), c, uid, src, u)) return true;
+        if (specMatch(s, m[2].replace(/(?:はすべて|すべて)$/, ''), c, uid, src, u) && hit(body)) return true;
       }
     }
-    return false;
+    return hits ? hits.length > 0 : false;
   }
 
   /** 攻撃されないか（attacker が攻撃しようとしているとき） */
@@ -631,14 +638,10 @@
       if (pm && pm[1] !== 'SV' && !prefixActive(s, pm[1], uid, c)) continue;
       if (pm && /^パワーアタッカー\+/.test(body)) sum += val(body);
     }
-    // 一時効果の分は上で足したので、ここでは常在の能力で得ているかだけを見る（ジージョのトンカチで +8000 になっていた）
-    if (staticKeyword(s, c, 'パワーアタッカー', true)) {
-      let best = 0;
-      const take = (t) => { best = Math.max(best, val(t)); };
-      for (const u of s.order) for (const src of s.players[u].battle) for (const t of (s.infoOf(src.id) || { text: [] }).text) if (/「パワーアタッカー\+/.test(t)) take(t);
-      for (const t of s.infoOf(c.id).text) if (/「パワーアタッカー\+/.test(t)) take(t);
-      sum += best;
-    }
+    // 常在の能力で得ている分：実際に与えている行の値だけを見て、一番大きいもの（霊光の化身とシェル・レガシーで、与えていない方の値を拾っていた）。
+    // 一時効果・クロスギア・前置きつきの自分の行は上で足したので除く（ジージョのトンカチで +8000 になっていた）
+    const hits = [];
+    if (staticKeyword(s, c, 'パワーアタッカー', true, hits)) sum += Math.max(0, ...hits.map(val));
     return sum;
   }
 

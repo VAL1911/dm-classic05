@@ -378,3 +378,16 @@ test('DM10-13 #3：pickCreatures は相手の選べないクリーチャーを�
   await A.get('tapAllWhere')(() => true);
   assert.deepStrictEqual(taps.sort(), ['cbr', 'cmu', 'cmy', 'cso'], '相手のウレックスだけタップしない（ソニアスは選ぶ効果ではないのでタップ）');
 });
+
+test('DM10-13 #4：偶発と弾幕の要塞は「6000+」のパワーを6000として比べる・ワイルド・ベジーズの表記', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.reveal = [mk('ボルシャック・ドラゴン', 'rv')];
+  st.players.v.battle = [mk('青銅の鎧', 'br'), mk('ボルメテウス・ホワイト・ドラゴン', 'bw')];
+  const moves = [];
+  A.set('send', () => {}); A.set('sleep', async () => {}); A.set('mv', (k, to) => moves.push([k, to]));
+  const t = A.byName('偶発と弾幕の要塞').text.find((x) => /クリーチャーが出るまで/.test(x));
+  await A.get('specialPlan')(t, { k: 'cyo' }).run();
+  assert.deepStrictEqual(moves, [['cbr', 'grave']]);
+  for (const n of ['ロイヤル・ドリアン', 'マッチョ・メロン', 'ニンジャ・パンプキン']) assert.deepStrictEqual(A.byName(n).races, ['ワイルド・ベジーズ'], n);
+});

@@ -3279,7 +3279,7 @@
       send({ t: 'revealUntil', stop: 'creature' }); await sleep(150);
       const rv = bt.state.players[me].reveal, cr = [...rv].reverse().find((c) => R.isCreature(card(c.id)));
       if (cr) {
-        const pw = +card(cr.id).power || 0;
+        const pw = parseInt(card(cr.id).power || '0', 10) || 0; // 「1000+」（パワーアタッカーなど）も数として読む
         for (const c of allCreatures().filter((x) => R.power(bt.state, x) < pw)) { mv(c.k, 'grave', { as: 'destroy' }); await sleep(60); }
       } else toast('クリーチャーが出ませんでした');
       await sleep(80);
