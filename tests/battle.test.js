@@ -2146,3 +2146,37 @@ test('DM06-09 #8：レジェンド・アタッカーの一時効果（種族の�
   br.tmp.kws.push('パワーアタッカー+1000');
   assert.strictEqual(B.rules.power(s, br, true) - B.rules.power(s, br), 5000, '重ねがけは足す');
 });
+
+test('DM06-09 #9：大自然の意志は一番上のカードだけをマナへ。進化元は重なりを保って残る（多段進化・進化V）', () => {
+  const mkSt = (top, under, gears = []) => {
+    const { s } = board([], []);
+    Object.assign(s, { log: [], asks: [], offers: [], events: {}, seed: 1, game: 1 });
+    s.players.u.name = 'A'; s.players.v.name = 'B';
+    let n = 0; const c = (nm) => ({ k: 'z' + (n++), id: byName(nm).id, tapped: false, under: [], gears: [] });
+    const evo = { ...c(top), tapped: true, entered: 4, under: under.map(c), gears: gears.map(c) };
+    s.players.v.battle.push(evo);
+    return { s, evo };
+  };
+  const names = (s) => s.players.v.battle.map((b) => [byId[b.id].name, b.under.map((u) => byId[u.id].name), b.tapped, b.entered, b.gears.length]);
+  // 普通の進化：下のクリーチャーが残る（タップ・出たターンを引き継ぐ）。クロスギアはクロスしたまま
+  let { s, evo } = mkSt('超竜ザシャック', ['ボルシャック・ドラゴン'], ['ヘル・ダブルクロー']);
+  B.apply(s, { id: 'm1', t: 'move', by: 'u', k: evo.k, to: 'mana', top: true });
+  assert.deepStrictEqual(s.players.v.mana.map((x) => byId[x.id].name), ['超竜ザシャック']);
+  assert.deepStrictEqual(names(s), [['ボルシャック・ドラゴン', [], true, 4, 1]]);
+  // 多段進化：1つ下の進化が一番上になる
+  ({ s, evo } = mkSt('超竜ザシャック', ['甲冑神龍エグゼキューター', '爆勇士ユーカーン']));
+  B.apply(s, { id: 'm1', t: 'move', by: 'u', k: evo.k, to: 'mana', top: true });
+  assert.deepStrictEqual(names(s), [['甲冑神龍エグゼキューター', ['爆勇士ユーカーン'], true, 4, 0]]);
+  // 進化Vの下の2体は別々のクリーチャー
+  ({ s, evo } = mkSt('超竜ザシャック', ['英霊王スターマン', '青銅の鎧', 'アクア・ガード']));
+  B.apply(s, { id: 'm1', t: 'move', by: 'u', k: evo.k, to: 'mana', top: true });
+  assert.deepStrictEqual(names(s), [['英霊王スターマン', ['青銅の鎧', 'アクア・ガード'], true, 4, 0]]);
+  ({ s, evo } = mkSt('英霊王スターマン', ['青銅の鎧', 'アクア・ガード'], ['ヘル・ダブルクロー']));
+  B.apply(s, { id: 'm1', t: 'move', by: 'u', k: evo.k, to: 'mana', top: true });
+  assert.deepStrictEqual(names(s).map((x) => x[0]), ['青銅の鎧', 'アクア・ガード', 'ヘル・ダブルクロー'], '進化Vの下は別々。クロスギアはどれにもクロスせずに残る');
+  // top を付けない移動（ほかの除去）は今まで通り進化元ごと
+  ({ s, evo } = mkSt('超竜ザシャック', ['ボルシャック・ドラゴン']));
+  B.apply(s, { id: 'm1', t: 'move', by: 'u', k: evo.k, to: 'hand' });
+  assert.strictEqual(s.players.v.battle.length, 0);
+  assert.strictEqual(s.players.v.hand.length, 2);
+});

@@ -4403,7 +4403,9 @@
       case 'returnToDeck': return /山札の(?:一番)?下/.test(text) ? pickAnd(['battle'], '山札の下に置く', (k) => mv(k, 'deck', { pos: 'bottom' })) : null;
       case 'toMana': {
         const zone = /手札/.test(text) ? 'hand' : /墓地/.test(text) ? 'grave' : /自分のシールドを/.test(text) ? 'shield' : 'battle';
-        return pickAnd([zone], `マナゾーンに置く（${{ hand: '手札', grave: '墓地', shield: 'シールド', battle: 'バトルゾーン' }[zone]}から）`, (k) => mv(k, 'mana'));
+        // 大自然の意志：「一番上のカードを持ち主のマナゾーンに置く」は一番上だけ（進化元はバトルゾーンに残る）
+        const top = zone === 'battle' && /一番上のカードを/.test(text);
+        return pickAnd([zone], `マナゾーンに置く（${{ hand: '手札', grave: '墓地', shield: 'シールド', battle: 'バトルゾーン' }[zone]}から）`, (k) => mv(k, 'mana', top ? { top: true } : {}));
       }
       case 'graveToHand': return pickAnd(['grave'], '墓地から手札に戻す', (k) => mv(k, 'hand'));
       case 'manaToHand': return /墓地とマナゾーンから/.test(text) ? pickAnd(['grave', 'mana'], '墓地とマナゾーンから手札に戻す', (k) => mv(k, 'hand')) : pickAnd(['mana'], 'マナゾーンから手札に戻す', (k) => mv(k, 'hand'));

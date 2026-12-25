@@ -1186,8 +1186,30 @@
 
   /** 太陽王ソウル・フェニックス：バトルゾーンを離れる時、一番上のカードだけが離れる */
   const soulSplit = (s, c) => c.under.length > 0 && has(s.infoOf(c.id), /^このクリーチャーがバトルゾーンを離れる時、一番上のカードだけがバトルゾーンから離れる/);
-  /** 進化元を、別々のクリーチャーとしてバトルゾーンに残す（タップの状態は引き継ぐ） */
-  function splitUnder(pl, c) { for (const u of c.under) { const x = fresh(u); x.tapped = !!c.tapped; x.entered = c.entered; pl.battle.push(x); } }
+  /**
+   * 一番上のカードだけが離れた時、残った進化元を重なりを保ってバトルゾーンに残す（総合ルール 801.4。大自然の意志・太陽王ソウル・フェニックス）。
+   * c.under は「すぐ下のカード, その下…」の順に平らに並んでいるので、進化のカードの数だけ下の山を読み直す：
+   * 多段進化は1つ下の進化が新しい一番上、進化Vの下の2体は別々のクリーチャー。タップの状態と出たターン（召喚酔い）は引き継ぐ。
+   * クロスギアは、残ったクリーチャーが1体ならクロスしたまま、2体以上ならバトルゾーンに残す（どれにクロスするか決まらないため）
+   */
+  function splitUnder(s, pl, c) {
+    const list = c.under;
+    const span = (i) => { // list[i] を一番上にした山の枚数
+      const info = s.infoOf(list[i].id), evo = !!info && info.type.includes('進化');
+      const k = !evo ? 0 : isEvoV(s, list[i].id) ? 2 : 1;
+      let len = 1;
+      for (let j = 0; j < k && i + len < list.length; j++) len += span(i + len);
+      return len;
+    };
+    const stacks = [];
+    for (let i = 0; i < list.length;) {
+      const len = span(i), top = fresh(list[i]);
+      top.under = list.slice(i + 1, i + len).map(fresh); top.tapped = !!c.tapped; top.entered = c.entered;
+      stacks.push(top); i += len;
+    }
+    pl.battle.push(...stacks);
+    if (stacks.length === 1) stacks[0].gears = c.gears.map(fresh); else for (const g of c.gears) pl.battle.push(fresh(g));
+  }
   /** タップされた状態でバトルゾーンに出るか（光器ドミニカ・バインド・シャドウ・聖霊王エルフェウス・サイレント・マジシャン） */
   function entersTapped(s, id, uid) {
     const info = s.infoOf(id);
@@ -1282,8 +1304,8 @@
     recordEvent(s, seedId, { t: 'leave', k: c.k, id: c.id, uid: d.p });
     d.list.splice(d.idx, 1);
     const moving = [fresh(c), ...(soulSplit(s, c) ? [] : c.under.map(fresh))];
-    if (soulSplit(s, c)) splitUnder(owner, c);
-    for (const g of c.gears) owner.battle.push(fresh(g));
+    if (soulSplit(s, c)) splitUnder(s, owner, c);
+    else for (const g of c.gears) owner.battle.push(fresh(g));
     const to = r ? r.to : 'grave';
     if (to === 'mana' && r && r.tapped) for (const x of moving) x.tapped = true;
     if (to === 'deck') owner.deck.push(...moving); else owner[to].push(...moving);
@@ -2676,8 +2698,9 @@
         const moving = [fresh(c)];
         if (!f.parent && f.zone === 'battle') {
           // 進化元は一緒に移動（太陽王ソウル・フェニックスは一番上だけ離れ、進化元は別々のクリーチャーとして残る）、クロスギアはバトルゾーンに残る
-          if (soulSplit(s, c)) splitUnder(dest, c); else for (const u of c.under) moving.push(fresh(u));
-          for (const g of c.gears) dest.battle.push(fresh(g));
+          // a.top：一番上のカードだけを動かす（大自然の意志）。進化元はバトルゾーンに残る
+          if (soulSplit(s, c) || (a.top && c.under.length)) splitUnder(s, dest, c);
+          else { for (const u of c.under) moving.push(fresh(u)); for (const g of c.gears) dest.battle.push(fresh(g)); }
         }
         // 進化クリーチャーを山札の上に置く順番（a.order：一番上から順のキー。持ち主が選ぶ）。なければ今まで通り（進化元が一番上）
         if (to === 'deck' && a.pos !== 'bottom' && Array.isArray(a.order) && a.order.length === moving.length && moving.every((x) => a.order.includes(x.k))) {
@@ -2692,7 +2715,7 @@
         const from = f.parent ? (f.sub === 'under' ? '進化元' : 'クロスギア') : ZONE_NAME[f.zone];
         const shown = PUBLIC[f.zone] || PUBLIC[to] || f.parent;
         const label = shown ? cn : '1枚';
-        const extra = moving.length > 1 ? `（進化元${moving.length - 1}枚も一緒に）` : '';
+        const extra = moving.length > 1 ? `（進化元${moving.length - 1}枚も一緒に）` : !f.parent && f.zone === 'battle' && c.under.length && (a.top || soulSplit(s, c)) ? '（一番上のカードだけ。進化元はバトルゾーンに残る）' : '';
         const verb = a.as === 'summon' ? `${cn}を召喚`
           : a.as === 'cast' ? `呪文${cn}を唱えた（${charger ? 'チャージャー：マナゾーンへ' : '墓地へ'}）`
           : a.as === 'generate' ? `${cn}をジェネレート`

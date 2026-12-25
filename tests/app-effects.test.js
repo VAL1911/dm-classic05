@@ -292,3 +292,14 @@ test('DM06-09 #8：レジェンド・アタッカーは、使った時点の自�
   assert.deepStrictEqual([b.k, ...(b.more || [])].sort(), ['cy1', 'cy2']);
   assert.strictEqual(b.power, 4000); assert.deepStrictEqual(b.races, ['アーマード・ドラゴン']); assert.deepStrictEqual(b.kws, ['W・ブレイカー']);
 });
+
+test('DM06-09 #9：大自然の意志は一番上のカードだけを動かす操作（top）を送る', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i, under = []) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under });
+  st.players.v.battle = [mk('超竜ザシャック', 'zs', [mk('ボルシャック・ドラゴン', 'bd')]), mk('青銅の鎧', 'br')];
+  const moves = [];
+  A.set('mv', (k, to, x) => moves.push([k, to, x])); A.set('sleep', async () => {});
+  const t = A.byName('大自然の意志').text[1];
+  await A.get('effectPlan')({ type: 'toMana' }, t, { k: 'cdw' }).run();
+  assert.deepStrictEqual(moves, [['czs', 'mana', { top: true }]], '相手の進化クリーチャーだけが候補で、一番上だけ');
+});
