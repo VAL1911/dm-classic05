@@ -2055,21 +2055,6 @@
   function queueSpecial(cardId, srcK, text, ctx) {
     bt.effQueue = [...(bt.effQueue || []), { id: Math.random().toString(36).slice(2), cardId, srcK, timing: 'event', line: { kind: 'ability', text, timing: 'event', effects: [{ type: 'special', ctx }], optional: false }, step: 0, asked: false }];
   }
-  /** 自分の山札の条件に合うクリーチャーを1体、バトルゾーンへ（出さなくてもよい）。出したカードのキー */
-  async function deckToBattle(pred, label) {
-    const me = bt.net.uid, cs = bt.state.players[me].deck.filter((x) => R.isCreature(card(x.id)) && pred(x)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
-    send({ t: 'chat', text: '山札を見た' });
-    if (!cs.length) { toast(`山札に${label}がありません`); return null; }
-    const ks = await askPick(`バトルゾーンに出す${label}を選んでください（出さなくてもよい）`, cs, 0, 1); if (!ks || !ks.length) return null;
-    mv(ks[0], 'battle'); await sleep(80); return ks[0];
-  }
-  /** 自分のマナゾーンの条件に合うクリーチャーを1体、バトルゾーンへ（min 0 なら出さなくてもよい） */
-  async function manaToBattle(pred, label, min = 0) {
-    const me = bt.net.uid, cs = bt.state.players[me].mana.filter((x) => R.isCreature(card(x.id)) && pred(x)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
-    if (!cs.length) { toast(`マナゾーンに${label}がありません`); return; }
-    const ks = await askPick(`バトルゾーンに出す${label}を選んでください${min ? '' : '（出さなくてもよい）'}`, cs, Math.min(min, cs.length), 1); if (!ks) return false;
-    if (ks.length) mv(ks[0], 'battle');
-  }
   /** 攻撃中に、相手のブロッカーを1体選んで「可能であればブロックする」にする（選ばなくてもよい） */
   async function pickLure(src, untappedOnly) {
     const s = bt.state, pd = s.pending, me = bt.net.uid;
@@ -2232,6 +2217,49 @@
 
   /** 自分のターン中、「ターンの終わりに」の能力を持つカードがあれば、ターン終了ボタンの近くに注意を出す */
   // ---------- ターンの終わりの処理 ----------
+  /** 進化クリーチャーなら、効果でバトルゾーンに出せるか（自分のバトルゾーンに進化元があるか）。進化でなければ true */
+  const canPutBattle = (id) => { const x = card(id), me = bt.net.uid; return !R.isCreature(x) || !x.type.includes('進化') || bt.state.players[me].battle.some((b) => R.evoOk(bt.state, id, b, me)); };
+  /**
+   * 効果で自分のカードをバトルゾーンに出す。進化クリーチャーは進化元を選んで重ねる（進化元がなければ出せない）。
+   * 出せたら true、進化元がない・選ぶのをやめたら false
+   */
+  async function putBattle(k, extra = {}) {
+    const s = bt.state, me = bt.net.uid, f = DMBattle.find(s, k), x = f && card(f.card.id);
+    if (!x) return false;
+    if (!R.isCreature(x) || !x.type.includes('進化')) { mv(k, 'battle', extra); return true; }
+    const lab = (b) => ({ k: b.k, id: b.id, uid: me, zone: 'battle', label: 'バトルゾーン' });
+    const srcs = s.players[me].battle.filter((b) => R.evoOk(s, x.id, b, me));
+    if (!srcs.length) { toast(`「${x.name}」の進化元がバトルゾーンにないので、出せません`); return false; }
+    const first = srcs.length === 1 ? [srcs[0].k] : await askPick(`「${x.name}」を重ねる進化元を選んでください`, srcs.map(lab), 1, 1);
+    if (!first || !first.length) return false;
+    const t = DMBattle.find(s, first[0]).card;
+    const isV = x.text.some((l) => /^進化V/.test(l)); // 進化V：進化元を2体
+    const pair = isV ? s.players[me].battle.filter((b) => b.k !== t.k && R.evoOk(s, x.id, t, me, b)) : [];
+    let onto2;
+    if (pair.length) { // 進化V：2体目
+      const sec = pair.length === 1 ? [pair[0].k] : await askPick(`「${x.name}」の2体目の進化元を選んでください`, pair.map(lab), 1, 1);
+      if (!sec || !sec.length) return false;
+      onto2 = sec[0];
+    }
+    mv(k, 'battle', { ...extra, onto: t.k, ...(onto2 ? { onto2 } : {}) });
+    return true;
+  }
+  /** 自分の山札の条件に合うクリーチャーを1体、バトルゾーンへ（出さなくてもよい）。出したカードのキー */
+  async function deckToBattle(pred, label) {
+    const me = bt.net.uid, cs = bt.state.players[me].deck.filter((x) => R.isCreature(card(x.id)) && pred(x) && canPutBattle(x.id)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
+    send({ t: 'chat', text: '山札を見た' });
+    if (!cs.length) { toast(`山札に${label}がありません`); return null; }
+    const ks = await askPick(`バトルゾーンに出す${label}を選んでください（出さなくてもよい）`, cs, 0, 1); if (!ks || !ks.length) return null;
+    if (!(await putBattle(ks[0]))) return null;
+    await sleep(80); return ks[0];
+  }
+  /** 自分のマナゾーンの条件に合うクリーチャーを1体、バトルゾーンへ（min 0 なら出さなくてもよい） */
+  async function manaToBattle(pred, label, min = 0) {
+    const me = bt.net.uid, cs = bt.state.players[me].mana.filter((x) => R.isCreature(card(x.id)) && pred(x) && canPutBattle(x.id)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
+    if (!cs.length) { toast(`マナゾーンに${label}がありません`); return; }
+    const ks = await askPick(`バトルゾーンに出す${label}を選んでください${min ? '' : '（出さなくてもよい）'}`, cs, Math.min(min, cs.length), 1); if (!ks) return false;
+    if (ks.length) await putBattle(ks[0]);
+  }
   /** 「可能であればブロックさせる」相手のブロッカーを選ぶ能力（大勇者「猛虎の怒り」） */
   const LURE_LINE = /^このクリーチャーが攻撃するとき、相手の「ブロッカー」を持つクリーチャーを1体選んでもよい/;
   const MIRACLE_TEXT = 'ミラクル・サーチャーの効果：自分のクリーチャーがシールドをブレイクしたので、カードを2枚引いてもよい';
@@ -3762,10 +3790,10 @@
       if (!nm) return;
       return manaToBattle((x) => card(x.id).name === nm, `「${nm}」`); }],
     [/^このクリーチャーが破壊された時、ドラゴン・クリーチャーを1体、自分の手札から出してもよい/, '手札のドラゴン・クリーチャーを1体出してもよい', async () => {
-      const me = bt.net.uid, cs = bt.state.players[me].hand.filter((x) => R.isCreature(card(x.id)) && card(x.id).races.some((r) => r.includes('ドラゴン'))).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
-      if (!cs.length) { toast('手札にドラゴン・クリーチャーがありません'); return; }
+      const me = bt.net.uid, cs = bt.state.players[me].hand.filter((x) => R.isCreature(card(x.id)) && card(x.id).races.some((r) => r.includes('ドラゴン')) && canPutBattle(x.id)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+      if (!cs.length) { toast('手札に出せるドラゴン・クリーチャーがありません'); return; }
       const ks = await askPick('出すドラゴン・クリーチャーを選んでください（出さなくてもよい）', cs, 0, 1); if (!ks) return false;
-      if (ks.length) mv(ks[0], 'battle'); }],
+      if (ks.length) await putBattle(ks[0]); }],
     [/^(?:SS\s*[−\-ー]\s*)?自分のマナゾーンからドラゴンを1体、バトルゾーンに出す/, 'マナゾーンからドラゴンを1体バトルゾーンへ', () => manaToBattle((x) => card(x.id).races.some((r) => r.includes('ドラゴン')), 'ドラゴン', 1)],
     // ---- シールドを表向きにする・手札と入れ替える ----
     [/^自分の手札を1枚(?:選び)?、裏向きにして自分のシールドに加える/, '自分の手札を1枚、裏向きにしてシールドに加える', async () => {
@@ -3943,9 +3971,9 @@
       mv(ks[0], 'grave', { as: 'destroy' }); await sleep(250);
       const f = DMBattle.find(bt.state, ks[0]);
       if (!f || f.zone !== 'grave') { toast('墓地に置かれなかったので、山札は見ません'); return; }
-      const cs = bt.state.players[me].deck.filter((x) => R.isCreature(card(x.id)) && card(x.id).cost === cost).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
-      const pick = cs.length ? await askPick(`山札から出すコスト${cost}のクリーチャーを選んでください（出さなくてもよい）`, cs, 0, 1) : [];
-      if (pick && pick.length) { mv(pick[0], 'battle'); await sleep(80); }
+      const cs = bt.state.players[me].deck.filter((x) => R.isCreature(card(x.id)) && card(x.id).cost === cost && canPutBattle(x.id)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
+      const pick = cs.length ? await askPick(`山札から出すコスト${cost}のクリーチャーを選んでください（出さなくてもよい。進化は進化元がある時だけ）`, cs, 0, 1) : [];
+      if (pick && pick.length) { await putBattle(pick[0]); await sleep(80); }
       send({ t: 'shuffle' }); }],
     [/^このクリーチャーをバトルゾーンに出した時、自分の山札の上から5枚まで見て、好きな順序で山札に戻す/, '山札の上から5枚まで見て、好きな順に戻す', async () => {
       const me = bt.state.players[bt.net.uid], max = Math.min(5, me.deck.length);

@@ -2180,3 +2180,20 @@ test('DM06-09 #9：大自然の意志は一番上のカードだけをマナへ�
   assert.strictEqual(s.players.v.battle.length, 0);
   assert.strictEqual(s.players.v.hand.length, 2);
 });
+
+test('DM10-13 #2：効果で進化クリーチャーを出す時は進化元に重ねる（move の onto）', () => {
+  const { s } = board(['ボルシャック・ドラゴン', '青銅の鎧'], []);
+  Object.assign(s, { log: [], asks: [], offers: [], events: {}, seed: 1, game: 1 }); s.players.u.name = 'A';
+  s.players.u.mana.push({ k: 'zz', id: byName('超竜ザシャック').id, tapped: false, under: [], gears: [] });
+  for (const u of ['u', 'v']) s.players[u].deck.push({ k: 'd' + u, id: byName('青銅の鎧').id, tapped: false, under: [], gears: [] }); // 山札0枚の引き分けにしない
+  const bd = s.players.u.battle[0], br = s.players.u.battle[1];
+  assert.ok(!B.apply(s, { id: 'm0', t: 'move', by: 'u', k: 'zz', to: 'battle', onto: br.k }), '進化元にならないクリーチャーには重ねられない');
+  assert.strictEqual(B.find(s, 'zz').zone, 'mana');
+  assert.ok(B.rules.evoOk(s, byName('超竜ザシャック').id, bd, 'u'), 'evoOk ' + bd.k + JSON.stringify(B.find(s, bd.k) && B.find(s, bd.k).zone));
+  assert.ok(B.apply(s, { id: 'm1', t: 'move', by: 'u', k: 'zz', to: 'battle', onto: bd.k }), JSON.stringify(s.log.slice(-2)));
+  const f = B.find(s, 'zz');
+  assert.strictEqual(f.zone, 'battle');
+  assert.deepStrictEqual(f.card.under.map((u) => byId[u.id].name), ['ボルシャック・ドラゴン']);
+  assert.strictEqual(s.players.u.battle.length, 2);
+  assert.ok(!(s.summonThisTurn || {}).u, '効果で出したので召喚ではない');
+});

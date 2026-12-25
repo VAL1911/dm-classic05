@@ -2657,6 +2657,16 @@
         { const why = mainPlay(s, a); if (why) return warn(why); }
         if (a.as === 'cast') { (s.castThisTurn ||= {})[a.by] = true; (s.castCount ||= {})[a.by] = ((s.castCount || {})[a.by] || 0) + 1; }
         if (a.as === 'summon') (s.summonThisTurn ||= {})[a.by] = true;
+        // 効果で進化クリーチャーをバトルゾーンに出す（a.onto・a.onto2：進化元）。神殿・地龍の化身・石碑など。進化元に重ねる
+        if (a.onto && a.to === 'battle' && f.zone !== 'battle' && !f.parent && rules.isCreature(s.infoOf(c.id)) && s.infoOf(c.id).type.includes('進化')) {
+          const t = find(s, a.onto), v = isEvoV(s, c.id), t2 = v ? find(s, a.onto2) : null;
+          if (!t || t.zone !== 'battle' || t.parent || t.p !== f.p || (v && (!t2 || t2.zone !== 'battle' || t2.parent || t2.p !== f.p || t2.card.k === t.card.k)) || !evoOk(s, c.id, t.card, f.p, t2 && t2.card)) return warn('進化元のクリーチャーを選んでください');
+          f.list.splice(f.idx, 1);
+          const tn = name(t.card.id) + (t2 ? `」と「${name(t2.card.id)}` : ''), summoned = !!(s.summonThisTurn || {})[f.p];
+          putEvolution(s, f.p, fresh(c), t, a.id, t2);
+          if (!summoned) delete s.summonThisTurn[f.p]; // 効果で出したので召喚ではない
+          log(`${p.name} が${ZONE_NAME[f.zone]}から${cn}を「${tn}」の上に重ねてバトルゾーンへ（効果で進化）`); return true;
+        }
         // バトルゾーンから墓地へ：「墓地に置くかわりに〜」の置き換え
         const repl = a.to === 'grave' && f.zone === 'battle' && !f.parent && !a.noReplace ? destroyReplace(s, c, f.p, a.as === 'destroy') : null;
         // チャージャー：唱えた呪文は墓地のかわりにマナゾーンへ

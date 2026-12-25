@@ -342,3 +342,22 @@ test('DM10-13 #1：「進化」で始まる効果の文（魂と記憶の盾・�
   await A.get('effectPlan')({ type: 'toShieldNew' }, sh.text[0], { k: 'csh' }).run();
   assert.deepStrictEqual(moves, [['cbr', 'shield']], '進化ではないクリーチャーだけ（1体なので自動）');
 });
+
+test('DM10-13 #2：効果で出す時、進化元のない進化クリーチャーは候補に出ず、あれば重ねる先を選ぶ', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.mana = [mk('超竜ザシャック', 'zs'), mk('ボルシャック・ドラゴン', 'bd')];
+  let cands; const moves = [];
+  A.set('askPick', async (t, cs) => { cands = cs.map((c) => c.k); return [cs[0].k]; });
+  A.set('mv', (k, to, x) => moves.push([k, to, x]));
+  A.set('sleep', async () => {});
+  await A.get('manaToBattle')((x) => true, 'ドラゴン');
+  assert.deepStrictEqual(cands, ['cbd'], '進化元がないのでザシャックは出ない');
+  st.players.u.battle = [mk('ボルシャック・ドラゴン', 'b1'), mk('ボルシャック・ドラゴン', 'b2')];
+  moves.length = 0;
+  const picks = [];
+  A.set('askPick', async (t, cs) => { picks.push([t, cs.map((c) => c.k)]); return [cs[cs.length - 1].k]; });
+  await A.get('manaToBattle')((x) => A.byId[x.id].name === '超竜ザシャック', 'ドラゴン');
+  assert.match(picks[1][0], /重ねる進化元/);
+  assert.deepStrictEqual(moves, [['czs', 'battle', { onto: 'cb2' }]]);
+});
