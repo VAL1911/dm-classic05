@@ -2004,6 +2004,8 @@
         if (/^このクリーチャーがバトルゾーンにある間、自分のドラゴンまたはドラゴノイドがバトルゾーンに出たとき/.test(t) && !(f.p === u && R.races(s, f.card).some((r) => r.includes('ドラゴン') || r.includes('ドラゴノイド')))) continue;
         if (/パワーがこのクリーチャーより大きい他のクリーチャー/.test(t) && !(R.power(s, f.card) > R.power(s, b))) continue;
         // 「自分の○○を出した時」「自分の○○が出たとき」：出たのが自分のその種族のクリーチャーの時だけ
+        // 霊樹海嶺ガウルザガンタ：「進化クリーチャーがバトルゾーンに出た時」：どちらのプレイヤーの進化クリーチャーでも
+        if (/^進化クリーチャーがバトルゾーンに出た(?:時|とき)/.test(t) && !card(f.card.id).type.includes('進化')) continue;
         // マーチング・スプライト：「自分の他の「サイバー」と付く種族が出たとき」：自分の、種族にその語を含むクリーチャー（自分自身は上で除いている）
         { const m = t.match(/自分の他の「?([^」、。]+?)」?と付く種族がバトルゾーンに出たとき/); if (m && !(f.p === u && raceHit(R.races(s, f.card), [m[1]]))) continue; }
         { const m = t.match(/自分の(?!他の|クリーチャー)([^、。]+?)(?:を|が)バトルゾーンに出(?:した|た)(?:時|とき)/); if (m && !(f.p === u && raceHit(R.races(s, f.card), m[1].split('または')))) continue; }
@@ -4424,7 +4426,10 @@
       case 'manaToGrave': return /各プレイヤー/.test(text) ? null : pickAnd(['mana'], 'マナゾーンから墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToGrave': return pickAnd(['shield'], 'シールドを墓地に置く', (k) => mv(k, 'grave'));
       case 'shieldToHand': return pickAnd(['shield'], 'シールドを手札に加える', (k) => mv(k, 'hand'));
-      case 'toShieldNew': return /マナゾーンのカード/.test(text) ? pickAnd(['mana'], 'マナゾーンからシールドに加える', (k) => mv(k, 'shield'))  : /手札/.test(text) ? pickAnd(['hand'], '手札をシールドに加える', (k) => mv(k, 'shield')) : /山札/.test(text) || !/このクリーチャー|このカード|この呪文/.test(text) ? null : { desc: 'このカードをシールドに加える', run: async () => { mv(src.k, 'shield'); return true; } };
+      case 'toShieldNew':
+        // 魂と記憶の盾：「進化ではないクリーチャーを1体選び、シールド化する」：バトルゾーンから選んで持ち主のシールドへ
+        if (/クリーチャーを[0-9]+体選び、(?:シールド化|裏向きにして)/.test(text) && !/手札|山札|マナゾーン/.test(text)) return pickAnd(['battle'], 'シールドに加える', (k) => mv(k, 'shield'));
+        return /マナゾーンのカード/.test(text) ? pickAnd(['mana'], 'マナゾーンからシールドに加える', (k) => mv(k, 'shield'))  : /手札/.test(text) ? pickAnd(['hand'], '手札をシールドに加える', (k) => mv(k, 'shield')) : /山札/.test(text) || !/このクリーチャー|このカード|この呪文/.test(text) ? null : { desc: 'このカードをシールドに加える', run: async () => { mv(src.k, 'shield'); return true; } };
       case 'mustAttack': {
         // 強制突撃・ファントム・ベール（相手のクリーチャーすべて）、魂縛（相手のクリーチャー1体）
         const turn = s.turn + 1;

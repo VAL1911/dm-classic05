@@ -327,3 +327,18 @@ test('DM06-09 #10：選ぶ画面の見出しは、どの label でも自然な�
   for (const [z, l, want] of cases) assert.strictEqual(t(l, z, {}), want, l);
   assert.strictEqual(t('破壊', ['battle'], { gear: true }), '破壊するカードを選んでください', 'クロスギアが対象ならカード');
 });
+
+test('DM10-13 #1：「進化」で始まる効果の文（魂と記憶の盾・ガウルザガンタ）はキーワードの行ではない', async () => {
+  const A = load(), E = globalThis.DMEffects;
+  const sh = A.byName('魂と記憶の盾'), gz = A.byName('霊樹海嶺ガウルザガンタ');
+  assert.strictEqual(E.classifyLine(sh.text[0], sh).kind, 'ability');
+  assert.strictEqual(E.classifyLine(gz.text[1], gz).timing, 'otherEnter');
+  for (const n of ['超巨岩獣ドボルガイザー', '英霊王スターマン', '聖霊王アルファディオス']) { const c = A.byName(n); assert.strictEqual(E.classifyLine(c.text[0], c).kind, 'keyword', n + '：進化元の指定の行はキーワード'); }
+  const st = A.bt.state, mk = (n, i, under = []) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under });
+  st.players.v.battle = [mk('超竜ザシャック', 'zs', [mk('ボルシャック・ドラゴン', 'bd')]), mk('青銅の鎧', 'br')];
+  let cands; const moves = [];
+  A.set('askPick', async (t, cs) => { cands = cs.map((c) => c.k); return [cs[0].k]; });
+  A.set('mv', (k, to) => moves.push([k, to]));
+  await A.get('effectPlan')({ type: 'toShieldNew' }, sh.text[0], { k: 'csh' }).run();
+  assert.deepStrictEqual(moves, [['cbr', 'shield']], '進化ではないクリーチャーだけ（1体なので自動）');
+});
