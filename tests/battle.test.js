@@ -661,6 +661,63 @@ test('常在：コストの増減（シンパシー・コスト軽減・下限�
   assert.strictEqual(B.rules.payCost(s, info('ボルシャック・ドラゴン'), 'u'), 3, 'フェアリー・ギフトで3少なく');
 });
 
+test('効果レビュー段階3：ボーン・スライムは相手プレイヤーを攻撃した後に破壊・竜巻草はバトルの後にアンタップ・ギガマンティス', () => {
+  const r = room(['ねじれる者ボーン・スライム', '竜巻草', '大昆虫ギガマンティス', '青銅の鎧', 'ボルシャック・ドラゴン', 'アクア・ガード', '汽車男', 'フェアリー・ライフ', 'アクア・ソルジャー', '解体人形ジェニー']);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm, to = 'battle') => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to }); return c.k; };
+  const slime = put(P, 'ねじれる者ボーン・スライム'), slime2 = put(P, 'ねじれる者ボーン・スライム');
+  s = r.add(P, 'end');
+  const tornado = put(O, '竜巻草'), bronze = put(O, '青銅の鎧');
+  s = r.add(O, 'end');
+  // ボーン・スライム（1000）が相手プレイヤーを攻撃 → ブロックしない → 攻撃の後に破壊
+  s = r.add(P, 'attack', { k: slime, target: 'player', breaks: [s.players[O].shield[0].k] });
+  s = r.add(O, 'block', { k: null });
+  for (const k of (s.pending && s.pending.broken) || []) s = r.add(O, 'trigger', { k, use: false });
+  assert.strictEqual(s.pending, null);
+  assert.strictEqual(B.find(s, slime).zone, 'grave', '相手プレイヤーを攻撃した後に破壊される');
+  assert.ok(s.log.some((l) => /攻撃の後に破壊/.test(l.text)));
+  // もう1体が相手のクリーチャー（タップされている青銅の鎧はいないので、タップしてから）を攻撃しても破壊されない
+  s = r.add(O, 'tap', { k: bronze, v: true });
+  s = r.add(P, 'attack', { k: slime2, target: bronze });
+  if (s.pending && s.pending.stage === 'block') s = r.add(O, 'block', { k: null });
+  s = r.add(P, 'resolve', { destroy: [slime2] });
+  assert.strictEqual(B.find(s, slime2).zone, 'grave', '（バトルで負けて破壊）');
+  assert.ok(!s.log.slice(-3).some((l) => /攻撃の後に破壊/.test(l.text)), 'クリーチャーへの攻撃では「攻撃の後」の破壊は起きない');
+  s = r.add(P, 'end');
+  // 竜巻草がブロック → バトルの後にアンタップ
+  s = r.add(O, 'end');
+  const bol = put(P, 'ボルシャック・ドラゴン'); s = r.add(P, 'end'); s = r.add(O, 'end');
+  s = r.add(P, 'attack', { k: bol, target: 'player', breaks: [s.players[O].shield[0].k] });
+  s = r.add(O, 'block', { k: tornado });
+  assert.ok(B.find(s, tornado).card.tapped, 'ブロックでタップ');
+  s = r.add(P, 'resolve', { destroy: [] });
+  assert.strictEqual(B.find(s, tornado).card.tapped, false, 'バトルの後にアンタップ（竜巻草自身）');
+});
+
+test('効果レビュー段階3：フレンジー・ドラムはクリーチャーを攻撃しても攻撃の後に破壊', () => {
+  const r = room(['フレンジー・ドラム', '青銅の鎧', 'ボルシャック・ドラゴン', 'アクア・ガード', '汽車男', 'フェアリー・ライフ', 'アクア・ソルジャー', '解体人形ジェニー', 'ホーリー・スパーク', '竜巻草']);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  const put = (u, nm) => { const c = r.get(s, u, nm); s = r.add(u, 'move', { k: c.k, to: 'battle' }); return c.k; };
+  const fd = put(P, 'フレンジー・ドラム'); s = r.add(P, 'end');
+  const br = put(O, '青銅の鎧'); s = r.add(O, 'tap', { k: br, v: true }); s = r.add(O, 'end');
+  s = r.add(P, 'attack', { k: fd, target: br });
+  if (s.pending && s.pending.stage === 'block') s = r.add(O, 'block', { k: null });
+  s = r.add(P, 'resolve', { destroy: [br] });
+  assert.strictEqual(B.find(s, br).zone, 'grave');
+  assert.strictEqual(B.find(s, fd).zone, 'grave', 'バトルに勝っても攻撃の後に破壊');
+});
+
+test('効果レビュー段階3：大昆虫ギガマンティス：自分の他の自然のクリーチャーは墓地のかわりにマナへ', () => {
+  let { s, get } = board(['大昆虫ギガマンティス', '青銅の鎧', 'ボルシャック・ドラゴン'], ['青銅の鎧']);
+  assert.strictEqual(B.rules.destroyReplace(s, get('u', '青銅の鎧'), true).to, 'mana', '自分の他の自然はマナへ');
+  assert.strictEqual(B.rules.destroyReplace(s, get('u', '青銅の鎧'), false).to, 'mana', '破壊以外で墓地に置かれる時も');
+  assert.strictEqual(B.rules.destroyReplace(s, get('u', 'ボルシャック・ドラゴン'), true), null, '自然でなければそのまま');
+  assert.strictEqual(B.rules.destroyReplace(s, get('u', '大昆虫ギガマンティス'), true), null, '自分自身はそのまま');
+  assert.strictEqual(B.rules.destroyReplace(s, get('v', '青銅の鎧'), true), null, '相手のクリーチャーはそのまま');
+});
+
 test('効果レビュー段階2：大地の猛攻のパワー・マナの枚数の条件・「闇ではない」の対象', () => {
   // 大勇者「大地の猛攻」：タップされている時、自分の他のビーストフォークすべてのパワー+2000
   let { s, get } = board([['大勇者「大地の猛攻」', { tapped: true }], '白銀の牙'], ['白銀の牙']);

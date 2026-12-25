@@ -2065,18 +2065,6 @@
     const ks = await askPick(`バトルゾーンに出す${label}を選んでください${min ? '' : '（出さなくてもよい）'}`, cs, Math.min(min, cs.length), 1); if (!ks) return false;
     if (ks.length) mv(ks[0], 'battle');
   }
-  /** 手札を n 枚までシールドに加え、同じ枚数のシールドを手札に加える（S・トリガーは使えない。シールドからの移動なので確認は出ない） */
-  async function handShieldSwap(src, n) {
-    const me = bt.net.uid, hand = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
-    if (!hand.length) { toast('手札がありません'); return; }
-    const ks = await askPick(`シールドに加える手札を選んでください（${n}枚まで。加えなくてもよい）`, hand, 0, Math.min(n, hand.length)); if (!ks) return false;
-    if (!ks.length) return;
-    for (const k of ks) { mv(k, 'shield'); await sleep(60); }
-    await sleep(200);
-    const sh = bt.state.players[me].shield.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'shield', label: 'シールド' }));
-    const back = await askPick(`手札に加えるシールドを${ks.length}枚選んでください（S・トリガーは使えない）`, sh, Math.min(ks.length, sh.length), Math.min(ks.length, sh.length)) || sh.slice(0, ks.length).map((x) => x.k);
-    for (const k of back) { mv(k, 'hand'); await sleep(60); }
-  }
   /** 攻撃中に、相手のブロッカーを1体選んで「可能であればブロックする」にする（選ばなくてもよい） */
   async function pickLure(src, untappedOnly) {
     const s = bt.state, pd = s.pending, me = bt.net.uid;
@@ -2241,6 +2229,18 @@
   const SEKIHI_TEXT = '神秘と創造の石碑の効果：自分の山札から、召喚したクリーチャーと同じ名前のクリーチャーを1体出してもよい。その後、山札をシャッフルする';
   const lureFx = (s, uid) => (s.playerFx || []).some((x) => x.uid === uid && x.until >= s.turn && x.kind === 'lure');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** 手札を n 枚までシールドに加え、同じ枚数のシールドを手札に加える（S・トリガーは使えない。シールドからの移動なので確認は出ない） */
+  async function handShieldSwap(src, n) {
+    const me = bt.net.uid, hand = bt.state.players[me].hand.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'hand', label: '手札' }));
+    if (!hand.length) { toast('手札がありません'); return; }
+    const ks = await askPick(`シールドに加える手札を選んでください（${n}枚まで。加えなくてもよい）`, hand, 0, Math.min(n, hand.length)); if (!ks) return false;
+    if (!ks.length) return;
+    for (const k of ks) { mv(k, 'shield'); await sleep(60); }
+    await sleep(200);
+    const sh = bt.state.players[me].shield.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'shield', label: 'シールド' }));
+    const back = await askPick(`手札に加えるシールドを${ks.length}枚選んでください（S・トリガーは使えない）`, sh, Math.min(ks.length, sh.length), Math.min(ks.length, sh.length)) || sh.slice(0, ks.length).map((x) => x.k);
+    for (const k of back) { mv(k, 'hand'); await sleep(60); }
+  }
   const inBattle = (k) => { const f = k && DMBattle.find(bt.state, k); return f && f.zone === 'battle' && !f.parent ? f.card : null; };
   /**
    * このターンの終わりに処理するもの：予約（効果で登録したもの）と、カード自身の毎ターンの効果。
@@ -3086,7 +3086,9 @@
   const OPT_REPLACE = /^セイバー\s*[:：](?!\s*クロスギア)|^このクリーチャーが破壊される時、墓地に置くかわりに手札に戻してもよい|^このクリーチャーが破壊される時、かわりに自分の手札を1枚墓地に置いてよい。そうしたら、このクリーチャーを手札に戻す|^このクリーチャーが破壊される時、種族に.+?とあるカードを1枚、自分の手札から捨ててもよい。そうした場合、このクリーチャーは墓地に置かれるかわりにバトルゾーンにとどまる|^(?:AC\s*[−\-ー―]\s*)?このクリーチャーが破壊される時、かわりに、このクリーチャーにクロスしてあるクロスギアを1枚墓地に置いてもよい/;
   const isAutoReplace = (t) => OPT_REPLACE.test(t) || (AUTO_REPLACE.test(t) && !/てもよい|てよい|場合|あれば/.test(t));
   /** バトルの処理（battle-state の battleKills）で自動処理される行。誘発の効果として処理しない（黒神龍ジャグラヴィーン） */
-  const BATTLE_RULE = /^このクリーチャーがブロックした時、バトルの後でこのクリーチャーを破壊する/;
+  // ブロックした時のアンタップ（風撃の求道者ラ・バイル・開眼者クーカイ・竜巻草）は battle-state の resolve、ボーン・スライムの「攻撃の後、破壊する」は afterAttack、
+  // 大昆虫ギガマンティスの「かわりにマナゾーンに置く」は destroyReplace で処理する
+  const BATTLE_RULE = /^このクリーチャーがブロックした時、バトルの後でこのクリーチャーを破壊する|^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする|^このクリーチャーをブロックのためにタップしたときは、バトルのあとでアンタップする|^このクリーチャーが相手プレイヤーを攻撃する時、攻撃の後、破壊する|^このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する|^このクリーチャーがバトルゾーンにある間に、自分の他の自然のクリーチャーがバトルゾーンから墓地に置かれるとき、その自然のクリーチャーを自分のマナゾーンに置く/;
   // ---------- 行ごとの処理（決まった言い回しの呪文など） ----------
   /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面。「〜てもよい」の部分は処理の中で聞く（行全体の「使いますか？」は出さない） */
   const SPECIALS = [
@@ -3463,6 +3465,16 @@
     [/^この呪文を唱えた後、墓地に置くかわりにタップして自分のマナゾーンに置く/, 'この呪文をタップしてマナゾーンへ', (src) => {
       const f = src.k && DMBattle.find(bt.state, src.k);
       if (f && f.zone === 'grave') mv(src.k, 'mana', { tapped: true }); }],
+    // ライト・ブーメラン：唱えた呪文自身を墓地ではなくマナゾーンへ。その後、マナゾーンから1枚手札へ（いま置いたこの呪文も選べる）
+    [/^この呪文を、自分の墓地ではなく自分のマナゾーンに置く。その後、自分のマナゾーンからカードを1枚選び、自分の手札に戻す/, 'この呪文をマナゾーンへ。その後、マナゾーンのカードを1枚手札に戻す', async (src) => {
+      const f = src.k && DMBattle.find(bt.state, src.k);
+      if (f && f.zone === 'grave') { mv(src.k, 'mana'); await sleep(250); }
+      const me = bt.net.uid, cs = bt.state.players[me].mana.map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'mana', label: 'マナ' }));
+      if (!cs.length) { toast('マナゾーンにカードがありません'); return; }
+      const ks = cs.length === 1 ? [cs[0].k] : await askPick('手札に戻すマナゾーンのカードを1枚選んでください', cs, 1, 1); if (!ks) return false;
+      mv(ks[0], 'hand'); }],
+    // エメラル：手札を1枚シールドに加えてもよい。そうしたら、シールドを1枚手札に戻す（必ず。S・トリガーは使えない）
+    [/^このクリーチャーがバトルゾーンに出た時、自分の手札を1枚裏向きにして、新しいシールドとしてシールドゾーンに置いてもよい。そうしたら、自分のシールドをひとつ、手札に戻す/, '手札を1枚シールドに加えてもよい。そうしたら、シールドを1枚手札に戻す（S・トリガーは使えない）', (src) => handShieldSwap(src, 1)],
     // ---- メタモーフ（MM）：元の効果のかわりに ----
     [/^(?:MM\s*[−\-ー]\s*)?自分の山札の上から、1枚のかわりに、3枚をマナゾーンに置く/, '山札の上から3枚をマナゾーンへ（MM）', () => { send({ t: 'deckTop', to: 'mana', n: 3 }); }],
     [/^(?:MM\s*[−\-ー]\s*)?バトルゾーンにある相手のクリーチャーを、1体のかわりにすべてタップする/, '相手のクリーチャーをすべてタップ（MM）', () => tapAllWhere((c) => DMBattle.find(bt.state, c.k).p !== bt.net.uid)],

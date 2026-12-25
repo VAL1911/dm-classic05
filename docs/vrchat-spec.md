@@ -93,6 +93,7 @@ Unity の作業は Unity MCP で Claude が行う前提。決める順番はホ�
     - 2026-12-24（Web版）：多色の支払いを直した（多色のマナ1枚で2つの文明を満たしていた）。判定を battle-state の rules.civMatch・payCheck・payPick にまとめたので、VRChat版の④の確かめもこれを使う。コスト軽減で多色のコストが文明の数より少なくならないようにした（rules.payCost）
     - 2026-12-25（Web版・効果レビュー段階1）：山札から探す効果（effects.json で search＋shuffle、optional）は、山札を見てシャッフルするのは必ず行い、任意なのは選ぶ部分だけ（0枚可）。VRChat版も行全体を「使う／使わない」にしない（docs/rules-decisions.md）
     - 2026-12-25（Web版・効果レビュー段階2）：effect-parse.js の parseTarget に civNot（「闇ではない」）、splitCond に「多ければ」を足した。effects.json はグローリー・スノーなど6枚に conditional が付いた。battle-state の rules（cond・power）も直したので、VRChat版はそのまま使えばよい
+    - 2026-12-25（Web版・効果レビュー段階3）：ボーン・スライム・フレンジー・ドラム（攻撃の後に破壊：rules の apply 内の afterAttack）、竜巻草（バトルの後のアンタップ：resolve）、ギガマンティス（destroyReplace）は battle-state で自動処理になった。これらの行は effects.json では attack・block・destroyed の効果に読まれているが、VRChat版では効果として処理しない（Web版は app.js の BATTLE_RULE で除いている）。ライト・ブーメラン・エメラルは画面側の専用の処理（app.js の SPECIALS）なので、VRChat版でも同じ手順を作る
 - VRにも手動モードを置く（カードをゾーンの間で動かす・タップ／アンタップ・1枚引く・シャッフル）。手動の操作も台への要求として送り、ログに残り、1手戻すで戻せる。使えるのは対戦者だけ。ふだんはオフ
 - おまけの台：カードの扱いから効果の処理まで、ほぼすべて手動の台（VRでカードと台だけがある状態）。すべての仕様が決まり、最初の台ができてから検討する
 

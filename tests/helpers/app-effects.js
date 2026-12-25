@@ -20,7 +20,7 @@ function load() {
   const bt = { state: { order: ['u', 'v'], players: { u: P0(), v: P0() }, active: 'u', turn: 3, firstPlayer: 'v', infoOf: (i) => byId[i], nameOf: (i) => byId[i] && byId[i].name, forced: [], scheduled: [], playerFx: [], brokeThisTurn: {}, attackersThisTurn: {} }, net: { uid: 'u' }, effQueue: [], hints: [] };
   const localStorage = { getItem: () => null }; // eslint-disable-line no-unused-vars
   const noop = () => {};
-  const card = (i) => byId[i], send = noop, mv = noop, toast = noop, h = noop, render = noop, closeModal = noop, civStyle = () => '', askConfirm = async () => true; // eslint-disable-line no-unused-vars
+  let card = (i) => byId[i], send = noop, mv = noop, toast = noop, h = noop, render = noop, closeModal = noop, civStyle = () => '', askConfirm = async () => true; // eslint-disable-line no-unused-vars
   let pendingModal = null; // eslint-disable-line no-unused-vars, prefer-const
   const $ = () => ({ replaceChildren: noop, classList: { add: noop } }); // eslint-disable-line no-unused-vars
   // eslint-disable-next-line no-eval

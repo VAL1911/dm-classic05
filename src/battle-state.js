@@ -1042,6 +1042,9 @@
     const pf = (s.playerFx || []).find((x) => x.uid === uid && x.until >= s.turn && (x.kind === 'graveToMana' || (destroy && x.kind === 'destroyToMana')));
     if (pf && (s.infoOf(c.id) || { type: '' }).type.includes('クリーチャー')) return { to: 'mana', shuffle: false, by: pf.src ? s.nameOf(pf.src) : 'このターンの効果' };
     const ci = s.infoOf(c.id);
+    // 大昆虫ギガマンティス：バトルゾーンにある間、自分の他の自然のクリーチャーがバトルゾーンから墓地に置かれる時、かわりにマナゾーンへ（破壊以外も）
+    const gm = ci && ci.type.includes('クリーチャー') && ci.civ.includes('自然') && s.players[uid].battle.find((b) => b.k !== c.k && has(s.infoOf(b.id), /^このクリーチャーがバトルゾーンにある間に、自分の他の自然のクリーチャーがバトルゾーンから墓地に置かれるとき、その自然のクリーチャーを自分のマナゾーンに置く/));
+    if (gm) return { to: 'mana', shuffle: false, by: s.nameOf(gm.id) };
     if (destroy && ci && ci.type.includes('クリーチャー')) {
       const mine = s.players[uid].battle;
       // サイレント・マジシャン：自分の「サイレントスキル」を持つクリーチャーが破壊される時、かわりに手札へ
@@ -1588,7 +1591,9 @@
   /** 1件の操作を盤面に反映する（undo は replay 側で処理する） */
   function apply(s, a) {
     const t0 = s.turn, g0 = s.game, n0 = s.log.length, who0 = s.active && s.players[s.active] ? s.players[s.active].name : '';
+    const pd0 = s.pending;
     const changed = applyAction(s, a);
+    if (changed) afterAttack(s, pd0, a.id);
     if (changed) zeroPowerCheck(s, a.id);
     checkExTurn(s);
     libraryOut(s);
@@ -1608,6 +1613,23 @@
     const v = !!info && (!(parseInt(info.power, 10) > 0) || info.text.some((t) => /パワー[^。]*-[0-9]+|-[0-9]+される/.test(t)));
     mayZeroCache.set(id, v);
     return v;
+  }
+  /**
+   * 攻撃が終わった時（攻撃の処理が残っていなくなった時）の効果。
+   * ねじれる者ボーン・スライム：「このクリーチャーが相手プレイヤーを攻撃する時、攻撃の後、破壊する」
+   * （相手プレイヤーを攻撃した時だけ。ブロックされても、バトルに勝って残っていれば攻撃の後に破壊する）。フレンジー・ドラムは攻撃先を問わない
+   */
+  function afterAttack(s, pd0, aid) {
+    if (!pd0 || !pd0.k || s.winner || (s.pending && s.pending.k === pd0.k)) return;
+    const d = find(s, pd0.k);
+    if (!d || d.zone !== 'battle' || d.parent) return;
+    const info = s.infoOf(d.card.id);
+    // フレンジー・ドラム：「このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する」（攻撃先を問わない）
+    if (!(pd0.target === 'player' && has(info, /^このクリーチャーが相手プレイヤーを攻撃する時、攻撃の後、破壊する/)) && !has(info, /^このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する/)) return;
+    const nm = s.nameOf(d.card.id), owner = s.players[d.p];
+    const note = sendToGrave(s, d, true, aid);
+    recordEvent(s, aid, { t: 'zeroDestroy', k: pd0.k, uid: d.p }); // 画面で「破壊された時」を出す（パワー0の破壊と同じ扱い）
+    s.log.push({ by: d.p, text: `${owner.name}の「${nm}」は攻撃の後に破壊${note}`, attack: true });
   }
   function zeroPowerCheck(s, aid) {
     if (!s.turn || s.winner) return;
@@ -2161,7 +2183,7 @@
         // バトルの後の効果
         if (pd.target !== 'player' || pd.blocker) {
           const bl = pd.blocker && find(s, pd.blocker);
-          if (bl && bl.zone === 'battle' && bl.card.tapped && has(s.infoOf(bl.card.id), /^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする/)) {
+          if (bl && bl.zone === 'battle' && bl.card.tapped && has(s.infoOf(bl.card.id), /^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする|^このクリーチャーをブロックのためにタップしたときは、バトルのあとでアンタップする/)) {
             bl.card.tapped = false; log(`「${name(bl.card.id)}」はブロックしたので、バトルの後にアンタップ`);
           }
           const tg = pd.target !== 'player' && find(s, pd.target), at = find(s, pd.k);

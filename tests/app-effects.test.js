@@ -57,3 +57,37 @@ test('効果レビュー段階2：悪魔神バロムは闇のクリーチャー�
   assert.strictEqual(run(2, 2).queued, 0, '同じ枚数でも置かない');
   assert.strictEqual(run(2, 3).queued, 1, '相手のほうが多ければ処理する');
 });
+
+test('効果レビュー段階3：ライト・ブーメラン・エメラル・盤面の処理に任せる能力', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  const moves = [];
+  A.set('mv', (k, to) => { moves.push([k, to]); const p = st.players.u; for (const z of ['grave', 'mana', 'hand', 'shield']) { const i = p[z].findIndex((x) => x.k === k); if (i >= 0) { const [x] = p[z].splice(i, 1); p[to].push(x); break; } } });
+  A.set('sleep', async () => {});
+  // ライト・ブーメラン：唱えた呪文（墓地）をマナへ。その後、マナから1枚手札へ（手札のカードはマナに置かない）
+  const lb = A.byName('ライト・ブーメラン');
+  st.players.u.grave = [mk('ライト・ブーメラン', 'lb')]; st.players.u.mana = [mk('青銅の鎧', 'm1')]; st.players.u.hand = [mk('アクア・ガード', 'h1')];
+  let picked = null;
+  A.set('askPick', async (title, cs) => { picked = cs.map((c) => c.k); return ['clb']; });
+  const plan = A.get('specialPlan')(lb.text[1], { k: 'clb' });
+  assert.ok(plan, '専用の処理がある');
+  await plan.run();
+  assert.deepStrictEqual(moves[0], ['clb', 'mana'], 'この呪文自身をマナゾーンへ');
+  assert.deepStrictEqual(picked.sort(), ['clb', 'cm1'].sort(), 'いま置いた呪文も選べる');
+  assert.deepStrictEqual(st.players.u.hand.map((x) => x.k).sort(), ['ch1', 'clb'].sort(), '手札のカードはマナに置かれない');
+  // エメラル：手札をシールドにしたら、シールドを必ず1枚手札へ（クリーチャーではない）
+  moves.length = 0;
+  st.players.u.hand = [mk('アクア・ガード', 'h2')]; st.players.u.shield = [mk('青銅の鎧', 's1')];
+  const picks = [];
+  A.set('askPick', async (title, cs, min, max) => { picks.push({ zones: [...new Set(cs.map((c) => c.zone))], min, max }); return [cs[0].k]; });
+  await A.get('specialPlan')(A.byName('エメラル').text[0], { k: 'cem' }).run();
+  assert.deepStrictEqual(picks, [{ zones: ['hand'], min: 0, max: 1 }, { zones: ['shield'], min: 1, max: 1 }], '手札は0枚も選べ、シールドは必ず1枚');
+  // 盤面の処理に任せる能力は、効果の処理待ちに入れない
+  for (const [nm, timing] of [['ねじれる者ボーン・スライム', 'attack'], ['竜巻草', 'block'], ['風撃の求道者ラ・バイル', 'block'], ['大昆虫ギガマンティス', 'destroyed']]) {
+    A.bt.effQueue = [];
+    const c = A.byName(nm);
+    st.players.u.battle = [mk(nm, 'x')];
+    const rest = A.get('enqueueEffects')(c.id, timing, 'u', 'cx');
+    assert.strictEqual(A.bt.effQueue.length + rest.length, 0, nm + '：処理待ちにも案内にも出さない');
+  }
+});
