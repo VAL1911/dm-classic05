@@ -3214,7 +3214,7 @@
     [/^相手のシールドを3つまで選び、持ち主の墓地に置く/, '相手のシールドを3つまで選んで墓地に置く', async () => {
       const opp = oppOf(), sh = bt.state.players[opp].shield.map((x, i) => ({ k: x.k, id: x.id, uid: opp, zone: 'shield', label: `シールド${i + 1}` }));
       if (!sh.length) { toast('相手のシールドがありません'); return; }
-      const ks = await askPick('墓地に置く相手のシールドを選んでください（3つまで）', sh, Math.min(3, sh.length), Math.min(3, sh.length));
+      const ks = await askPick('墓地に置く相手のシールドを選んでください（3つまで）', sh, 0, Math.min(3, sh.length)); // 「3つまで」：少なく選んでもよい
       if (!ks) return false;
       for (const k of ks) { mv(k, 'grave'); await sleep(60); }
     }],
@@ -3941,7 +3941,7 @@
       if (!max) return;
       const n = await askOption('山札の上から何枚見ますか？', [...Array.from({ length: max }, (_, i) => [`${max - i}枚`, max - i]), ['見ない', 0]]);
       if (!n) return n === 0 ? undefined : false;
-      send({ t: 'look', n }); bt.modal = { kind: 'deckTop', ks: me.deck.slice(0, n).map((c) => c.k) }; render(); }],
+      send({ t: 'look', n }); bt.modal = { kind: 'deckTop', topOnly: true, ks: me.deck.slice(0, n).map((c) => c.k) }; render(); }],
     // ---- 相手が選ぶ ----
     [/^このクリーチャーをバトルゾーンに出した時、相手は自分自身の手札からクリーチャーを1体選び、バトルゾーンに置いてもよい/, '相手は手札からクリーチャーを1体出してもよい（相手が選ぶ）', (src) => {
       send({ t: 'ask', to: oppOf(), kind: 'putFromHand', n: 1, f: { upTo: true }, text: '手札からクリーチャーを1体選び、バトルゾーンに出してもよい', ...srcOf(src) }); }],
@@ -4315,16 +4315,17 @@
         { // 「自分の山札を見る。その中から〇〇を1枚選び、手札に加える（マナゾーンに置く）」：山札の一覧から選んで、そのまま行き先へ動かす
           const sp = searchSpec(text);
           if (sp) {
-            const { n, what, dest, may, show } = sp;
+            const { n, any, what, dest, may, show } = sp;
+            const cntTxt = any ? '好きな枚数' : `${n}枚${may ? 'まで' : ''}`;
             const ftg = parseTarget(what + 'を' + n + '枚');
             const nameM = what.match(/《(.+?)》/);
             const notCiv = (what.match(/(光|水|闇|火|自然)以外/) || [])[1]; // 神秘の宝箱「自然以外のカード」
             const ok = (c) => { const x = card(c.id); return (!nameM || x.name === nameM[1]) && (!notCiv || !x.civ.includes(notCiv)) && (!/多色/.test(what) || x.civ.length > 1) && (!/クロスギア/.test(what) || x.type === 'クロスギア') && (!/クリーチャー/.test(what) || x.type.includes('クリーチャー')) && (!/呪文/.test(what) || x.type === '呪文') && (!/進化/.test(what) || x.type.includes('進化')) && (!ftg.civ || x.civ.includes(ftg.civ)) && (!ftg.races || !ftg.races.length || ftg.races.some((r) => x.races.includes(r))) && (!ftg.maxCost || x.cost <= +ftg.maxCost); };
-            return { desc: `自分の山札から${what}を${n}枚${may ? 'まで' : ''}選んで${dest[1]}`, run: async () => {
+            return { desc: `自分の山札から${what}を${cntTxt}選んで${dest[1]}`, run: async () => {
               const cs = bt.state.players[me].deck.filter(ok).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'deck', label: '山札', open: true }));
               send({ t: 'look' });
               if (!cs.length) { toast(`山札に${what}がありません`); return 'none'; }
-              const ks = await askPick(`山札から${dest[1].replace(/^(.+)$/, '$1')}${what}を選んでください（${n}枚${may ? 'まで' : ''}）`, cs, may ? 0 : Math.min(n, cs.length), Math.min(n, cs.length));
+              const ks = await askPick(`山札から${dest[1].replace(/^(.+)$/, '$1')}${what}を選んでください（${cntTxt}）`, cs, may ? 0 : Math.min(n, cs.length), Math.min(n, cs.length));
               if (!ks) return false;
               if (show && ks.length) send({ t: 'chat', text: `山札から見せて${dest[1]}：${ks.map((k) => '「' + card(DMBattle.find(bt.state, k).card.id).name + '」').join('')}` });
               for (const k of ks) { mv(k, dest[0]); await sleep(60); }
@@ -4334,7 +4335,10 @@
         }
         return { desc: '自分の山札を見て選ぶ（一覧からカードを移動）', run: async () => { send({ t: 'look' }); bt.modal = { kind: 'deck' }; render(); return true; } };
       case 'topLook': if (R.playLock(s, { type: '', civ: [], text: [] }, me, 'look')) return { desc: R.playLock(s, { type: '', civ: [], text: [] }, me, 'look'), run: async () => true };
-        return { desc: `山札の上から${N}枚を見る`, run: async () => { send({ t: 'look', n: N }); bt.modal = { kind: 'deckTop', ks: s.players[me].deck.slice(0, N).map((c) => c.k) }; render(); return true; } };
+        { // 「その後、これを好きな順番で元に戻す」（ガラティアヌス）：並べ替えて山札の上に戻すだけ（下や他のゾーンには動かせない）
+          const topOnly = /好きな順(?:番|序)で(?:元に|山札に)戻す/.test(text);
+          return { desc: `山札の上から${N}枚を見る${topOnly ? '（好きな順番で元に戻す）' : ''}`, run: async () => { send({ t: 'look', n: N }); bt.modal = { kind: 'deckTop', topOnly, ks: s.players[me].deck.slice(0, N).map((c) => c.k) }; render(); return true; } };
+        }
       case 'revealTop': return { desc: `山札の上から${N}枚を表向きにする`, run: async () => { send({ t: 'revealTop', n: N }); return true; } };
       case 'oppDeck': {
         // 「相手の山札の上から1枚目を見る。その後、それを元に戻す」（タイム・スカウト）：上からN枚だけを見る（並べ替え・シャッフルはしない）
@@ -4537,10 +4541,12 @@
    * 読めなければ null。may：選ぶ部分が任意（0枚を選べる）。山札を見ることとシャッフルは任意ではない
    */
   function searchSpec(text) {
-    const sm = text.match(/その中から(?:(.+?)を)?([0-9]+)(?:枚|体)(?:まで)?(?:選|表向き)/) || (!/その中から/.test(text) && text.match(/自分の山札から(.+?)を([0-9]+)(?:枚|体)(?:まで)?さが(?:し|す)/));
+    // 「その中から好きな枚数を選び」（インビンシブル・テクノロジー）：0枚以上いくらでも
+    const any = text.match(/その中から(?:(.+?)を)?好きな枚数を?選/);
+    const sm = any ? [any[0], any[1], '99'] : text.match(/その中から(?:(.+?)を)?([0-9]+)(?:枚|体)(?:まで)?(?:選|表向き)/) || (!/その中から/.test(text) && text.match(/自分の山札から(.+?)を([0-9]+)(?:枚|体)(?:まで)?さが(?:し|す)/));
     const dest = /手札に加え/.test(text) ? ['hand', '手札に加える'] : /マナゾーンに置/.test(text) ? ['mana', 'マナゾーンに置く'] : null;
     if (!sm || !dest || /相手の山札|自分または相手/.test(text) || /から進化する/.test(sm[1] || '')) return null;
-    return { n: +sm[2], what: sm[1] || 'カード', dest, may: /てもよい|てよい/.test(text), show: /相手に見せ|表向き/.test(text) };
+    return { n: +sm[2], any: !!any, what: sm[1] || 'カード', dest, may: !!any || /てもよい|てよい/.test(text), show: /相手に見せ|表向き/.test(text) };
   }
   /** 「〜てもよい」が山札から探す部分（選ぶ枚数）だけにかかる行：行全体には「使う／使わない」を聞かず、山札は必ず見てシャッフルする */
   const optionalInsideSearch = (l) => (l.effects[0] || {}).type === 'search' && !!(searchSpec(l.text) || {}).may;
@@ -4910,6 +4916,11 @@
       m.ks = m.ks.filter((k) => deck.some((c) => c.k === k));
       list = m.ks.map((k) => deck.find((c) => c.k === k)); numbered = true; arrangeable = true;
       title = `自分の山札の上から見たカード（${list.length}枚）`;
+      if (m.topOnly) { // 「好きな順番で元に戻す」：並べ替えて上に戻すだけ
+        note = '↑↓で並べ替えてから、山札の上に戻してください。';
+        ops = () => [];
+        footer = [['この順で山札の上に戻す', () => finish(() => list.length && send({ t: 'arrange', ks: m.ks, pos: 'top' })), true]];
+      } else {
       note = '↑↓で並べ替えてから、下のボタンで山札の上か下に戻せます。カードごとに手札などへ移すこともできます。';
       ops = (c) => zoneOps(c);
       footer = [
@@ -4917,6 +4928,7 @@
         ['そのまま閉じる', () => finish()],
         ['この順で山札の上に戻す', () => finish(() => list.length && send({ t: 'arrange', ks: m.ks, pos: 'top' })), true],
       ];
+      }
     } else if (m.kind === 'grave') {
       const pl = s.players[m.uid], mine = m.uid === me;
       title = `${mine ? '自分' : pl.name}の墓地（${pl.grave.length}枚）`; list = pl.grave.slice().reverse();
@@ -4952,7 +4964,7 @@
     const box = h('div.box.wide', { onclick: (e) => { e.stopPropagation(); closeMenu(); }, style: '--civ:var(--accent)' },
       h('h2', { style: 'margin-top:0' }, title),
       note ? h('p.note', { style: 'margin-top:-6px' }, note) : null,
-      list.length ? h('p.note', { style: 'margin:-4px 0 6px' }, 'カードを押すと操作を選べます') : null,
+      list.length && !m.topOnly ? h('p.note', { style: 'margin:-4px 0 6px' }, 'カードを押すと操作を選べます') : null,
       list.length ? h('div.pile-list', null, list.map((c, i) => {
         const x = card(c.id), o = ops(c);
         return h('div.deck-row', { style: civStyle(x), 'data-cid': x.id, class: o.length ? 'clickable' : '', onclick: o.length ? (e) => openMenu(e, x.name, o) : null },

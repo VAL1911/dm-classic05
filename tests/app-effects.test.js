@@ -237,3 +237,35 @@ test('DM06-09 #5：ディメンジョン・チョーカーは種族にドラゴ�
   const cs = A.get('candidates')(globalThis.DMParse.parseTarget(t), ['grave'], 'cdc');
   assert.deepStrictEqual(cs.map((c) => c.k), ['cbd']);
 });
+
+test('DM06-09 #6：インビンシブル・テクノロジーは好きな枚数（0枚から）を選び、見せて手札へ', async () => {
+  const A = load();
+  const sp = A.get('searchSpec')(A.byName('インビンシブル・テクノロジー').text[0]);
+  assert.ok(sp && sp.any && sp.may && sp.show && sp.dest[0] === 'hand');
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.deck = [mk('青銅の鎧', 'a'), mk('アクア・ガード', 'b'), mk('ボルシャック・ドラゴン', 'c')];
+  let mm; const moves = [], sent = [];
+  A.set('askPick', async (title, cs, min, max) => { mm = [min, max, title]; return ['ca', 'cc']; });
+  A.set('mv', (k, to) => moves.push([k, to])); A.set('send', (a) => sent.push(a.t)); A.set('sleep', async () => {});
+  const plan = A.get('effectPlan')({ type: 'search' }, A.byName('インビンシブル・テクノロジー').text[0], { k: 'cit' });
+  assert.ok(await plan.run());
+  assert.strictEqual(mm[0], 0); assert.strictEqual(mm[1], 3); assert.match(mm[2], /好きな枚数/);
+  assert.deepStrictEqual(moves, [['ca', 'hand'], ['cc', 'hand']]);
+  assert.ok(sent.includes('chat'), '相手に見せる');
+});
+
+test('DM06-09 #6：インビンシブル・フォートレスは3つまで（少なく選べる）・ガラティアヌスの画面は上に戻すだけ', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.v.shield = [mk('青銅の鎧', 's1'), mk('青銅の鎧', 's2'), mk('青銅の鎧', 's3'), mk('青銅の鎧', 's4')];
+  let mm;
+  A.set('askPick', async (title, cs, min, max) => { mm = [min, max]; return []; });
+  A.set('sleep', async () => {});
+  await A.get('specialPlan')(A.byName('インビンシブル・フォートレス').text[0], { k: 'cif' }).run();
+  assert.deepStrictEqual(mm, [0, 3]);
+  st.players.u.deck = [mk('青銅の鎧', 'a'), mk('青銅の鎧', 'b'), mk('青銅の鎧', 'c'), mk('青銅の鎧', 'd')];
+  await A.get('effectPlan')({ type: 'topLook', n: 3 }, A.byName('ガラティアヌス').text[1], { k: 'cg' }).run();
+  assert.strictEqual(A.bt.modal.kind, 'deckTop'); assert.strictEqual(A.bt.modal.topOnly, true);
+  await A.get('effectPlan')({ type: 'topLook', n: 3 }, 'このクリーチャーをバトルゾーンに出した時、自分の山札の上から3枚を見る。', { k: 'cx' }).run();
+  assert.ok(!A.bt.modal.topOnly, 'ほかのカードの画面は今まで通り');
+});
