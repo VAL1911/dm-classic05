@@ -923,7 +923,7 @@
     /** 「このターン」の一時効果（なければ null） */
     tmp: tmpOf,
     /** 相手プレイヤーを攻撃できない効果を無視できるか（1：「攻撃できない」も無視　2：召喚酔いも無視） */
-    anyPlayer: (s, c) => (tmpOf(s, c) || {}).anyPlayer || 0,
+    anyPlayer: (s, c) => Math.max((tmpOf(s, c) || {}).anyPlayer || 0, playerFxOf(s, ownerOf(s, c.k), 'anyPlayer').length ? 2 : 0),
     /** 条件文（「自分のシールドが5枚以上あれば」など）を満たすか。読み取れなければ null */
     cond: (s, cond, uid, src) => { try { return condOK(s, cond, uid, src || { k: null }); } catch (e) { return null; } },
     /** 「破壊される時、墓地に置くかわりに〜」の置き換え先 */
@@ -1741,7 +1741,7 @@
       }
       case 'playerFx': {
         // プレイヤーにかかる効果。kind：protect（civ の文明を持つクリーチャーに攻撃されない）・noCharge（手札をマナゾーンに置けない）。until のターンまで
-        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure', 'blockedBreak', 'sekihi', 'collapse'].includes(a.kind) || !s.players[a.target]) return false;
+        if (!['protect', 'noCharge', 'discount', 'destroyToMana', 'graveToMana', 'anyGraveToMana', 'noSTrigger', 'blockerDies', 'lure', 'blockedBreak', 'sekihi', 'collapse', 'anyPlayer', 'breakDraw'].includes(a.kind) || !s.players[a.target]) return false;
         const x = { kind: a.kind, uid: a.target, civ: a.civ ? String(a.civ).slice(0, 4) : null, until: a.until | 0 || s.turn + 1, src: a.src || null, n: Math.max(0, Math.min(9, a.n | 0)), srcK: a.srcK ? String(a.srcK).slice(0, 20) : null };
         if (x.kind === 'collapse') { x.by = a.by; (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、${s.players[x.uid].name}のクリーチャーが破壊された時、${s.players[x.uid].name}はマナとシールドを1枚ずつ墓地に置く`); return true; }
         if (x.kind === 'sekihi') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーを召喚した時、山札から同じ名前のクリーチャーを1体出してもよい`); return true; }
@@ -1749,6 +1749,10 @@
         if (x.kind === 'blockerDies') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーをブロックした相手クリーチャーは、バトルに勝っても墓地に置かれる`); return true; }
         if (x.kind === 'lure') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーが攻撃する時、相手のブロッカーを1体選んで、そのクリーチャーにだけブロックさせられる`); return true; }
         if (x.kind === 'anyGraveToMana') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、このカード以外のカードが自分の墓地に置かれる時、かわりにタップしてマナゾーンに置く`); return true; }
+        // ダイヤモンド・カッター：このターン、自分のクリーチャーは相手プレイヤーを攻撃できない効果（召喚酔いも）をすべて無視する（唱えた後に出たクリーチャーも）
+        if (x.kind === 'anyPlayer') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、${s.players[x.uid].name}のクリーチャーは相手プレイヤーを攻撃できない効果をすべて無視する（召喚酔いも）`); return true; }
+        // ミラクル・サーチャー：このターン、自分のクリーチャーがシールドをブレイクするたびに（1枚ごとに）、カードを n 枚引いてもよい（画面が break の出来事で聞く）
+        if (x.kind === 'breakDraw') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーがシールドをブレイクするたびに、カードを${x.n}枚引いてもよい`); return true; }
         if (x.kind === 'noSTrigger') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、誰も「S・トリガー」を使えない`); return true; }
         if (x.kind === 'destroyToMana' || x.kind === 'graveToMana') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、自分のクリーチャーが${x.kind === 'destroyToMana' ? '破壊される' : 'バトルゾーンから墓地に置かれる'}時、墓地のかわりにマナゾーンに置く`); return true; }
         if (x.kind === 'discount') { (s.playerFx ||= []).push(x); log(`${p.name}${x.src ? `の「${name(x.src)}」` : ''}：このターン、次に召喚するクリーチャー1体のコストを${x.n}少なくする`); return true; }

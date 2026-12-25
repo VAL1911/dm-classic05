@@ -2128,6 +2128,8 @@
     // 盤面側で記録した出来事（シールドのブレイク・サイレントスキル）
     for (const ev of (s.events && s.events[a.id]) || []) {
       if (ev.t === 'break') addHint(idOf(ev.k), 'onShieldBreak', ev.by, ev.k);
+      // ミラクル・サーチャー：このターン、自分のクリーチャーがシールドをブレイクするたびに2枚引いてもよい（ブレイクした枚数分。唱えた後に出たクリーチャーも）
+      if (ev.t === 'break' && ev.by === bt.net.uid) for (const fx of R.playerFxOf(s, ev.by, 'breakDraw')) for (let i = 0; i < (ev.n || 1); i++) queueSpecial(fx.src || idOf(ev.k), null, MIRACLE_TEXT, {});
       if (ev.t === 'silentSkill') addHint(idOf(ev.k), 'silentSkill', ev.by, ev.k);
       // 相手プレイヤーを攻撃してブロックされなかった（ブロックしなかった・ブロックできるクリーチャーがいなかった）
       if (ev.t === 'unblocked' && !morphed(ev.k)) {
@@ -2225,6 +2227,7 @@
   // ---------- ターンの終わりの処理 ----------
   /** 「可能であればブロックさせる」相手のブロッカーを選ぶ能力（大勇者「猛虎の怒り」） */
   const LURE_LINE = /^このクリーチャーが攻撃するとき、相手の「ブロッカー」を持つクリーチャーを1体選んでもよい/;
+  const MIRACLE_TEXT = 'ミラクル・サーチャーの効果：自分のクリーチャーがシールドをブレイクしたので、カードを2枚引いてもよい';
   const MC_TEXT = 'マインド・キャプチャーの効果：相手のアンタップされている「ブロッカー」を持つクリーチャーを1体選んでもよい（そのクリーチャーだけがブロックできる）';
   /** マインド・キャプチャーの効果がこのターン自分にかかっているか */
   const SEKIHI_TEXT = '神秘と創造の石碑の効果：自分の山札から、召喚したクリーチャーと同じ名前のクリーチャーを1体出してもよい。その後、山札をシャッフルする';
@@ -3643,6 +3646,10 @@
     [/^このターン、このカード以外のカードが自分の墓地に置かれる時、そのカードを墓地に置くかわりにタップして自分のマナゾーンに置く/, 'このターン、このカード以外で自分の墓地に置かれるカードは、かわりにタップしてマナゾーンへ', (src) => {
       send({ t: 'playerFx', kind: 'anyGraveToMana', target: bt.net.uid, until: bt.state.turn, ...srcOf(src), ...(src.k ? { srcK: src.k } : {}) }); }],
     [LURE_LINE, '相手のブロッカーを1体選んでもよい（そのクリーチャーだけがブロックでき、可能であればブロックする）', (src) => pickLure(src, false)],
+    [/^このターン、自分のクリーチャーがシールドをブレイクするたびに、カードを2枚引いてもよい/, 'このターン、自分のクリーチャーがシールドをブレイクするたびに、2枚引くか選ぶ（唱えた時には引かない）', (src) => { send({ t: 'playerFx', kind: 'breakDraw', target: bt.net.uid, until: bt.state.turn, n: 2, ...srcOf(src) }); }],
+    [new RegExp('^' + MIRACLE_TEXT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'), 'シールドをブレイクしたので、カードを2枚引いてもよい（ミラクル・サーチャー）', async () => {
+      const yes = await askConfirm('ミラクル・サーチャーの効果：シールドをブレイクしました。カードを2枚引きますか？（引かないか2枚）', '2枚引く', '引かない');
+      if (yes) send({ t: 'draw', n: 2 }); }],
     [new RegExp('^' + MC_TEXT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'), '相手のアンタップのブロッカーを1体選んでもよい（マインド・キャプチャー）', (src) => pickLure(src, true)],
     [/^このターン、自分のクリーチャーが攻撃する時、相手のアンタップされている「ブロッカー」を持つクリーチャーを1体選んでもよい/, 'このターン、攻撃する時に相手のブロッカーを1体選んでブロックさせられる', (src) => {
       send({ t: 'playerFx', kind: 'lure', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
@@ -3808,6 +3815,8 @@
       const ks = cs.length <= 2 ? cs.map((c) => c.k) : await askPick('手札に戻すマナゾーンのクリーチャーを2体選んでください', cs, 2, 2); if (!ks) return false;
       for (const k of ks) { mv(k, 'hand'); await sleep(50); } }],
     [/^このクリーチャーが攻撃した時またはバトルゾーンを離れた時、自分の山札の上から1枚目を裏向きのまま、新しいシールドとして自分のシールドゾーンに加える/, '山札の上から1枚をシールドへ', () => { send({ t: 'deckTop', to: 'shield', n: 1 }); }],
+    // ダイヤモンド・カッター：ルールを変える効果なので、唱えた後に出たクリーチャーにも効く（dmwiki）。クリーチャーごとの一時効果ではなくプレイヤーにかける
+    [/^このターン、相手プレイヤーを攻撃することができない効果をすべて無視する/, 'このターン、自分のクリーチャーは相手プレイヤーを攻撃できない効果（召喚酔いも）をすべて無視する', (src) => { send({ t: 'playerFx', kind: 'anyPlayer', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
     [/^このクリーチャーが攻撃する時、そのターン中、誰も[「｢]S・トリガー[」｣]を使えない/, 'このターン、誰もS・トリガーを使えない', (src) => { send({ t: 'playerFx', kind: 'noSTrigger', target: bt.net.uid, until: bt.state.turn, ...srcOf(src) }); }],
     [/^このクリーチャーが攻撃する時、カードを1枚、自分のマナゾーンまたはシールドゾーンから自分の手札に戻してもよい/, 'マナゾーンかシールドから1枚を手札に戻す（戻さなくてもよい）', async () => {
       const me = bt.net.uid, pl = bt.state.players[me];

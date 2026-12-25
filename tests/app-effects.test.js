@@ -144,3 +144,24 @@ test('効果レビュー段階5：サバイバーはほかのサバイバーの 
   st.players.u.battle = [mk('戦空の伝道士バルスβ', 'v'), mk('ツインヘッド・タートルβ', 'h4')];
   assert.ok(shared(A.byName('ツインヘッド・タートルβ'), 'ch4', 'u').some((l) => l.timing === 'turnEnd' && /アンタップ/.test(l.text)));
 });
+
+test('効果レビュー段階6：ダイヤモンド・カッター・ミラクル・サーチャーはプレイヤーにかける（唱えた時には引かない）', async () => {
+  const A = load();
+  const sent = [];
+  A.set('send', (a) => sent.push(a));
+  A.bt.state.turn = 7;
+  await A.get('specialPlan')(A.byName('ダイヤモンド・カッター').text[0], { k: null }).run();
+  assert.deepStrictEqual({ t: sent[0].t, kind: sent[0].kind, until: sent[0].until }, { t: 'playerFx', kind: 'anyPlayer', until: 7 });
+  sent.length = 0;
+  await A.get('specialPlan')(A.byName('ミラクル・サーチャー').text.find((t) => /ブレイクするたび/.test(t)), { k: null }).run();
+  assert.deepStrictEqual(sent.map((a) => [a.t, a.kind, a.n]), [['playerFx', 'breakDraw', 2]], '唱えた時は引かず、効果をかけるだけ');
+  // ブレイクした時：2枚引くか選ぶ
+  sent.length = 0;
+  A.set('askConfirm', async () => true);
+  await A.get('specialPlan')(A.get('MIRACLE_TEXT'), { k: null }).run();
+  assert.deepStrictEqual(sent, [{ t: 'draw', n: 2 }]);
+  sent.length = 0;
+  A.set('askConfirm', async () => false);
+  await A.get('specialPlan')(A.get('MIRACLE_TEXT'), { k: null }).run();
+  assert.deepStrictEqual(sent, [], '引かなくてもよい');
+});

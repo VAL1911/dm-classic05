@@ -709,6 +709,20 @@ test('効果レビュー段階3：フレンジー・ドラムはクリーチャ�
   assert.strictEqual(B.find(s, fd).zone, 'grave', 'バトルに勝っても攻撃の後に破壊');
 });
 
+test('効果レビュー段階6：ダイヤモンド・カッター：唱えた後に出たクリーチャーも相手プレイヤーを攻撃できる（このターンだけ）', () => {
+  const r = room(DECK);
+  let s = r.R();
+  const P = r.P, O = r.O;
+  s = r.add(P, 'playerFx', { kind: 'anyPlayer', target: P, until: s.turn });
+  const c = r.get(s, P, 'ボルシャック・ドラゴン');
+  s = r.add(P, 'move', { k: c.k, to: 'battle', as: 'summon' });
+  assert.ok(B.rules.sick(s, B.find(s, c.k).card), '出たばかり（召喚酔い）');
+  assert.strictEqual(B.rules.anyPlayer(s, B.find(s, c.k).card), 2, '召喚酔いも無視');
+  s = r.add(P, 'attack', { k: c.k, target: 'player', breaks: [s.players[O].shield[0].k] });
+  assert.ok(s.pending && s.pending.k === c.k, '攻撃できる');
+  assert.strictEqual(B.rules.playerFxOf({ ...s, turn: s.turn + 1 }, P, 'anyPlayer').length, 0, '次のターンには消える');
+});
+
 test('効果レビュー段階4：聖霊王アルカディアスがいると、S・トリガーでも光ではない呪文は唱えられない', () => {
   const { s } = board([], ['聖霊王アルカディアス']);
   assert.match(B.rules.sTriggerLocked(s, byName('デーモン・ハンド'), 'u') || '', /光ではない呪文/, '闇の呪文はS・トリガーでも唱えられない');
