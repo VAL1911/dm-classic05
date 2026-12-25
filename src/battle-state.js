@@ -1321,6 +1321,7 @@
     else for (const g of c.gears) owner.battle.push(fresh(g));
     const to = r ? r.to : 'grave';
     if (to === 'mana' && r && r.tapped) for (const x of moving) x.tapped = true;
+    if (to === 'mana') for (const x of moving) if (isMulti(s, x.id)) x.tapped = true; // 墓地に置くかわりにマナへ：多色カードはタップして置く（剛勇傀儡ガシガシなど、置き換え全体）
     if (to === 'deck') owner.deck.push(...moving); else owner[to].push(...moving);
     if (r && r.shuffle) owner.deck = shuffled(owner.deck, (s.seed ^ strHash(String(seedId) + c.k)) >>> 0);
     return r ? `（「${r.by}」の効果で墓地に置くかわりに${{ hand: '手札に戻した', mana: 'マナゾーンに置いた', shield: 'シールドに加えた', deck: '山札に戻してシャッフル' }[to]}）` : '';
@@ -2079,7 +2080,7 @@
           if (opt.type === 'untap') { pl.battle.find((x) => x.k === o.k).tapped = false; log(`「${nm}」をアンタップ`); return true; }
           pl.grave = pl.grave.filter((x) => x.k !== o.k);
           const x = fresh(o.snap);
-          if (opt.type === 'toMana') { x.tapped = !!o.snap.tapped; pl.mana.push(x); log(`${pl.name}：「神魂の守護者シュノーク・ラー」の効果で「${nm}」をマナゾーンに戻した`); return true; }
+          if (opt.type === 'toMana') { x.tapped = !!o.snap.tapped || isMulti(s, x.id); pl.mana.push(x); log(`${pl.name}：「神魂の守護者シュノーク・ラー」の効果で「${nm}」をマナゾーンに戻した`); return true; }
           x.entered = s.turn; if (entersTapped(s, x.id, o.uid)) x.tapped = true;
           pl.battle.push(x); recordEvent(s, a.id, { t: 'enter', k: x.k, uid: o.uid });
           log(`${pl.name}：「${nm}」を墓地に置くかわりにバトルゾーンに出した`); return true;
@@ -2255,7 +2256,10 @@
         // ブロックしたクリーチャーが、バトルの前に（効果などで）バトルゾーンを離れていたか。破壊する前に確かめる
         const blockerGone = !!pd.blocker && !((find(s, pd.blocker) || {}).zone === 'battle');
         const lostKs = [];
-        const gk = fighters.find((k) => dl.includes(k) && (() => { const f = find(s, k); return f && f.zone === 'battle' && has(s.infoOf(f.card.id), /^このクリーチャーがバトルに負ける時、このクリーチャーを墓地に置くかわりに、そのバトルをしているクリーチャーを2体とも持ち主のマナゾーンに置く/); })());
+        // 「バトルに負ける時」：パワーが相手以下の時だけ（パワーで勝っていてスレイヤーで破壊される時は負けではない。dmwiki「スレイヤー」）
+        const pw = (k) => { const f = find(s, k), o = fighters.find((x) => x !== k), of = o && find(s, o); return f ? rules.power(s, f.card, k === pd.k, of && of.card) : 0; };
+        const loses = (k) => { const o = fighters.find((x) => x !== k); return !o || !find(s, o) || pw(k) <= pw(o); };
+        const gk = fighters.find((k) => dl.includes(k) && loses(k) && (() => { const f = find(s, k); return f && f.zone === 'battle' && has(s.infoOf(f.card.id), /^このクリーチャーがバトルに負ける時、このクリーチャーを墓地に置くかわりに、そのバトルをしているクリーチャーを2体とも持ち主のマナゾーンに置く/); })());
         if (gk) {
           const by = name(find(s, gk).card.id), moved = [];
           for (const k of fighters) { const d = find(s, k); if (d && d.zone === 'battle' && !d.parent) { moved.push(`${s.players[d.p].name}の「${name(d.card.id)}」`); sendToGrave(s, d, false, a.id, { to: 'mana', shuffle: false, by }); } }
@@ -2353,7 +2357,8 @@
         if (!ZONES.includes(to) || to === from || !p[from].length) return false;
         const moved = p[from].splice(0);
         if (from === 'hand' && to === 'grave') recordEvent(s, a.id, { t: 'discard', uid: a.by, n: moved.length });
-        for (const c of moved) { if (from === 'hand' && to === 'grave') { handToGrave(s, a.by, c, a.id); continue; } const x = fresh(c); if (to === 'deck') { if (a.pos === 'bottom') p.deck.push(x); else p.deck.unshift(x); } else { if (to === 'mana') x.tapped = isMulti(s, x.id); p[to].push(x); } }
+        for (const c of moved) { if (from === 'hand' && to === 'grave') { handToGrave(s, a.by, c, a.id); continue; } const x = fresh(c);
+          if (to === 'grave' && anyGraveToMana(s, a.by, c.k)) { x.tapped = true; p.mana.push(x); log(`（生命と霊力の変換：${name(c.id)}を墓地に置くかわりにタップしてマナゾーンへ）`); continue; } /* 表向きのカードなどをまとめて墓地へ */ if (to === 'deck') { if (a.pos === 'bottom') p.deck.push(x); else p.deck.unshift(x); } else { if (to === 'mana') x.tapped = isMulti(s, x.id); p[to].push(x); } }
         const shown = PUBLIC[from] || PUBLIC[to];
         log(`${p.name} が${ZONE_NAME[from]}のカード${moved.length}枚をすべて${to === 'deck' ? (a.pos === 'bottom' ? '山札の下' : '山札の上') : ZONE_NAME[to]}へ` + (shown ? `：${moved.map((c) => '「' + name(c.id) + '」').join('')}` : '')); return true;
       }
@@ -2428,7 +2433,14 @@
         if (!ZONES.includes(to) || to === 'deck') return false;
         const moved = p.deck.splice(0, n);
         if (!moved.length) return warn(`${p.name} の山札がありません`);
-        for (const c of moved) { const x = fresh(c); x.tapped = !!a.tapped || (to === 'mana' && (isMulti(s, c.id) || manaEntersTapped(s, a.by))) || (to === 'battle' && entersTapped(s, c.id, a.by)); if (to === 'battle') x.entered = s.turn; p[to].push(x); }
+        let conv = 0;
+        for (const c of moved) {
+          const x = fresh(c);
+          // 生命と霊力の変換：墓地に置くかわりにタップしてマナゾーンへ
+          if (to === 'grave' && anyGraveToMana(s, a.by, c.k)) { x.tapped = true; p.mana.push(x); conv++; continue; }
+          x.tapped = !!a.tapped || (to === 'mana' && (isMulti(s, c.id) || manaEntersTapped(s, a.by))) || (to === 'battle' && entersTapped(s, c.id, a.by)); if (to === 'battle') x.entered = s.turn; p[to].push(x);
+        }
+        if (conv) log(`（生命と霊力の変換：${conv}枚を墓地に置くかわりにタップしてマナゾーンへ）`);
         log(`${p.name} が山札の上から${moved.length}枚を${ZONE_NAME[to]}へ` + (PUBLIC[to] ? `（${moved.map((c) => '「' + name(c.id) + '」').join('')}）` : '')); return true;
       }
     }

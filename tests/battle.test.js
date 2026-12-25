@@ -2247,3 +2247,32 @@ test('DM10-13 #5：エターナル・フェニックス・チッタ・ペロル�
   assert.strictEqual(B.rules.mustAttack(s, get('v', 'アクア・ガード')), true);
   assert.strictEqual(B.rules.mustAttack(s, s.players.v.battle[1]), false, '後から出たクリーチャーは強制しない');
 });
+
+test('DM10-13 #6：置き換えでマナに行く多色はタップ・ガシガシはスレイヤーに勝った時は働かない・生命と霊力の変換は山札の上・まとめて墓地も', () => {
+  const mk = (mine, theirs) => {
+    const { s, get } = board(mine, theirs);
+    Object.assign(s, { log: [], asks: [], offers: [], events: {}, seed: 1, game: 1 });
+    for (const u of ['u', 'v']) s.players[u].deck.push(...[1, 2, 3].map((i) => ({ k: 'd' + u + i, id: byName('アクア・ガード').id, tapped: false, under: [], gears: [] })));
+    return { s, get };
+  };
+  // ガシガシ（2000）がボルシャック（6000）に負ける：2体ともマナ。多色のガシガシはタップ
+  let { s, get } = mk(['ボルシャック・ドラゴン'], ['剛勇傀儡ガシガシ']);
+  let at = get('u', 'ボルシャック・ドラゴン'), gs = get('v', '剛勇傀儡ガシガシ');
+  s.pending = { k: at.k, by: 'u', def: 'v', target: gs.k, stage: 'resolve' };
+  B.apply(s, { id: 'r1', t: 'resolve', by: 'u', destroy: [gs.k] });
+  assert.deepStrictEqual(s.players.v.mana.map((x) => [byId[x.id].name, x.tapped]), [['剛勇傀儡ガシガシ', true]]);
+  assert.deepStrictEqual(s.players.u.mana.map((x) => [byId[x.id].name, x.tapped]), [['ボルシャック・ドラゴン', false]], '単色はアンタップ');
+  // ガシガシがギガスラッグ（スレイヤー・1000）に勝つ：負けではないので2体とも墓地
+  ({ s, get } = mk(['剛勇傀儡ガシガシ'], ['ギガスラッグ']));
+  at = get('u', '剛勇傀儡ガシガシ'); const gg = get('v', 'ギガスラッグ');
+  s.pending = { k: at.k, by: 'u', def: 'v', target: 'player', blocker: gg.k, stage: 'resolve' };
+  B.apply(s, { id: 'r1', t: 'resolve', by: 'u', destroy: [at.k, gg.k] });
+  assert.deepStrictEqual([s.players.u.grave.length, s.players.v.grave.length, s.players.u.mana.length], [1, 1, 0]);
+  // 生命と霊力の変換：山札の上から墓地・まとめて墓地も、タップしてマナへ
+  ({ s } = mk([], []));
+  s.playerFx.push({ uid: 'u', until: s.turn, kind: 'anyGraveToMana', srcK: 'xx' });
+  B.apply(s, { id: 'd1', t: 'deckTop', by: 'u', to: 'grave', n: 1 });
+  s.players.u.reveal.push({ k: 'rv', id: byName('青銅の鎧').id, tapped: false, under: [], gears: [] });
+  B.apply(s, { id: 'm1', t: 'moveAll', by: 'u', from: 'reveal', to: 'grave' });
+  assert.deepStrictEqual([s.players.u.grave.length, s.players.u.mana.length, s.players.u.mana.every((x) => x.tapped)], [0, 2, true]);
+});
