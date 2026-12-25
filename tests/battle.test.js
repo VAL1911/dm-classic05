@@ -2337,3 +2337,15 @@ test('DM10-13 #9：崩壊と灼熱の牙を2回唱えても選択の id が重�
   B.apply(s, { id: 'a9', t: 'answerAsk', by: 'v', sid: 'q9' });
   assert.deepStrictEqual((s.events.a9 || []).filter((e) => e.t === 'drew').map((e) => [e.uid, e.n]), [['u', 1], ['v', 2]]);
 });
+
+test('DM10-13 #9：メロッペの pickOwnShield（頼まれた人が自分のシールドを選ぶ）', () => {
+  const { s } = board([], []);
+  Object.assign(s, { log: [], asks: [], offers: [], events: {}, seed: 1, game: 1 });
+  for (const u of ['u', 'v']) s.players[u].deck.push({ k: 'd' + u, id: byName('青銅の鎧').id, tapped: false, under: [], gears: [] });
+  B.apply(s, { id: 'q1', t: 'ask', by: 'u', to: 'v', kind: 'pickOwnShield', n: 2, f: { upTo: false }, text: 'x' });
+  const x = s.asks.find((y) => y.kind === 'pickOwnShield');
+  const sh = s.players.v.shield.map((y) => y.k);
+  assert.ok(!B.apply(s, { id: 'a1', t: 'answerAsk', by: 'v', sid: x.id, picks: [sh[0]] }), '2つ選ぶ');
+  assert.ok(B.apply(s, { id: 'a2', t: 'answerAsk', by: 'v', sid: x.id, picks: [sh[0], sh[2]] }));
+  assert.deepStrictEqual(x.picks, [sh[0], sh[2]]); assert.ok(x.done);
+});

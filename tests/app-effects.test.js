@@ -510,3 +510,34 @@ test('DM10-13 #9：緊急再誕・インスペクト・シード・ギガブラ�
   assert.ok(sp, '自分のターンでも働く');
   await sp.run(); assert.deepStrictEqual(sent.at(-1), { t: 'discardAll', target: 'v' });
 });
+
+test('DM10-13 #9：メロッペがいると、「選ぶ」効果で相手のシールドは相手が選ぶ（ガジラビュート・フォートレス・ウィン）、ラッキー・ダーツは自分で選ぶ', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  globalThis.askChoice = async () => 'ok'; // 画面の外の関数（結果を見せるだけ）
+  st.players.v.battle = [mk('メロッペ', 'me')];
+  st.players.v.shield = [mk('青銅の鎧', 's1'), mk('青銅の鎧', 's2'), mk('青銅の鎧', 's3'), mk('青銅の鎧', 's4')];
+  st.players.u.shield = [mk('青銅の鎧', 'u1')]; // 呪文ではない（唱えるかは聞かない）
+  const asked = [], moves = [];
+  A.set('askOwnShields', async (n, min, text) => { asked.push([n, min]); return ['cs2']; });
+  A.set('askPick', async () => { throw new Error('自分では選ばない'); });
+  A.set('mv', (k, to) => moves.push([k, to])); A.set('sleep', async () => {}); A.set('send', () => {}); A.set('toast', () => {});
+  const gz = A.byName('冥府の覇者ガジラビュート').text.find((t) => /シールドを1枚選び/.test(t));
+  await A.get('effectPlan')({ type: 'shieldToGrave' }, gz, { k: 'cgz' }).run();
+  assert.deepStrictEqual([asked.at(-1), moves.at(-1)], [[1, 1], ['cs2', 'grave']]);
+  await A.get('specialPlan')(A.byName('インビンシブル・フォートレス').text[0], { k: 'cif' }).run();
+  assert.deepStrictEqual(asked.at(-1), [3, 0]);
+  await A.get('peekShields')({ n: 1, owners: ['v'], attack: false, sel: true });
+  assert.deepStrictEqual(asked.at(-1), [1, 0], '予言者ウィン（選んで見る）');
+  // ラッキー・ダーツ：自分のシールドを自分で選ぶ（相手に頼まない）
+  const sent = []; let own;
+  A.set('send', (a) => sent.push(a)); A.set('askPick', async (t, cs) => { own = cs.map((c) => c.k); return [cs[0].k]; });
+  globalThis.showCard = () => {};
+  await A.get('specialPlan')(A.byName('ラッキー・ダーツ').text[0], { k: 'cld' }).run();
+  assert.deepStrictEqual(own, ['cu1']); assert.ok(!sent.some((a) => a.t === 'ask'));
+  // メロッペがいなければ、今まで通り自分が選ぶ
+  st.players.v.battle = []; asked.length = 0;
+  A.set('askPick', async (t, cs) => [cs[0].k]);
+  await A.get('effectPlan')({ type: 'shieldToGrave' }, gz, { k: 'cgz' }).run();
+  assert.strictEqual(asked.length, 0);
+});

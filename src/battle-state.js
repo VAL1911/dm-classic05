@@ -1637,6 +1637,7 @@
     const cand = dp.shield.filter((x) => !x.up);
     if (cand.length > 1) {
       pd.stage = 'aqua';
+      if (defenderPicks(s, pd) === 'メロッペ') pd.aquaDef = true; // メロッペ：表向きにするシールドは持ち主（守る側）が選ぶ
       s.log.push({ by: pd.by, text: `${s.players[pd.by].name} が「${s.nameOf(atk.card.id)}」の効果で表向きにするシールドを選んでいます`, attack: true });
       return true;
     }
@@ -1861,7 +1862,7 @@
       case 'ask': {
         // 相手に選んでもらう（「相手は自分自身のクリーチャーを1体選び、破壊する」など）。相手の画面に選ぶ画面が出る
         // putFromHand：手札からクリーチャーを出す／keepMana：マナを n 枚残して残りを墓地へ／shuffle：山札をシャッフル／reshield：シールドを山札に入れてシャッフルし、同じ枚数をシールドに置き直す
-        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield', 'drawEach', 'battleOrManaToGrave', 'creatureOrShieldToGrave', 'keepOne', 'keepShields', 'oneOfTwo', 'mayUntap', 'deckTopOrder'];
+        const KINDS = ['discard', 'destroy', 'toGrave', 'toMana', 'bounce', 'manaToGrave', 'manaToHand', 'shieldToGrave', 'putFromHand', 'keepMana', 'shuffle', 'reshield', 'pickOppShield', 'pickOwnShield', 'drawEach', 'battleOrManaToGrave', 'creatureOrShieldToGrave', 'keepOne', 'keepShields', 'oneOfTwo', 'mayUntap', 'deckTopOrder'];
         // mayUntap：相手のターンの終わりの「このクリーチャーをアンタップしてもよい」を、持ち主に使うか聞く（閃光の求道者ラ・ベイル）。f.srcK がそのクリーチャー
         if (!KINDS.includes(a.kind) || !s.players[a.to] || a.to === a.by) return false;
         const af = a.f || {};
@@ -1923,6 +1924,12 @@
           [x.by, x.to].forEach((u, i) => { if (got[i]) recordEvent(s, a.id, { t: 'drew', uid: u, n: got[i] }); });
           log(`「${x.src ? name(x.src) : '効果'}」：${s.players[x.by].name} が${got[0]}枚・${s.players[x.to].name} が${got[1]}枚引いた（同時）`);
           return true;
+        }
+        // pickOwnShield：メロッペ（相手のシールドを選ぶ効果は、そのシールドの持ち主が選ぶ）。頼まれた人が自分のシールドを n 枚（f.upTo なら n 枚まで）選び、頼んだ人の効果で使う（x.picks）
+        if (x.kind === 'pickOwnShield' && !a.none) {
+          const sh = s.players[x.to].shield, picks = (Array.isArray(a.picks) ? a.picks : []).filter((k, i, arr) => sh.some((y) => y.k === k) && arr.indexOf(k) === i).slice(0, x.n);
+          if (!x.f.upTo && picks.length < Math.min(x.n, sh.length)) return warn(`シールドを${Math.min(x.n, sh.length)}つ選んでください`);
+          x.picks = picks; log(`${p.name} が自分のシールドを${picks.length}つ選んだ（メロッペ：${x.text}）`);
         }
         // pickOppShield：頼んだ人のシールドを、相手が裏向きのまま1つ選ぶ（ラッキー・ダーツ）
         if (x.kind === 'pickOppShield' && !a.none) {
@@ -2060,7 +2067,7 @@
       case 'aquaUp': {
         // アクア・マスター：表向きにするシールドを選んだ
         const pd = s.pending;
-        if (!pd || pd.stage !== 'aqua' || pd.by !== a.by) return false;
+        if (!pd || pd.stage !== 'aqua' || (pd.aquaDef ? pd.def : pd.by) !== a.by) return false;
         const x = s.players[pd.def].shield.find((y) => y.k === a.k && !y.up) || s.players[pd.def].shield.find((y) => !y.up);
         pd.aqDone = true;
         if (x) aquaFlip(s, pd, x);

@@ -1828,7 +1828,8 @@
     } else if (pd.stage === 'aqua' || pd.stage === 'bbPick') {
       // アクア・マスター（表向きにする）／ブロックされた時のブレイク：攻撃した側がシールドを1枚選ぶ
       const dp = s.players[pd.def], aq = pd.stage === 'aqua';
-      if (me !== pd.by) body = h('div.note', null, `${ap.name} が${aq ? '表向きにする' : 'ブレイクする'}シールドを選んでいます…`);
+      const chooser = aq && pd.aquaDef ? pd.def : pd.by; // メロッペ：アクア・マスターで表向きにするシールドは守る側が選ぶ
+      if (me !== chooser) body = h('div.note', null, `${s.players[chooser].name} が${aq ? '表向きにする' : 'ブレイクする'}シールドを選んでいます…`);
       else body = [h('div', null, aq ? `「${card(atk.card.id).name}」の効果：表向きにする${dp.name}のシールドを1枚選んでください` : `「${pd.bbName}」の効果：ブロックされたので、ブレイクする${dp.name}のシールドを1枚選んでください`),
         h('div.row', { style: 'gap:6px;margin:6px 0' }, dp.shield.map((x, i) => h('button.shield-pick', { disabled: aq && x.up, title: x.up ? `表向き：${card(x.id).name}` : null, onclick: () => send({ t: aq ? 'aquaUp' : 'bbPick', k: x.k }) }, i + 1)))];
     } else if (pd.stage === 'defPick') {
@@ -2738,7 +2739,7 @@
     ].filter(([, el]) => el);
     if (!parts.length) { bt.dockSig = null; return null; }
     // 自分が操作するものがあるか（相手の操作を待っているだけなら、小さくしたまま出す）
-    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger' || pd.stage === 'guard' || pd.stage === 'defPick') && pd.def === me) || (((pd.stage === 'resolve' && !autoBattle(s, pd)) || pd.stage === 'attackFx' || pd.stage === 'aqua' || pd.stage === 'bbPick') && pd.by === me)))
+    const myTurnToAct = !!(pd && !s.winner && (((pd.stage === 'block' || pd.stage === 'trigger' || pd.stage === 'guard' || pd.stage === 'defPick') && pd.def === me) || (((pd.stage === 'resolve' && !autoBattle(s, pd)) || pd.stage === 'attackFx' || (pd.stage === 'aqua' && !pd.aquaDef) || pd.stage === 'bbPick') && pd.by === me) || (pd.stage === 'aqua' && pd.aquaDef && pd.def === me)))
       || (bt.effQueue || []).length > 0 || (bt.hints || []).length > 0 || !!(s.ssPending && s.ssPending.uid === me);
     const sig = JSON.stringify([pd && [pd.stage, pd.k, pd.blocker, (pd.broken || []).length], (bt.effQueue || []).map((x) => x.id + ':' + x.step), (bt.hints || []).map((x) => x.id), s.ssPending && s.ssPending.uid, myTurnToAct]);
     if (sig !== bt.dockSig) { bt.dockSig = sig; bt.dockMin = !myTurnToAct; }
@@ -3011,6 +3012,15 @@
         if (x.may) yes = (await askChoice(`${who}：カードを${x.n}枚引きますか？（各プレイヤーが同時に引く）`, [['no', '引かない'], ['yes', '引く', true]])) === 'yes';
         else toast(`${who}で、カードを${x.n}枚引きます（各プレイヤーが同時に引く）`);
         done.add(x.id); send({ t: 'answerAsk', sid: x.id, yes }); return;
+      }
+      // メロッペ：頼んだ人の効果で、自分のシールドを自分で選ぶ
+      if (x.kind === 'pickOwnShield') {
+        const sh = s.players[me].shield.map((y, i) => ({ k: y.k, id: y.id, uid: me, zone: 'shield', label: `自分のシールド ${i + 1}枚目` }));
+        if (!sh.length) { done.add(x.id); send({ t: 'answerAsk', sid: x.id, none: true }); return; }
+        const max = Math.min(x.n, sh.length), min = x.f.upTo ? 0 : max;
+        const ks = await askPick(`${who}：メロッペの効果で、自分のシールドを${max}つ${x.f.upTo ? 'まで' : ''}選んでください（${x.text}）`, sh, min, max);
+        if (!ks) { setTimeout(() => { bt.answering = false; answerAsks(); }, 1500); return; }
+        done.add(x.id); send({ t: 'answerAsk', sid: x.id, n: ks.length, picks: ks }); return;
       }
       // ラッキー・ダーツ：相手（頼んだ人）のシールドを裏向きのまま1つ選ぶ
       if (x.kind === 'pickOppShield') {
@@ -3335,7 +3345,8 @@
     [/^相手のシールドを3つまで選び、持ち主の墓地に置く/, '相手のシールドを3つまで選んで墓地に置く', async () => {
       const opp = oppOf(), sh = bt.state.players[opp].shield.map((x, i) => ({ k: x.k, id: x.id, uid: opp, zone: 'shield', label: `シールド${i + 1}` }));
       if (!sh.length) { toast('相手のシールドがありません'); return; }
-      const ks = await askPick('墓地に置く相手のシールドを選んでください（3つまで）', sh, 0, Math.min(3, sh.length)); // 「3つまで」：少なく選んでもよい
+      const ks = meroppeOn() ? await askOwnShields(Math.min(3, sh.length), 0, '3つまで選び、墓地に置く（インビンシブル・フォートレス）', src) // メロッペ：相手が選ぶ
+        : await askPick('墓地に置く相手のシールドを選んでください（3つまで）', sh, 0, Math.min(3, sh.length)); // 「3つまで」：少なく選んでもよい
       if (!ks) return false;
       for (const k of ks) { mv(k, 'grave'); await sleep(60); }
     }],
@@ -3845,13 +3856,21 @@
     [/^自分のシールドを1つ相手に選ばせ、見る。その中から、呪文を好きな数、コストを支払わずに唱えてもよい/, '自分のシールドを1つ相手に選んでもらって見て、呪文なら唱えてもよい', async (src) => {
       const me = bt.net.uid, opp = oppOf();
       if (!bt.state.players[me].shield.length) { toast('シールドがありません'); return; }
-      const before = new Set((bt.state.asks || []).map((x) => x.id));
-      send({ t: 'ask', to: opp, kind: 'pickOppShield', n: 1, f: {}, text: 'シールドを1つ選ぶ（ラッキー・ダーツ）', ...srcOf(src) });
-      // 相手が選ぶのを待つ（最大3分）
-      let x = null;
-      for (let i = 0; i < 600 && !(x && x.done); i++) { await sleep(300); x = (bt.state.asks || []).find((y) => !before.has(y.id) && y.by === me && y.kind === 'pickOppShield'); }
-      if (!x || !x.done) { toast('相手がシールドを選ばなかったので、ラッキー・ダーツの効果を終えます'); return; }
-      const f = x.pick && DMBattle.find(bt.state, x.pick);
+      let pickK = null;
+      if (meroppeOn()) { // メロッペ：自分のシールドを相手が選ぶかわりに、自分が選ぶ
+        const own = bt.state.players[me].shield.map((y, i) => ({ k: y.k, id: y.id, uid: me, zone: 'shield', label: `シールド ${i + 1}枚目` }));
+        const ks = await askPick('メロッペの効果：見るシールドを自分で1つ選んでください', own, 1, 1); if (!ks || !ks.length) return false;
+        pickK = ks[0];
+      } else {
+        const before = new Set((bt.state.asks || []).map((x) => x.id));
+        send({ t: 'ask', to: opp, kind: 'pickOppShield', n: 1, f: {}, text: 'シールドを1つ選ぶ（ラッキー・ダーツ）', ...srcOf(src) });
+        // 相手が選ぶのを待つ（最大3分）
+        let x = null;
+        for (let i = 0; i < 600 && !(x && x.done); i++) { await sleep(300); x = (bt.state.asks || []).find((y) => !before.has(y.id) && y.by === me && y.kind === 'pickOppShield'); }
+        if (!x || !x.done) { toast('相手がシールドを選ばなかったので、ラッキー・ダーツの効果を終えます'); return; }
+        pickK = x.pick;
+      }
+      const f = pickK && DMBattle.find(bt.state, pickK);
       if (!f || f.zone !== 'shield') { toast('選ばれたシールドがありません'); return; }
       const c = card(f.card.id); showCard(c);
       send({ t: 'chat', text: '選ばれたシールドを見た' });
@@ -3905,12 +3924,25 @@
     [/^(?:TT\s*[−\-ー]\s*)?バトルゾーンにある自分のクリーチャーを1体選び、裏向きにして自分のシールドに加える/, '自分のクリーチャーを1体、裏向きにしてシールドに加える', async () => {
       const ks = await pickCreatures('シールドに加える自分のクリーチャーを選んでください', (c, u) => u === bt.net.uid, 1, 1); if (!ks) return false;
       if (ks.length) mv(ks[0], 'shield'); }],
-    [/^このクリーチャーがバトルゾーンに出た時、バトルゾーンにある自分のクリーチャー1体につきシールドを1つ選び、表向きにしてもよい/, '自分のクリーチャー1体につきシールドを1つ表向きにしてもよい', async () => {
+    [/^このクリーチャーがバトルゾーンに出た時、バトルゾーンにある自分のクリーチャー1体につきシールドを1つ選び、表向きにしてもよい/, '自分のクリーチャー1体につきシールドを1つ表向きにしてもよい', async (src) => {
       const me = bt.net.uid, st = bt.state, n = st.players[me].battle.filter((c) => R.isCreature(card(c.id))).length;
       // 選べるのは自分のシールドに限らない（相手のシールドも選べる）
       const cs = st.order.flatMap((u) => st.players[u].shield.map((x, i) => ({ x, i })).filter(({ x }) => !x.up)
         .map(({ x, i }) => ({ k: x.k, id: x.id, uid: u, zone: 'shield', label: `${u === me ? '自分' : '相手'}のシールド ${i + 1}枚目` })));
       if (!cs.length || !n) return;
+      const oppCs = cs.filter((c) => c.uid !== me);
+      if (meroppeOn() && oppCs.length) {
+        // メロッペ：相手のシールドは相手が選ぶ。何枚を相手のシールドにするかは自分が決め、自分のシールドは自分で選ぶ
+        const maxOpp = Math.min(n, oppCs.length);
+        const m = await askOption('メロッペの効果で、相手のシールドは相手が選びます。相手のシールドを何枚表向きにしますか？', Array.from({ length: maxOpp + 1 }, (_, i) => [`${i}枚`, i]));
+        if (m == null) return false;
+        const myCs = cs.filter((c) => c.uid === me), rest = Math.min(n - m, myCs.length);
+        const mine = rest > 0 ? await askPick(`表向きにする自分のシールドを選んでください（${rest}つまで。しなくてもよい）`, myCs, 0, rest) : [];
+        if (!mine) return false;
+        for (const k of mine) { send({ t: 'shieldUp', k }); await sleep(60); }
+        if (m > 0) { const ks = await askOwnShields(m, m, `${m}つ選び、表向きにする（処罰の精霊ウラルス）`, src); for (const k of ks || []) { send({ t: 'shieldUp', k }); await sleep(60); } }
+        return;
+      }
       const ks = await askPick(`表向きにするシールドを選んでください（${Math.min(n, cs.length)}つまで。しなくてもよい）`, cs, 0, Math.min(n, cs.length)); if (!ks) return false;
       for (const k of ks) { send({ t: 'shieldUp', k }); await sleep(60); } }],
     [/^(?:TT\s*[−\-ー]\s*)?このターン、バトルゾーンにある自分の自然のクリーチャーが相手を攻撃してブロックされたとき、相手のシールドが1枚でもあれば、そのうち1枚をブレイクする/, 'このターン、自分の自然のクリーチャーがブロックされたら相手のシールドを1枚ブレイク', (src) => {
@@ -3937,11 +3969,11 @@
     //   ブレイクするシールドは本来ブレイクする時に選ぶので、プレイヤーへの攻撃では、見た後にブレイクするシールドを選び直せる
     [/^(?:TR\s*[−\-ー]\s*)?このクリーチャーが攻撃する(?:時|とき)、相手のシールドを([0-9]+)枚(?:選んで)?見て(?:も)?よい。(?:その後|そのあと)、?(?:そのシールド|それ)を元(?:の場所)?に戻す/,
       (ctx, text) => `相手のシールドを${(text || '').match(/シールドを([0-9]+)枚/)?.[1] || 1}枚選んで見る`, async (src, ctx, text) => {
-        await peekShields({ n: +((text.match(/シールドを([0-9]+)枚/) || [])[1] || 1), owners: [oppOf()], attack: true }); }],
+        await peekShields({ n: +((text.match(/シールドを([0-9]+)枚/) || [])[1] || 1), owners: [oppOf()], attack: true, sel: /選んで見/.test(text) }); }],
     // マインド・サーチ：相手のシールドを3枚まで見る
     [/^相手のシールドを3枚まで見る。その後、そのシールドを元の場所に戻す/, '相手のシールドを3枚まで選んで見る', async () => { await peekShields({ n: 3, owners: [oppOf()] }); }],
     // 予言者アドミス：シールド（自分のものでも相手のものでも）を1枚選んで見る
-    [/^(?:TT\s*[−\-ー]\s*)?シールドを1枚選んで見る。その後、それを元に戻す/, 'シールドを1枚選んで見る（自分のものでも相手のものでも）', async () => { await peekShields({ n: 1, owners: [oppOf(), bt.net.uid] }); }],
+    [/^(?:TT\s*[−\-ー]\s*)?シールドを1枚選んで見る。その後、それを元に戻す/, 'シールドを1枚選んで見る（自分のものでも相手のものでも）', async () => { await peekShields({ n: 1, owners: [oppOf(), bt.net.uid], sel: true }); }],
     // 腐敗電脳アクアポインター：相手のシールドを1枚見て戻し、相手の手札を見ないで1枚捨てさせる
     [/^このクリーチャーをバトルゾーンに出した時、相手のシールドを1枚見てそれを元の場所に戻し、相手の手札を1枚見ないで選び、捨てさせる/, '相手のシールドを1枚選んで見て、相手の手札を見ないで1枚捨てさせる', async () => {
       await peekShields({ n: 1, owners: [oppOf()], must: true });
@@ -4217,8 +4249,34 @@
   }
   /** シールドを n 枚まで選んで見る（見るのは自分だけ。元の場所に戻す）。owners：選べるシールドの持ち主。
    *  attack：攻撃する時の効果。プレイヤーへの攻撃なら、見た後にブレイクするシールドを選び直せる。must：やめられない */
-  async function peekShields({ n, owners, attack = false, must = false }) {
+  /** メロッペ（どちらかのバトルゾーン）：「選ぶ」と書いてある効果で相手のシールドを選ぶ時は、そのシールドの持ち主が選ぶ（ブレイクは盤面の defenderPicks） */
+  const meroppeOn = () => bt.state.order.some((u) => bt.state.players[u].battle.some((b) => (card(b.id).text || []).some((t) => /^自分のシールドを相手が選ぶ時、相手が選ぶかわりに自分が選ぶ|^相手のシールドを自分が選ぶ時、自分が選ぶかわりに相手自身が選ぶ/.test(t))));
+  /** 相手に、相手自身のシールドを n 枚（min 枚以上）選んでもらう（メロッペ）。選んだシールドのキー。答えがなければ null */
+  async function askOwnShields(n, min, text, src) {
+    const me = bt.net.uid, opp = oppOf(), before = new Set((bt.state.asks || []).map((x) => x.id));
+    if (!bt.state.players[opp].shield.length) return [];
+    toast('メロッペの効果で、相手が自分のシールドを選びます');
+    send({ t: 'ask', to: opp, kind: 'pickOwnShield', n, f: { upTo: min < n }, text: String(text).slice(0, 100), ...(src ? srcOf(src) : {}) });
+    let x = null;
+    for (let i = 0; i < 600 && !(x && x.done); i++) { await sleep(300); x = (bt.state.asks || []).find((y) => !before.has(y.id) && y.by === me && y.kind === 'pickOwnShield'); }
+    if (!x || !x.done) { toast('相手がシールドを選ばなかったので、効果を終えます'); return null; }
+    return (x.picks || []).filter((k) => bt.state.players[opp].shield.some((y) => y.k === k));
+  }
+  async function peekShields({ n, owners, attack = false, must = false, sel = false }) {
     const s = bt.state, me = bt.net.uid, opp = oppOf(), pd = s.pending;
+    // メロッペ：「選んで見る」（予言者ウィン・予言者アドミス）で相手のシールドを見るなら、相手がそのシールドを選ぶ
+    if (sel && meroppeOn() && owners.includes(opp) && s.players[opp].shield.length) {
+      const whose = owners.length > 1 && s.players[me].shield.length ? await askOption('どちらのシールドを見ますか？', [['相手のシールド（相手が選ぶ）', 'opp'], ['自分のシールド', 'me']]) : 'opp';
+      if (!whose) return;
+      if (whose === 'opp') {
+        const ks = await askOwnShields(Math.min(n, s.players[opp].shield.length), must ? 1 : 0, `${n}枚選んで見せる`);
+        if (!ks || !ks.length) return;
+        for (const k of ks) send({ t: 'peekShield', k });
+        await askChoice(ks.map((k) => { const i = bt.state.players[opp].shield.findIndex((y) => y.k === k); return `相手のシールド${i + 1}：「${card(bt.state.players[opp].shield[i].id).name}」`; }).join('\n'), [['ok', '元の場所に戻す', true]]);
+        return;
+      }
+      owners = [me];
+    }
     const who = (u) => (u === me ? '自分' : '相手');
     const all = owners.flatMap((u) => s.players[u].shield.map((x, i) => ({ x, u, i })));
     if (!all.length) { toast('見られるシールドがありません'); return; }
@@ -4421,6 +4479,13 @@
       run: async () => {
         const cs = candidates(tg, zones, src.k);
         if (!cs.length) { toast('対象になるカードがないので、この効果は何もしません'); return 'none'; }
+        // メロッペ：相手のシールドを選ぶ効果（コアクラッシュ・リザード・冥府の覇者ガジラビュートなど）は、相手が選ぶ
+        if (zones.length === 1 && zones[0] === 'shield' && /選/.test(text) && cs.every((c) => c.uid !== bt.net.uid) && meroppeOn()) {
+          const ks = await askOwnShields(Math.min(NP, cs.length), upTo ? 0 : Math.min(NP, cs.length), text, src);
+          if (!ks) return false;
+          for (const k of ks) await act(k);
+          return ks.length ? true : 'none';
+        }
         const ks = tg.all || (!upTo && cs.length <= NP) ? cs.map((c) => c.k) : await askPick(`${pickTitle(label, zones, tg)}（${anyNum ? '好きな枚数' : upTo ? `${NP}枚まで` : `${NP}枚`}）`, cs, upTo ? 0 : Math.min(NP, cs.length), Math.min(NP, cs.length));
         if (!ks) return false;
         for (const k of ks) await act(k);
@@ -5289,7 +5354,7 @@
     else if (pd && pd.stage === 'defPick' && pd.def !== me) t = `${s.players[pd.def].name} がブレイクされるシールドを選んでいます…`;
     else if (pd && pd.stage === 'guard' && pd.def !== me) t = `${s.players[pd.def].name} がシールドを守るか選んでいます…`;
     else if (pd && pd.stage === 'trigger' && pd.def !== me) t = `${s.players[pd.def].name} が S・トリガーを使うか選んでいます…`;
-    else if (pd && (pd.stage === 'aqua' || pd.stage === 'bbPick') && pd.by !== me) t = `${s.players[pd.by].name} がシールドを選んでいます…`;
+    else if (pd && (pd.stage === 'aqua' || pd.stage === 'bbPick') && (pd.aquaDef ? pd.def : pd.by) !== me) t = `${s.players[pd.aquaDef ? pd.def : pd.by].name} がシールドを選んでいます…`;
     else if (pd && pd.stage === 'resolve' && pd.by !== me) t = `${s.players[pd.by].name} がブレイクするシールドを選んでいます…`;
     else if (s.ssPending && s.ssPending.uid && s.ssPending.uid !== me) t = '相手がサイレントスキルを使うか選んでいます…';
     return t ? h('span.opp-status', null, t) : null;
