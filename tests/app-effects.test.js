@@ -212,3 +212,28 @@ test('DM06-09 #3：エンペラー・マロルはブロックしたクリーチ�
   await A.get('specialPlan')(t, { k: 'cem' }).run();
   assert.deepStrictEqual(moves, [['cag', 'hand']]);
 });
+
+test('DM06-09 #5：ジャスティス・ジャミングは闇か火を選び、その文明のクリーチャーをすべてタップする', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.battle = [mk('青銅の鎧', 'br'), mk('暗黒の騎士ザガーン', 'dm')];
+  st.players.v.battle = [mk('ガトリング・ワイバーン', 'bz'), mk('アクア・ガード', 'ag')];
+  const tapped = [];
+  A.set('send', (a) => { if (a.t === 'tap') tapped.push(a.k); });
+  A.set('sleep', async () => {});
+  let opts;
+  A.set('askOption', async (msg, o) => { opts = o.map((x) => x[1]); return '火'; });
+  const t = A.byName('ジャスティス・ジャミング').text[0];
+  await A.get('specialPlan')(t, { k: 'cjj' }).run();
+  assert.deepStrictEqual(opts, ['闇', '火']);
+  assert.deepStrictEqual(tapped, ['cbz'], '火のクリーチャーだけ（相手のも）');
+});
+
+test('DM06-09 #5：ディメンジョン・チョーカーは種族にドラゴンとあるものだけを墓地から戻す', () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.grave = [mk('ボルシャック・ドラゴン', 'bd'), mk('ガトリング・ワイバーン', 'bz'), mk('暗黒の騎士ザガーン', 'dm')];
+  const t = A.byName('ディメンジョン・チョーカー').text.find((x) => /墓地から/.test(x));
+  const cs = A.get('candidates')(globalThis.DMParse.parseTarget(t), ['grave'], 'cdc');
+  assert.deepStrictEqual(cs.map((c) => c.k), ['cbd']);
+});

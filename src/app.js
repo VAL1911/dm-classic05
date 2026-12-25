@@ -2766,6 +2766,7 @@
         if (tg.evo && !x.type.includes('進化')) continue;
         if (tg.spell && x.type !== '呪文') continue;
         if (tg.creature && z !== 'battle' && !x.type.includes('クリーチャー')) continue;
+        if (tg.raceHas && !x.races.some((r) => r.includes(tg.raceHas))) continue; // 「種族にドラゴンとある」「ドラゴンをすべて」
         if (tg.races && tg.races.length && !tg.races.some((r) => x.races.includes(r))) continue; // 種族の条件（「リビング・デッドを1体」など）
         if (tg.maxCost && x.cost > +tg.maxCost) continue;
         if (tg.minCost && x.cost < +tg.minCost) continue;
@@ -3456,6 +3457,13 @@
       const a = ws(me), b = ws(opp);
       if (!b) { if (a) send({ t: 'draw', n: a }); return; }
       send({ t: 'ask', to: opp, kind: 'drawEach', n: b, selfN: a, may: false, text: `ウェーブストライカー1体につき1枚引く（各プレイヤー）`, ...srcOf(src) });
+    }],
+    // ジャスティス・ジャミング：闇か火を選び、その文明のクリーチャーをすべてタップ
+    [/^バトルゾーンにあるすべての闇のクリーチャーか、すべての火のクリーチャーどちらかをタップする/, '闇か火を選び、その文明のクリーチャーをすべてタップ', async () => {
+      const cnt = (cv) => allCreatures().filter((c) => !c.tapped && card(c.id).civ.includes(cv)).length;
+      const civ = await askOption('どちらの文明のクリーチャーをすべてタップしますか？', ['闇', '火'].map((cv) => [`${cv}（${cnt(cv)}体）`, cv]));
+      if (!civ) return;
+      await tapAllWhere((c) => card(c.id).civ.includes(civ));
     }],
     [/^バトルゾーンにある、光以外のクリーチャーをすべてタップする/, '光以外のクリーチャーをすべてタップ', () => tapAllWhere((c) => !card(c.id).civ.includes('光'))],
     [/^バトルゾーンにある、「ブロッカー」以外のクリーチャーをすべてタップする/, '「ブロッカー」以外のクリーチャーをすべてタップ', () => tapAllWhere((c) => !R.blocker(bt.state, c))],
@@ -4405,7 +4413,7 @@
   }
   function describeTarget(tg) {
     return [tg.owner === 'opp' ? '相手の' : tg.owner === 'self' ? '自分の' : '', tg.civs && tg.civs.length ? tg.civs.join('または') + 'の' : tg.civ ? tg.civ + 'の' : tg.civNot ? tg.civNot + 'ではない' : '',
-      tg.minCost ? `コスト${tg.minCost}以上の` : '', tg.maxCost ? `コスト${tg.maxCost}以下の` : '', tg.races && tg.races.length ? tg.races.join('・') + 'の' : '', tg.maxPower ? `パワー${tg.maxPower}以下の` : '', tg.vsSrcPower === 'lt' ? 'パワーがこのクリーチャーより小さい' : tg.vsSrcPower === 'le' ? 'パワーがクロスしたクリーチャー以下の' : '', tg.tapped ? 'タップされている' : '', tg.untapped ? 'タップされていない' : '',
+      tg.minCost ? `コスト${tg.minCost}以上の` : '', tg.maxCost ? `コスト${tg.maxCost}以下の` : '', tg.races && tg.races.length ? tg.races.join('・') + 'の' : '', tg.raceHas ? `種族に${tg.raceHas}とある` : '', tg.maxPower ? `パワー${tg.maxPower}以下の` : '', tg.vsSrcPower === 'lt' ? 'パワーがこのクリーチャーより小さい' : tg.vsSrcPower === 'le' ? 'パワーがクロスしたクリーチャー以下の' : '', tg.tapped ? 'タップされている' : '', tg.untapped ? 'タップされていない' : '',
       tg.blocker ? 'ブロッカーの' : '', tg.nonEvo ? '進化ではない' : '', tg.spell ? '呪文' : 'カード', tg.all ? 'すべて' : `${tg.n}${tg.upTo ? '枚まで' : '枚'}`].join('');
   }
 
