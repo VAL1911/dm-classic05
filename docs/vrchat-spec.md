@@ -99,6 +99,7 @@ Unity の作業は Unity MCP で Claude が行う前提。決める順番はホ�
     - 2026-12-25（Web版・効果レビュー段階6）：playerFx に anyPlayer（ダイヤモンド・カッター。rules.anyPlayer が見る）と breakDraw（ミラクル・サーチャー）を足した。breakDraw は盤面の break の出来事（n＝ブレイクした枚数）を見て、1枚ごとに「2枚引くか」を聞く処理を VRChat版でも作る
     - 2026-12-25（Web版・効果レビュー段階7）：battle-state の move（to: 'deck'）に order（一番上から順のキー）、ask に deckTopOrder（持ち主に順番を選んでもらう。answerAsk の order で山札の上へ）を足した。VRChat版でも進化クリーチャーを山札の上に置く時は持ち主に順番を選んでもらう。1枚のカードの中の効果は文の順に処理し、入れ替えさせない
     - 2026-12-25（Web版・DM06-09 #1〜#7）：battle-state に blockWith（指定したブロッカーの自動ブロックも普通のブロックと同じ処理。出来事 block に lured）、一時効果 winUntap（無限掌：バトルに勝ったらアンタップ）、攻撃できないクリーチャーの TT を拒否、常在の能力の（）を外して読む、unblockable の「クリーチャーを攻撃中、」、canAttackUntapped の「攻撃でき、」を足した。effect-parse.js の parseTarget に raceHas（「種族にドラゴンとある」「ドラゴンをすべて」）。effects.js の TIMINGS で「自分の他の「サイバー」と付く種族が出たとき」を otherEnter に。ほかは画面側の処理（SPECIALS・searchSpec の「好きな枚数」・deckTop の topOnly）。詳しくは rules-decisions.md
+    - 2026-12-25（Web版・DM06-09 #8）：一時効果に races（種族の追加。レジェンド・アタッカー）。battle-state の infoC（バトルゾーンのカードの種族に、このターン追加された種族を足す）と rules.races を足し、種族の判定（進化元・specMatch・vsMatch・ブロック・攻撃の制限など）はこれを使う。grantedPA は常在の能力を見るとき一時効果を除く（staticKeyword の noTmp）。effect-parse.js の parseBuff に「パワーが+N」「種族に○○を追加」
 - VRにも手動モードを置く（カードをゾーンの間で動かす・タップ／アンタップ・1枚引く・シャッフル）。手動の操作も台への要求として送り、ログに残り、1手戻すで戻せる。使えるのは対戦者だけ。ふだんはオフ
 - おまけの台：カードの扱いから効果の処理まで、ほぼすべて手動の台（VRでカードと台だけがある状態）。すべての仕様が決まり、最初の台ができてから検討する
 

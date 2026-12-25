@@ -1963,7 +1963,7 @@
   function raceHints(timing, k, owner) {
     const s = bt.state, f = DMBattle.find(s, k);
     if (!f || !s.players[owner]) return;
-    const races = card(f.card.id).races || [];
+    const races = R.races(s, f.card); // このターン追加された種族も（レジェンド・アタッカー）
     // 誘発の主語：「このクリーチャーまたは自分の他の○○」「（相手のターン中に）自分の（他の）○○」「相手の○○」「他のクリーチャー」
     const hit = (t, b, u) => {
       if (/^相手のターン中に/.test(t) && s.active === u) return false;
@@ -2001,12 +2001,12 @@
         // 自分自身が出た時は「このクリーチャーまたは〜」「自分のクリーチャーが出た時」（凶星王ダーク・ヒドラ）だけ
         if (b.k === k && !/このクリーチャーまたは|^自分のクリーチャーが出た時/.test(t)) continue;
         if (/自分の(?:他の)?クリーチャー(?:を(?:バトルゾーンに)?出した|が(?:バトルゾーンに)?出た)(?:時|とき)/.test(t) && f.p !== u) continue;
-        if (/^このクリーチャーがバトルゾーンにある間、自分のドラゴンまたはドラゴノイドがバトルゾーンに出たとき/.test(t) && !(f.p === u && card(f.card.id).races.some((r) => r.includes('ドラゴン') || r.includes('ドラゴノイド')))) continue;
+        if (/^このクリーチャーがバトルゾーンにある間、自分のドラゴンまたはドラゴノイドがバトルゾーンに出たとき/.test(t) && !(f.p === u && R.races(s, f.card).some((r) => r.includes('ドラゴン') || r.includes('ドラゴノイド')))) continue;
         if (/パワーがこのクリーチャーより大きい他のクリーチャー/.test(t) && !(R.power(s, f.card) > R.power(s, b))) continue;
         // 「自分の○○を出した時」「自分の○○が出たとき」：出たのが自分のその種族のクリーチャーの時だけ
         // マーチング・スプライト：「自分の他の「サイバー」と付く種族が出たとき」：自分の、種族にその語を含むクリーチャー（自分自身は上で除いている）
-        { const m = t.match(/自分の他の「?([^」、。]+?)」?と付く種族がバトルゾーンに出たとき/); if (m && !(f.p === u && raceHit(card(f.card.id).races || [], [m[1]]))) continue; }
-        { const m = t.match(/自分の(?!他の|クリーチャー)([^、。]+?)(?:を|が)バトルゾーンに出(?:した|た)(?:時|とき)/); if (m && !(f.p === u && raceHit(card(f.card.id).races || [], m[1].split('または')))) continue; }
+        { const m = t.match(/自分の他の「?([^」、。]+?)」?と付く種族がバトルゾーンに出たとき/); if (m && !(f.p === u && raceHit(R.races(s, f.card), [m[1]]))) continue; }
+        { const m = t.match(/自分の(?!他の|クリーチャー)([^、。]+?)(?:を|が)バトルゾーンに出(?:した|た)(?:時|とき)/); if (m && !(f.p === u && raceHit(R.races(s, f.card), m[1].split('または')))) continue; }
         // 死皇帝ベルセバ：出たクリーチャーの持ち主がマナを選ぶ。相手のクリーチャーなら、相手の画面で選んでもらう
         if (/そのクリーチャーの持ち主は/.test(t) && f.p !== u) {
           if (u === bt.net.uid) { send({ t: 'ask', to: f.p, kind: 'manaToGrave', n: 1, text: 'マナゾーンのカードを1枚選んで墓地に置く', src: b.id }); break; }
@@ -2277,7 +2277,7 @@
       it.run = {
         untap: () => untap(x.ks),
         untapOwn: () => untap(own().filter((c) => !x.civ || card(c.id).civ.includes(x.civ)).map((c) => c.k)),
-        untapRace: () => untap(s.order.flatMap((u) => bt.state.players[u].battle).filter((c) => card(c.id).races.includes(x.race)).map((c) => c.k)),
+        untapRace: () => untap(s.order.flatMap((u) => bt.state.players[u].battle).filter((c) => R.races(bt.state, c).includes(x.race)).map((c) => c.k)),
         toHand: async () => { for (const k of x.ks) if (inBattle(k)) { mv(k, 'hand'); await sleep(60); } },
         destroy: async () => { for (const k of x.ks) if (inBattle(k)) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); } },
         pickDestroyEntered: async () => {
@@ -2768,8 +2768,9 @@
         if (tg.evo && !x.type.includes('進化')) continue;
         if (tg.spell && x.type !== '呪文') continue;
         if (tg.creature && z !== 'battle' && !x.type.includes('クリーチャー')) continue;
-        if (tg.raceHas && !x.races.some((r) => r.includes(tg.raceHas))) continue; // 「種族にドラゴンとある」「ドラゴンをすべて」
-        if (tg.races && tg.races.length && !tg.races.some((r) => x.races.includes(r))) continue; // 種族の条件（「リビング・デッドを1体」など）
+        const xr = z === 'battle' ? R.races(s, c) : x.races; // バトルゾーンでは、このターン追加された種族も
+        if (tg.raceHas && !xr.some((r) => r.includes(tg.raceHas))) continue; // 「種族にドラゴンとある」「ドラゴンをすべて」
+        if (tg.races && tg.races.length && !tg.races.some((r) => xr.includes(r))) continue; // 種族の条件（「リビング・デッドを1体」など）
         if (tg.maxCost && x.cost > +tg.maxCost) continue;
         if (tg.minCost && x.cost < +tg.minCost) continue;
         out.push({ k: c.k, id: c.id, uid: u, zone: z, tapped: c.tapped });
@@ -2805,12 +2806,12 @@
       if ((m = spec.match(/^((?:光|水|闇|火|自然))の$/))) return x.civ.includes(m[1]);
       if (spec === '多色') return x.civ.length > 1;
       if (spec === '「ブロッカー」を持つ') return R.blocker(s, f);
-      return x.races.some((r) => r === spec || r.includes(spec));
+      return R.races(s, f).some((r) => r === spec || r.includes(spec));
     });
   }
   function buffDesc(mod) {
     return [mod.power ? `パワー${mod.power > 0 ? '+' : ''}${mod.power}` : '', mod.atk ? `攻撃中パワー+${mod.atk}` : '', ...(mod.kws || []).map((k) => `「${k}」`),
-      mod.ub ? (mod.ub === true ? 'ブロックされない' : `パワー${mod.ub}以下にブロックされない`) : '', mod.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', mod.toHand ? '破壊される時、かわりに手札へ' : '', mod.dieAfterBattle ? 'バトルしたらバトルの後に墓地へ' : '',
+      mod.ub ? (mod.ub === true ? 'ブロックされない' : `パワー${mod.ub}以下にブロックされない`) : '', mod.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', mod.races ? `種族に${mod.races.join('・')}を追加` : '', mod.toHand ? '破壊される時、かわりに手札へ' : '', mod.dieAfterBattle ? 'バトルしたらバトルの後に墓地へ' : '',
       mod.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', mod.attackable ? 'タップされていなくても攻撃できる' : '', mod.anyPlayer ? '相手プレイヤーを攻撃できる' : '', mod.note ? `「${mod.note}」` : ''].filter(Boolean).join('・');
   }
   function buffPlan(text, src) {
@@ -3045,7 +3046,7 @@
     for (const c of cards) for (const r of (card(c.id) || { races: [] }).races) if (r !== exclude) m.set(r, (m.get(r) || 0) + 1);
     return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ja'));
   }
-  const hasRace = (c, r) => (card(c.id) || { races: [] }).races.includes(r);
+  const hasRace = (c, r) => R.races(bt.state, c).includes(r);
   /** 「種族を1つ選ぶ」の行をまとめて処理する方法。読み取れなければ null */
   function racePlan(text, src) {
     if (!/種族を1つ選/.test(text)) return null;
@@ -3883,7 +3884,7 @@
     [/^これをクロスしたクリーチャーがバトルに勝った時、そのクリーチャーを破壊する/, 'バトルに勝ったので、クロスしたクリーチャーを破壊', (src, c) => { if (c.winner) mv(c.winner, 'grave', { as: 'destroy' }); }],
     [/^このクリーチャーがブロックしてバトルに勝った時、そのバトルで破壊されたクリーチャーと同じ種族のクリーチャーをすべて破壊する/, 'ブロックしてバトルに勝ったので、破壊したクリーチャーと同じ種族のクリーチャーをすべて破壊', async (src, c) => {
       const races = c.lostId ? card(c.lostId).races : [];
-      for (const x of allCreatures().filter((y) => card(y.id).races.some((r) => races.includes(r)))) { mv(x.k, 'grave', { as: 'destroy' }); await sleep(60); } }],
+      for (const x of allCreatures().filter((y) => R.races(bt.state, y).some((r) => races.includes(r)))) { mv(x.k, 'grave', { as: 'destroy' }); await sleep(60); } }],
     // ---- バトルゾーンを離れた時 ----
     [/^このクリーチャーがバトルゾーンを離れた時、クリーチャーをすべて破壊する/, 'バトルゾーンを離れたので、クリーチャーをすべて破壊', async () => {
       for (const x of allCreatures()) { mv(x.k, 'grave', { as: 'destroy' }); await sleep(60); } }],
@@ -4111,7 +4112,7 @@
     if (!pick || pick.length !== cur.length) return;
     bt.attackBreaks = { k: pd.k, breaks: pick };
   }
-  const isDragon = (c) => card(c.id).races.some((r) => r.includes('ドラゴン'));
+  const isDragon = (c) => R.races(bt.state, c).some((r) => r.includes('ドラゴン'));
   /** バトルゾーンのクリーチャーから選ぶ（pred(c, 持ち主)）。候補がなければ []、やめたら null */
   async function pickCreatures(msg, pred, min, max) {
     const s = bt.state, cs = s.order.flatMap((u) => s.players[u].battle.filter((c) => R.isCreature(card(c.id)) && pred(c, u)).map((c) => ({ k: c.k, id: c.id, uid: u, zone: 'battle', label: u === bt.net.uid ? '自分' : '相手' })));

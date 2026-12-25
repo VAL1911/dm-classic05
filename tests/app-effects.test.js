@@ -276,3 +276,19 @@ test('DM06-09 #7：マーチング・スプライトは「他の」サイバー�
   assert.strictEqual(l.timing, 'otherEnter');
   assert.ok(l.optional, '引いてもよい');
 });
+
+test('DM06-09 #8：レジェンド・アタッカーは、使った時点の自分のドラゴノイドに種族・パワー・W・ブレイカーを付ける', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.battle = [mk('爆勇士ユーカーン', 'y1'), mk('超砲手ボルカノドン', 'y2'), mk('青銅の鎧', 'br')];
+  st.players.v.battle = [mk('爆勇士ユーカーン', 'op')];
+  const sent = [];
+  A.set('send', (a) => sent.push(a)); A.set('sleep', async () => {});
+  A.set('askPick', async (t, cs) => cs.map((c) => c.k));
+  const t = A.byName('レジェンド・アタッカー').text[0];
+  await A.get('effectPlan')({ type: 'grantKeyword' }, t, { k: 'cla' }).run();
+  const b = sent.find((a) => a.t === 'buff');
+  assert.ok(b, '一時効果を付ける');
+  assert.deepStrictEqual([b.k, ...(b.more || [])].sort(), ['cy1', 'cy2']);
+  assert.strictEqual(b.power, 4000); assert.deepStrictEqual(b.races, ['アーマード・ドラゴン']); assert.deepStrictEqual(b.kws, ['W・ブレイカー']);
+});

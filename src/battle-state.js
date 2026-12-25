@@ -124,7 +124,7 @@
 
   /** 「自分の他の水のクリーチャー」「ヒューマノイド」などの条件に合うか */
   function specMatch(s, spec, c, cUid, src, srcUid) {
-    const info = s.infoOf(c.id);
+    const info = infoC(s, c);
     if (!info) return false;
     if (/^自分の/.test(spec) && cUid !== srcUid) return false;
     if (/^相手の/.test(spec) && cUid === srcUid) return false;
@@ -168,7 +168,7 @@
     let n = 0;
     for (const u of uids) for (const c of s.players[u][zone]) {
       if (m && m[2] && c.k === src.k) continue;
-      const info = s.infoOf(c.id);
+      const info = zone === 'battle' ? infoC(s, c) : s.infoOf(c.id);
       if (!info) continue;
       if (/^タップされ(?:ていない|てない)/.test(body)) { if (c.tapped) continue; }
       else if (/^タップされている/.test(body) && !c.tapped) continue;
@@ -245,12 +245,21 @@
     if (!a) return b;
     const out = { ...a, kws: [...a.kws, ...b.kws], notes: [...(a.notes || []), ...(b.notes || [])], power: (a.power || 0) + (b.power || 0), atk: (a.atk || 0) + (b.atk || 0) };
     for (const f of ['ub', 'untapAtk', 'attackable', 'anyPlayer', 'ubCreature', 'toHand', 'dieAfterBattle', 'winUntap']) out[f] = a[f] || b[f];
+    out.races = [...(a.races || []), ...(b.races || [])];
     return out;
+  };
+  /** カードの情報。このターン種族を追加されていれば（レジェンド・アタッカー：アーマード・ドラゴン）、その種族も含める（バトルゾーンにある時だけ） */
+  const infoC = (s, c) => {
+    const i = c && s.infoOf(c.id), t = i && tmpOf(s, c);
+    if (!t || !t.races || !t.races.length) return i;
+    const f = find(s, c.k);
+    if (!f || f.zone !== 'battle') return i;
+    return { ...i, races: [...i.races, ...t.races.filter((r) => !i.races.includes(r))] };
   };
   const tmpKw = (s, c, kwName) => { const t = tmpOf(s, c); return !!t && (t.kws || []).some((k) => k === kwName || k.startsWith(kwName + '+')); };
   /** 「ドラゴン」「火のクリーチャー」「水または闇のクリーチャー」「種族にドラゴンとあるクリーチャー」に vs が合うか */
   function vsMatch(s, spec, vs) {
-    const vi = s.infoOf(vs.id);
+    const vi = infoC(s, vs);
     if (!vi) return false;
     return spec.split('または').some((x) => {
       let m;
@@ -329,10 +338,10 @@
     powerDepth++;
     try { return rules.power(s, c) >= n; } finally { powerDepth--; }
   };
-  function staticKeyword(s, c, kwName) {
+  function staticKeyword(s, c, kwName, noTmp) {
     const uid = ownerOf(s, c.k);
     if (!uid) return false;
-    if (tmpKw(s, c, kwName)) return true;
+    if (!noTmp && tmpKw(s, c, kwName)) return true;
     const q = '「' + kwName;
     // クロスギアで得る能力：「これをクロスしたクリーチャーは（、パワーがN以上の時、）「W・ブレイカー」を得る」
     for (const g of gearInfos(s, c)) for (const t of g.text) {
@@ -373,7 +382,7 @@
 
   /** 攻撃されないか（attacker が攻撃しようとしているとき） */
   function cantBeAttacked(s, target, attacker) {
-    const ti = s.infoOf(target.id), ai = s.infoOf(attacker.id);
+    const ti = s.infoOf(target.id), ai = infoC(s, attacker);
     if (!ti || !ai) return false;
     const tu = ownerOf(s, target.k);
     const lines = [...ti.text, ...gearInfos(s, target).flatMap((g) => g.text.map((t) => t.replace(/^これをクロスしたクリーチャーは/, 'このクリーチャーは')))];
@@ -531,7 +540,7 @@
       const m = t.match(/^シンパシー：(.+?)(?:（(.*)）|$)/);
       if (!m || !isCreature || !uid) continue;
       const races = m[1].replace(/^自分の/, '').split(/および|と|または/).map((r) => r.replace(/・?クリーチャー$/, '').trim()).filter(Boolean);
-      const n = s.players[uid].battle.filter((b) => { const bi = s.infoOf(b.id); return bi && bi.type.includes('クリーチャー') && bi.races.some((r) => races.includes(r)); }).length;
+      const n = s.players[uid].battle.filter((b) => { const bi = infoC(s, b); return bi && bi.type.includes('クリーチャー') && bi.races.some((r) => races.includes(r)); }).length;
       if (n) cuts.push([n, floorOf(m[2] || '')]);
     }
     for (const u of s.order) for (const src of s.players[u].battle) for (const card of [src, ...src.gears]) {
@@ -622,7 +631,8 @@
       if (pm && pm[1] !== 'SV' && !prefixActive(s, pm[1], uid, c)) continue;
       if (pm && /^パワーアタッカー\+/.test(body)) sum += val(body);
     }
-    if (staticKeyword(s, c, 'パワーアタッカー')) {
+    // 一時効果の分は上で足したので、ここでは常在の能力で得ているかだけを見る（ジージョのトンカチで +8000 になっていた）
+    if (staticKeyword(s, c, 'パワーアタッカー', true)) {
       let best = 0;
       const take = (t) => { best = Math.max(best, val(t)); };
       for (const u of s.order) for (const src of s.players[u].battle) for (const t of (s.infoOf(src.id) || { text: [] }).text) if (/「パワーアタッカー\+/.test(t)) take(t);
@@ -640,7 +650,7 @@
   }
   /** 文明・種族つきのブロッカー（「火・自然ブロッカー」「ドラゴン・ブロッカー」「光ブロッカー」）が attacker をブロックできるか。該当しなければ null */
   function limitedBlocker(s, b, attacker) {
-    const bi = s.infoOf(b.id), ai = s.infoOf(attacker.id);
+    const bi = infoC(s, b), ai = infoC(s, attacker);
     if (!bi || !ai) return null;
     for (const t of bi.text) {
       const m = t.match(/^((?:光|水|闇|火|自然|ドラゴン)(?:・(?:光|水|闇|火|自然))*)・?ブロッカー/);
@@ -660,7 +670,7 @@
     if (!(rules.blocker(s, blocker) || lb === true)) return false;
     const ub = rules.unblockable(s, attacker, target);
     if (ub === true || (ub && rules.power(s, blocker) <= ub)) return false;
-    const ai = s.infoOf(attacker.id), bi = s.infoOf(blocker.id), uid = ownerOf(s, attacker.k);
+    const ai = infoC(s, attacker), bi = infoC(s, blocker), uid = ownerOf(s, attacker.k);
     const lines = [...abilityLines(s, attacker, uid).map(({ t }) => t), ...gearInfos(s, attacker).flatMap((g) => g.text.map((t) => t.replace(/^これをクロスしたクリーチャーは/, 'このクリーチャーは')))];
     for (const t of lines) {
       const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
@@ -717,7 +727,7 @@
   }
   /** attacker が target（クリーチャー）を攻撃できるか */
   function canAttackCreature(s, attacker, target) {
-    const ti = s.infoOf(target.id), ai = s.infoOf(attacker.id);
+    const ti = s.infoOf(target.id), ai = infoC(s, attacker);
     if (!ti || !ai || ti.type === 'クロスギア' || ownerOf(s, target.k) === ownerOf(s, attacker.k)) return false;
     if (has(ai, /^このクリーチャーは、クリーチャーを攻撃できない。$/)) return false;
     if (cantBeAttacked(s, target, attacker)) return false;
@@ -741,7 +751,7 @@
             if (t.tapped && s.active !== u && !(s.attackedThisTurn || []).includes(t.k)) ks = [t.k];
           } else {
             const m = x.match(/^このクリーチャーがバトルゾーンにある間、相手の攻撃クリーチャーは、可能であれば(.+?)を攻撃する/);
-            if (m) ks = s.players[u].battle.filter((b) => (s.infoOf(b.id) || { races: [] }).races.includes(m[1])).map((b) => b.k);
+            if (m) ks = s.players[u].battle.filter((b) => (infoC(s, b) || { races: [] }).races.includes(m[1])).map((b) => b.k);
           }
           for (const k of ks) { const d = find(s, k); if (d && !out.includes(k) && canAttackCreature(s, attacker, d.card)) out.push(k); }
         }
@@ -755,7 +765,7 @@
    * { killA, killD, notes: [理由] }（a：攻撃側、d：ブロックしたクリーチャーか攻撃されたクリーチャー、blocked：ブロックによるバトルか）
    */
   function battleKills(s, a, d, ap, dp, blocked) {
-    const ai = s.infoOf(a.id), di = s.infoOf(d.id), notes = [];
+    const ai = infoC(s, a), di = infoC(s, d), notes = [];
     const nm = (c) => `「${s.nameOf(c.id)}」`;
     const aWin = has(ai, /^このクリーチャーはすべてのバトルに勝つ/), dWin = has(di, /^このクリーチャーはすべてのバトルに勝つ/);
     if (blocked && has(ai, /^このクリーチャーの攻撃がブロックされた場合、バトルは行われない|^このクリーチャーがブロックされたとき、バトルは行われない/)) return { killA: false, killD: false, notes: [`${nm(a)}の攻撃はブロックされたので、バトルは行われない`] };
@@ -799,6 +809,8 @@
     return s.order.some((u) => u !== owner && ((s.castThisTurn || {})[u] || (s.summonThisTurn || {})[u]));
   }
   const rules = {
+    /** 種族（このターン追加された種族も含む）。画面の種族の判定はこれを使う */
+    races: (s, c) => (infoC(s, c) || { races: [] }).races,
     speedAttacker: (info) => has(info, kw('スピードアタッカー')),
     blocker: (s, c) => has(s.infoOf(c.id), kw('ブロッカー')) || gearInfos(s, c).some((g) => has(g, /「ブロッカー」を得る/)) || staticKeyword(s, c, 'ブロッカー') || oppActedBlocker(s, c),
     slayer: (s, c) => has(s.infoOf(c.id), kw('スレイヤー')) || staticKeyword(s, c, 'スレイヤー')
@@ -936,7 +948,7 @@
     mustAttack, mustAttackLeft: (s, uid) => mustAttackLeft(s, uid), canAttackCreature, forcedTargets, battleKills, playerFxOf, canBlock, gZero, guardOptions: (s, uid) => guardOptions(s, uid), evoOk: (s, evoId, c, uid, c2) => evoOk(s, evoId, c, uid, c2), isEvoV: (s, evoId) => isEvoV(s, evoId), stepOf: (s, uid) => stepOf(s, uid), offerIntact: (s, o) => offerIntact(s, o),
     /** attacker がプレイヤー target を攻撃できないようにする効果（調和と繁栄の罠）。あれば理由の文 */
     protectedFrom: (s, attacker, target) => {
-      const ai = s.infoOf(attacker.id);
+      const ai = infoC(s, attacker);
       const x = ai && playerFxOf(s, target, 'protect').find((y) => ai.civ.includes(y.civ));
       return x ? `${s.players[target].name}は${x.civ}のクリーチャーに攻撃されない${x.src ? `（「${s.nameOf(x.src)}」）` : ''}` : null;
     },
@@ -1133,7 +1145,7 @@
   /** マナゾーンのファイアー・バードとアース・ドラゴン（クリーチャー）を1枚ずつ。なければ null */
   /** 緑神龍ソウルガルダス：マナのファイアー・バードとアース・ドラゴン1体ずつ。pick（[ファイアー・バードのk, アース・ドラゴンのk]）で選べる */
   function manaPair(s, uid, pick) {
-    const isR = (x, r) => { const xi = s.infoOf(x.id); return xi && xi.type.includes('クリーチャー') && xi.races.includes(r); };
+    const isR = (x, r) => { const xi = infoC(s, x); return xi && xi.type.includes('クリーチャー') && xi.races.includes(r); };
     const m = s.players[uid].mana;
     if (Array.isArray(pick)) {
       const fb = m.find((x) => x.k === pick[0] && isR(x, 'ファイアー・バード')), ed = m.find((x) => x !== fb && x.k === pick[1] && isR(x, 'アース・ドラゴン'));
@@ -1486,7 +1498,7 @@
   }
   /** 進化元の条件の1つ（want）に、クリーチャー t が合うか */
   function evoSlotOk(s, want, t, uid) {
-    const ti = s.infoOf(t.id);
+    const ti = infoC(s, t);
     // 式神イノセント：MM−どんな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい
     // 無垢の宝剣：好きな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい（前置きなし）
     for (const line of ti.text) {
@@ -2593,6 +2605,8 @@
           if (a.ubCreature) t.ubCreature = true;
           if (a.dieAfterBattle) t.dieAfterBattle = String(a.dieAfterBattle).slice(0, 40);
           if (a.toHand) t.toHand = String(a.toHand).slice(0, 40);
+          // 種族の追加（レジェンド・アタッカー）
+          for (const r of Array.isArray(a.races) ? a.races.slice(0, 4) : []) if (typeof r === 'string' && !(t.races || []).includes(r)) (t.races = t.races || []).push(r.slice(0, 30));
           if (a.winUntap) t.winUntap = String(a.winUntap).slice(0, 40); // 無限掌：バトルに勝った時アンタップ
           if (a.untapAtk) t.untapAtk = true;
           if (a.attackable) t.attackable = true;
@@ -2603,7 +2617,7 @@
         }
         if (!got.length) return false;
         const desc = a.clear ? '一時効果を外した' : [a.power ? `パワー${a.power > 0 ? '+' : ''}${a.power}` : '', a.atk ? `攻撃中パワー+${a.atk}` : '', ...(a.kws || []).map((k) => `「${k}」`),
-          a.ub ? (a.ub === true ? 'ブロックされない' : `パワー${a.ub}以下のクリーチャーにブロックされない`) : '', a.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', a.winUntap ? 'バトルに勝った時アンタップ' : '', a.toHand ? '破壊される時、墓地に置くかわりに手札に戻す' : '', a.dieAfterBattle ? 'バトルしたらバトルの後、勝っても墓地へ' : '', a.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', a.attackable ? 'タップされていなくても攻撃される' : '', a.anyPlayer ? '相手プレイヤーを攻撃できる' : '', a.note || ''].filter(Boolean).join('・') + (a.until > s.turn ? '（次の自分のターンが始まるまで）' : '（このターン）');
+          a.ub ? (a.ub === true ? 'ブロックされない' : `パワー${a.ub}以下のクリーチャーにブロックされない`) : '', a.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', a.winUntap ? 'バトルに勝った時アンタップ' : '', Array.isArray(a.races) && a.races.length ? `種族に${a.races.join('・')}を追加` : '', a.toHand ? '破壊される時、墓地に置くかわりに手札に戻す' : '', a.dieAfterBattle ? 'バトルしたらバトルの後、勝っても墓地へ' : '', a.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', a.attackable ? 'タップされていなくても攻撃される' : '', a.anyPlayer ? '相手プレイヤーを攻撃できる' : '', a.note || ''].filter(Boolean).join('・') + (a.until > s.turn ? '（次の自分のターンが始まるまで）' : '（このターン）');
         log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${got.map((d) => whose(d.p) + '「' + name(d.card.id) + '」').join('、')}に ${desc}`);
         // パワー0以下になったクリーチャーは破壊される
         for (const d of got) {

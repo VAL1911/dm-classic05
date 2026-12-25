@@ -63,8 +63,10 @@
     if (/種族を1つ選ぶ|につき|可能であれば|カードを1枚引|墓地に置かれる|手札から好きな枚数/.test(text)) return null;
     const mod = {};
     let m;
-    if ((m = text.match(/パワー(?:は|を)、?(?:このターン(?:が終わるまで|の終わりまで)、?)?(?:それぞれ)?(攻撃中)?\+([0-9]+)/))) { if (m[1] || /攻撃中、/.test(text)) mod.atk = +m[2]; else mod.power = +m[2]; }
+    if ((m = text.match(/パワー(?:は|を|が)、?(?:このターン(?:が終わるまで|の終わりまで)、?)?(?:それぞれ)?(攻撃中)?\+([0-9]+)/))) { if (m[1] || /攻撃中、/.test(text)) mod.atk = +m[2]; else mod.power = +m[2]; }
     if ((m = text.match(/パワーは?[−-]([0-9]+)/))) mod.power = -m[1];
+    // 「種族にアーマード・ドラゴンを追加し」（レジェンド・アタッカー）
+    if ((m = text.match(/種族に([^、。「」]+?)を追加/))) mod.races = [m[1]];
     const kws = [...new Set([...text.matchAll(/「([^」]+)」(?!を持つ)/g)].map((x) => x[1]).filter((x) => BUFF_KW.test(x)))];
     if (kws.length) mod.kws = kws;
     if (/ブロックされない/.test(text) && !/以下のクリーチャーにブロックされない|攻撃する時ブロックされない|他のクリーチャーにブロックされない/.test(text)) mod.ub = true;

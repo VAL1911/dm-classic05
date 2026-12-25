@@ -2124,3 +2124,25 @@ test('DM06-09 #7：無限掌の一時効果：バトルに勝った時だけア�
     else assert.notStrictEqual(f.zone, 'battle', '負けたので破壊');
   }
 });
+
+test('DM06-09 #8：レジェンド・アタッカーの一時効果（種族の追加・パワー・W・ブレイカー）とジージョのトンカチのPA', () => {
+  const tmp = { turn: 5, power: 4000, atk: 0, kws: ['W・ブレイカー'], notes: [], races: ['アーマード・ドラゴン'] };
+  let { s, get } = board(['爆勇士ユーカーン', '青銅の鎧'], []);
+  const yk = get('u', '爆勇士ユーカーン');
+  const base = B.rules.power(s, yk);
+  assert.ok(!B.rules.evoOk(s, byName('超竜ザシャック').id, yk, 'u'), '追加前はアーマード・ドラゴンの進化元にならない');
+  yk.tmp = tmp;
+  assert.deepStrictEqual(B.rules.races(s, yk), ['ドラゴノイド', 'アーマード・ドラゴン']);
+  assert.strictEqual(B.rules.power(s, yk), base + 4000);
+  assert.strictEqual(B.rules.breakers(s, yk), 2);
+  assert.ok(B.rules.evoOk(s, byName('超竜ザシャック').id, yk, 'u'), '追加した種族で進化元にできる');
+  s.turn = 6;
+  assert.deepStrictEqual(B.rules.races(s, yk), ['ドラゴノイド'], 'ターンが終われば元に戻る');
+  // ジージョのトンカチ：一時効果の「パワーアタッカー+4000」は、トンカチがいても+4000（+8000 にしない）
+  ({ s, get } = board(['青銅の鎧', 'ジージョのトンカチ'], []));
+  const br = get('u', '青銅の鎧');
+  br.tmp = { turn: 5, power: 0, atk: 0, kws: ['パワーアタッカー+4000'], notes: [] };
+  assert.strictEqual(B.rules.power(s, br, true) - B.rules.power(s, br), 4000);
+  br.tmp.kws.push('パワーアタッカー+1000');
+  assert.strictEqual(B.rules.power(s, br, true) - B.rules.power(s, br), 5000, '重ねがけは足す');
+});
