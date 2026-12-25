@@ -244,7 +244,7 @@
     if (!b) return a;
     if (!a) return b;
     const out = { ...a, kws: [...a.kws, ...b.kws], notes: [...(a.notes || []), ...(b.notes || [])], power: (a.power || 0) + (b.power || 0), atk: (a.atk || 0) + (b.atk || 0) };
-    for (const f of ['ub', 'untapAtk', 'attackable', 'anyPlayer', 'ubCreature', 'toHand', 'dieAfterBattle']) out[f] = a[f] || b[f];
+    for (const f of ['ub', 'untapAtk', 'attackable', 'anyPlayer', 'ubCreature', 'toHand', 'dieAfterBattle', 'winUntap']) out[f] = a[f] || b[f];
     return out;
   };
   const tmpKw = (s, c, kwName) => { const t = tmpOf(s, c); return !!t && (t.kws || []).some((k) => k === kwName || k.startsWith(kwName + '+')); };
@@ -2233,6 +2233,13 @@
         if (destroyed.length) log(mutual ? `バトルの結果：相打ち（${destroyed.join('、')}を破壊）` : `バトルの結果：${destroyed.join('、')}を破壊`);
         else if (blockerGone) log('（ブロックしたクリーチャーがバトルゾーンにいないので、バトルは行われない）');
         else if (fought && !gk) log('バトルの結果：どちらも破壊されない');
+        // 無限掌：「このターン、そのクリーチャーがバトルに勝った時、アンタップする」（勝った＝相手だけが破壊された）
+        if (fought && fighters.length === 2) for (const w of fighters) {
+          const l = fighters.find((x) => x !== w), wf = find(s, w);
+          if (lostKs.includes(w) || !lostKs.includes(l) || !wf || wf.zone !== 'battle' || wf.parent || !wf.card.tapped) continue;
+          const wu = (tmpOf(s, wf.card) || {}).winUntap;
+          if (wu) { wf.card.tapped = false; log(`「${wu}」の効果で、バトルに勝った「${name(wf.card.id)}」をアンタップ`); }
+        }
         if (pd.untapAfter) { const u = find(s, pd.untapAfter); if (u && u.zone === 'battle' && u.card.tapped) { u.card.tapped = false; log(`「粛清者アイザク」の効果で「${name(u.card.id)}」をアンタップ`); } }
         // バトルの後の効果
         if (pd.target !== 'player' || pd.blocker) {
@@ -2586,6 +2593,7 @@
           if (a.ubCreature) t.ubCreature = true;
           if (a.dieAfterBattle) t.dieAfterBattle = String(a.dieAfterBattle).slice(0, 40);
           if (a.toHand) t.toHand = String(a.toHand).slice(0, 40);
+          if (a.winUntap) t.winUntap = String(a.winUntap).slice(0, 40); // 無限掌：バトルに勝った時アンタップ
           if (a.untapAtk) t.untapAtk = true;
           if (a.attackable) t.attackable = true;
           if (a.anyPlayer) t.anyPlayer = Math.max(t.anyPlayer || 0, a.anyPlayer | 0);
@@ -2595,7 +2603,7 @@
         }
         if (!got.length) return false;
         const desc = a.clear ? '一時効果を外した' : [a.power ? `パワー${a.power > 0 ? '+' : ''}${a.power}` : '', a.atk ? `攻撃中パワー+${a.atk}` : '', ...(a.kws || []).map((k) => `「${k}」`),
-          a.ub ? (a.ub === true ? 'ブロックされない' : `パワー${a.ub}以下のクリーチャーにブロックされない`) : '', a.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', a.toHand ? '破壊される時、墓地に置くかわりに手札に戻す' : '', a.dieAfterBattle ? 'バトルしたらバトルの後、勝っても墓地へ' : '', a.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', a.attackable ? 'タップされていなくても攻撃される' : '', a.anyPlayer ? '相手プレイヤーを攻撃できる' : '', a.note || ''].filter(Boolean).join('・') + (a.until > s.turn ? '（次の自分のターンが始まるまで）' : '（このターン）');
+          a.ub ? (a.ub === true ? 'ブロックされない' : `パワー${a.ub}以下のクリーチャーにブロックされない`) : '', a.ubCreature ? 'クリーチャーを攻撃する時ブロックされない' : '', a.winUntap ? 'バトルに勝った時アンタップ' : '', a.toHand ? '破壊される時、墓地に置くかわりに手札に戻す' : '', a.dieAfterBattle ? 'バトルしたらバトルの後、勝っても墓地へ' : '', a.untapAtk ? 'タップされていないクリーチャーを攻撃できる' : '', a.attackable ? 'タップされていなくても攻撃される' : '', a.anyPlayer ? '相手プレイヤーを攻撃できる' : '', a.note || ''].filter(Boolean).join('・') + (a.until > s.turn ? '（次の自分のターンが始まるまで）' : '（このターン）');
         log(`${p.name}${a.src ? `の「${name(a.src)}」` : ''}：${got.map((d) => whose(d.p) + '「' + name(d.card.id) + '」').join('、')}に ${desc}`);
         // パワー0以下になったクリーチャーは破壊される
         for (const d of got) {

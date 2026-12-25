@@ -2106,3 +2106,21 @@ test('DM06-09 #4：鳥神兵クウザはクリーチャーを攻撃中だけブ�
   s.brokeThisTurn = {};
   assert.strictEqual(B.rules.canAttackUntapped(s, ul, get('v', '青銅の鎧')), false, 'TRが無効なら攻撃できない');
 });
+
+test('DM06-09 #7：無限掌の一時効果：バトルに勝った時だけアンタップする', () => {
+  for (const win of [true, false]) {
+    const r = room(DECK);
+    let s = r.R();
+    const bz = r.get(s, r.P, '青銅の鎧');
+    s = r.add(r.P, 'move', { k: bz.k, to: 'battle' }); s = r.add(r.P, 'end');
+    const ag = r.get(s, r.O, 'アクア・ガード');
+    s = r.add(r.O, 'move', { k: ag.k, to: 'battle' }); s = r.add(r.O, 'end');
+    s = r.add(r.P, 'buff', { k: bz.k, winUntap: '無限掌' });
+    s = r.add(r.P, 'attack', { k: bz.k, target: 'player', breaks: [s.players[r.O].shield[0].k] });
+    s = r.add(r.O, 'block', { k: ag.k });
+    s = r.add(r.P, 'resolve', { destroy: win ? [ag.k] : [bz.k] });
+    const f = B.find(s, bz.k);
+    if (win) assert.strictEqual(f.card.tapped, false, '勝ったのでアンタップ');
+    else assert.notStrictEqual(f.zone, 'battle', '負けたので破壊');
+  }
+});

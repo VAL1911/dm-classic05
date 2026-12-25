@@ -269,3 +269,10 @@ test('DM06-09 #6：インビンシブル・フォートレスは3つまで（少
   await A.get('effectPlan')({ type: 'topLook', n: 3 }, 'このクリーチャーをバトルゾーンに出した時、自分の山札の上から3枚を見る。', { k: 'cx' }).run();
   assert.ok(!A.bt.modal.topOnly, 'ほかのカードの画面は今まで通り');
 });
+
+test('DM06-09 #7：マーチング・スプライトは「他の」サイバーが出た時の誘発（自分が出た時ではない）', () => {
+  const c = load().byName('マーチング・スプライト');
+  const l = globalThis.DMEffects.classifyLine(c.text[0], c);
+  assert.strictEqual(l.timing, 'otherEnter');
+  assert.ok(l.optional, '引いてもよい');
+});

@@ -602,7 +602,7 @@
 "DM-09-004":{"keywords":["wbreaker","tbreaker"],"lines":[{"h":"1wn7sf6","kind":"ability","timing":"static"},{"h":"13i6k40","kind":"ability","timing":"static","effects":[{"type":"grantKeyword"}]},{"h":"ck9s6x","kind":"ability","timing":"static","effects":[{"type":"grantKeyword"}]}]},
 "DM-09-005":{"keywords":["tbreaker"],"lines":[{"h":"184znet","kind":"ability","timing":"enter","effects":[{"type":"summon"}],"optional":true},{"h":"s7scxx","kind":"keyword"}]},
 "DM-09-006":{"keywords":["wbreaker","evolution"],"lines":[{"h":"xzrmk","kind":"keyword"},{"h":"18fe9v8","kind":"keyword"},{"h":"aztd0n","kind":"ability","effects":[{"type":"deckToShield"}],"optional":true}]},
-"DM-09-007":{"keywords":[],"lines":[{"h":"7k8ozf","kind":"ability","timing":"enter","effects":[{"type":"draw","n":1}],"optional":true}]},
+"DM-09-007":{"keywords":[],"lines":[{"h":"7k8ozf","kind":"ability","timing":"otherEnter","effects":[{"type":"draw","n":1}],"optional":true}]},
 "DM-09-008":{"keywords":["wbreaker","evolution"],"lines":[{"h":"c5wjje","kind":"keyword"},{"h":"12xldnd","kind":"ability","timing":"otherEnter","effects":[{"type":"toGrave"}],"optional":true},{"h":"18fe9v8","kind":"keyword"}]},
 "DM-09-009":{"keywords":["wbreaker","evolution"],"lines":[{"h":"6trg7z","kind":"keyword"},{"h":"18fe9v8","kind":"keyword"},{"h":"10j7eew","kind":"ability","timing":"unblocked","effects":[{"type":"extraTurn"}]},{"h":"1aa4w2n","kind":"ability","timing":"turnEnd","effects":[{"type":"bounce"}]}]},
 "DM-09-010":{"keywords":[],"lines":[{"h":"k1wy0r","kind":"ability","timing":"otherEnter","effects":[{"type":"powerUp","n":2000},{"type":"grantKeyword"}]}]},
