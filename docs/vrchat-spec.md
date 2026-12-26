@@ -103,6 +103,7 @@ Unity の作業は Unity MCP で Claude が行う前提。決める順番はホ�
     - 2026-12-25（Web版・DM06-09 #9）：操作 move に top（一番上のカードだけを動かす。大自然の意志）。battle-state の splitUnder が、平らに並んだ進化元を進化のカードの数（進化Vは2）で読み直して、重なりを保ってバトルゾーンに残す。ソウル・フェニックスも同じ処理
     - 2026-12-26（Web版・DM10-13 #1〜#7）：move の onto/onto2（効果で進化クリーチャーを出す）、force の target は唱えた時にいるクリーチャーごとの記録（ent 付き）、出来事 battleWin（バトルに勝った）、pending.defHold と操作 defDone（守る側の「攻撃された時」を待つ）、生命と霊力の変換を deckTop・moveAll にも、置き換えでマナへ行く多色はタップ、staticPower は自分自身の「すべて」も数える、grantedPA は与えている行の値（staticKeyword の hits）、canAttackUntapped にほかのカードが与える行。詳しくは rules-decisions.md
     - 2026-12-26（Web版・DM10-13 #8〜#10）：操作 shieldToHand（妖舞皇女ユリア。S・トリガーの段階にする）、ask の pickOwnShield と pending.aquaDef（メロッペ）、playerFx attackDraw（インスペクト・シード）と blockedBreak の ks（獣達の挽歌）、出来事 drew（drawEach で引いた枚数）、追加ターンがある間は end を受け付けない。effects.js：かっこ内の「使ってもよい」「ただし〜してもよい」は optional にしない。effect-parse.js：parseTarget の spell に「呪文カードを」、owner の読み取りから「自分のターンを追加」「自分はゲームに負ける」を除く。詳しくは rules-decisions.md
+    - 2026-12-26（Web版・DM14-16・EX）：前置きの横棒に「―」「－」、STATIC_COND に「このクリーチャーがタップされている時」、staticRaces（常在の能力で追加される種族。infoC／rules.races に入る）、出来事 leave の act（離れる直前の WS・MM・AC・TR）、ダグラドルグランのブレイクはマナへ、超魂ブレイズ・メタルカオス（atkCount と afterAttack）、ask の rastle（円舞の使徒ラストル。直接捨てさせる操作を止めて聞く）、パワード・スタリオンは1枚につき2倍。詳しくは rules-decisions.md
 - VRにも手動モードを置く（カードをゾーンの間で動かす・タップ／アンタップ・1枚引く・シャッフル）。手動の操作も台への要求として送り、ログに残り、1手戻すで戻せる。使えるのは対戦者だけ。ふだんはオフ
 - おまけの台：カードの扱いから効果の処理まで、ほぼすべて手動の台（VRでカードと台だけがある状態）。すべての仕様が決まり、最初の台ができてから検討する
 

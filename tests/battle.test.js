@@ -2460,3 +2460,15 @@ test('DM14-16 #8：メタルカオス・ドラゴンははじめての攻撃の�
   s2 = r2.add(r2.O, 'answerAsk', { sid: x.id, yes: false });
   assert.strictEqual(s2.players[r2.O].hand.length, h0 - 1, '「捨てる」なら捨てる');
 });
+
+test('DM14-16 #9：パワード・スタリオン2枚で4倍（修正を足した後に掛ける）', () => {
+  const { s, get } = board(['青銅の鎧'], []);
+  const br = get('u', '青銅の鎧'), g = (i) => ({ k: 'gs' + i, id: byName('パワード・スタリオン').id, tapped: false, under: [], gears: [] });
+  const base = B.rules.power(s, br);
+  br.gears = [g(1)];
+  assert.strictEqual(B.rules.power(s, br), base * 2);
+  br.gears = [g(1), g(2)];
+  assert.strictEqual(B.rules.power(s, br), base * 4);
+  br.tmp = { turn: s.turn, power: 1000, atk: 0, kws: [], notes: [] };
+  assert.strictEqual(B.rules.power(s, br), (base + 1000) * 4, '+1000 を足してから4倍');
+});

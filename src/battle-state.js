@@ -949,12 +949,12 @@
     power(s, c, attacking, vs) {
       const info = s.infoOf(c.id);
       let p = parseInt((info && info.power) || '0', 10) || 0;
-      let double = false;
+      let mult = 1; // パワード・スタリオン：1枚につき2倍（2枚で4倍。+−の修正を足した後に掛ける）
       for (const g of gearInfos(s, c)) for (const t of g.text) {
         let m;
         if ((m = t.match(/^これをクロスしたクリーチャーのパワーは\+(\d+)/))) p += +m[1];
         else if ((m = t.match(/^これをクロスしたクリーチャーのパワーは、(.+?)1(?:体|枚)につき\+(\d+)/))) p += countSpec(s, m[1], ownerOf(s, c.k), c) * +m[2];
-        else if (/^これをクロスしたクリーチャーのパワーは2倍/.test(t)) double = true;
+        else if (/^これをクロスしたクリーチャーのパワーは2倍/.test(t)) mult *= 2;
       }
       if (attacking && info) {
         const m = info.text.map((t) => t.match(/^パワーアタッカー\+(\d+)$/)).find(Boolean);
@@ -968,7 +968,7 @@
       if (has(info, /^誰かが呪文を唱えた時、そのターンが終わるまで、このクリーチャーのパワーは\+3000される/)) p += 3000 * Object.values(s.castCount || {}).reduce((a, b) => a + b, 0);
       const tm = tmpOf(s, c);
       if (tm) p += (tm.power || 0) + (attacking ? tm.atk || 0 : 0);
-      return double ? p * 2 : p;
+      return p * mult;
     },
     /** 能力を含まない元のパワー */
     basePower: (s, c) => parseInt((s.infoOf(c.id) || {}).power || '0', 10) || 0,
