@@ -581,3 +581,22 @@ test('DM10-13 #10：墳墓のマナは両者を合わせて数える・象徴は
   await sp('英知と追撃の宝剣', /2体選ぶ/);
   assert.deepStrictEqual(order, ['pick:cre', 'ask:battle', 'answered', 'pick:mana', 'ask:mana']);
 });
+
+test('DM14-16 #1：進化設計図は表向きの6枚の進化クリーチャーを手札へ、残りを山札の下へ。バトルゾーンは動かさない', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.battle = [mk('超竜バジュラ', 'bz')];
+  const shown = [mk('超竜バジュラ', 'r1'), mk('青銅の鎧', 'r2'), mk('超竜ザシャック', 'r3'), mk('青銅の鎧', 'r4'), mk('アクア・ガード', 'r5'), mk('青銅の鎧', 'r6')];
+  st.players.u.reveal = [];
+  const moves = []; let bottom;
+  A.set('send', (a) => { if (a.t === 'revealTop') st.players.u.reveal.push(...shown); });
+  A.set('mv', (k, to) => moves.push([k, to])); A.set('sleep', async () => {});
+  A.set('toBottomInOrder', async (cs) => { bottom = cs.map((c) => c.k); });
+  const t = A.byName('進化設計図').text[1];
+  assert.ok(A.get('specialOf')(t), '専用の処理');
+  assert.ok(!A.get('effectPlan')({ type: 'returnToDeck' }, t, { k: 'cx' }), 'バトルゾーンから山札の下に送る汎用の処理にはしない');
+  await A.get('specialPlan')(t, { k: 'cx' }).run();
+  assert.deepStrictEqual(moves, [['cr1', 'hand'], ['cr3', 'hand']]);
+  assert.deepStrictEqual(bottom, ['cr2', 'cr4', 'cr5', 'cr6']);
+  assert.ok(!moves.some((m) => m[0] === 'cbz'), 'バトルゾーンは動かさない');
+});

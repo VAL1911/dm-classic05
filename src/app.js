@@ -3183,6 +3183,14 @@
       const ks = await pickZone('grave', 'mine', `墓地から手札に戻すクリーチャーを選んでください（${races.join('・')}。1体まで）`, 0, 1, (c) => R.isCreature(card(c.id)) && (card(c.id).races || []).some((r) => races.includes(r)));
       for (const k of ks || []) mv(k, 'hand');
     }],
+    // 進化設計図：山札の上から6枚を表向きにし、進化クリーチャーをすべて手札へ。残りは好きな順序で山札の下へ
+    [/^自分の山札の上から6枚を表向きにする。その中から進化クリーチャーをすべて手札に加え、残りを好きな順序で山札の下に置く/, '山札の上から6枚を表向きにし、進化クリーチャーをすべて手札へ。残りは好きな順で山札の下へ', async () => {
+      const me = bt.net.uid, before = bt.state.players[me].reveal.length;
+      send({ t: 'revealTop', n: 6 }); await sleep(150);
+      const shown = bt.state.players[me].reveal.slice(before), isEvo = (c) => { const i = card(c.id); return R.isCreature(i) && i.type.includes('進化'); };
+      for (const c of shown.filter(isEvo)) { mv(c.k, 'hand'); await sleep(60); }
+      await toBottomInOrder(shown.filter((c) => !isEvo(c)).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'reveal' })));
+    }],
     // ---- DM-10〜13 の見直しで直した行 ----
     // スピリチュアルスター・ドラゴン：山札から、種族にドラゴンとあるクリーチャーから進化するクリーチャーを1体、見せて手札へ（0か1体）。その後シャッフル
     [/^このクリーチャーをバトルゾーンに出した時、自分の山札を見る。その中から、種族にドラゴンとあるクリーチャーから進化するクリーチャーを1体選び、相手に見せてから自分の手札に加えてもよい/, '山札から、ドラゴンから進化するクリーチャーを1体見せて手札へ。その後シャッフル', async () => {
@@ -4637,7 +4645,8 @@
         if (f.p !== me) { send({ t: 'ask', to: f.p, kind: 'deckTopOrder', n: 1, f: { srcK: k }, text: `「${card(c.id).name}」と進化元を山札の上に置く順番を選ぶ`, ...srcOf(src) }); return; }
         mv(k, 'deck', { pos: 'top', order: await deckTopOrder(c) });
       });
-      case 'returnToDeck': return /山札の(?:一番)?下/.test(text) ? pickAnd(['battle'], '山札の下に置く', (k) => mv(k, 'deck', { pos: 'bottom' })) : null;
+      // バトルゾーンから山札の下に送るのは、文にバトルゾーン（クリーチャー）を選ぶとある時だけ（進化設計図のように表向きのカードを山札の下に置く文で、自分のクリーチャーを動かさない）
+      case 'returnToDeck': return /山札の(?:一番)?下/.test(text) && /バトルゾーン|クリーチャーを[0-9]+体/.test(text) && !/山札の上から/.test(text) ? pickAnd(['battle'], '山札の下に置く', (k) => mv(k, 'deck', { pos: 'bottom' })) : null;
       case 'toMana': {
         const zone = /手札/.test(text) ? 'hand' : /墓地/.test(text) ? 'grave' : /自分のシールドを/.test(text) ? 'shield' : 'battle';
         // 大自然の意志：「一番上のカードを持ち主のマナゾーンに置く」は一番上だけ（進化元はバトルゾーンに残る）
