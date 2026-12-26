@@ -600,3 +600,14 @@ test('DM14-16 #1：進化設計図は表向きの6枚の進化クリーチャー
   assert.deepStrictEqual(bottom, ['cr2', 'cr4', 'cr5', 'cr6']);
   assert.ok(!moves.some((m) => m[0] === 'cbz'), 'バトルゾーンは動かさない');
 });
+
+test('DM14-16 #3：ゼータ・トゥレイトはシータ・トゥレイトで追加したサバイバーも数える', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.battle = [mk('シータ・トゥレイト', 'th'), mk('青銅の鎧', 'b1'), mk('青銅の鎧', 'b2'), mk('ゼータ・トゥレイト', 'ze')];
+  const sent = []; A.set('send', (a) => sent.push(a)); A.set('sleep', async () => {});
+  const t = A.byName('ゼータ・トゥレイト').text.find((x) => /サバイバーの数/.test(x));
+  const plan = A.get('effectPlan')({ type: 'draw' }, t, { k: 'cze' });
+  await plan.run();
+  assert.strictEqual(sent.find((a) => a.t === 'draw').n, 4);
+});

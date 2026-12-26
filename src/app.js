@@ -2327,7 +2327,7 @@
         toHand: async () => { for (const k of x.ks) if (inBattle(k)) { mv(k, 'hand'); await sleep(60); } },
         destroy: async () => { for (const k of x.ks) if (inBattle(k)) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); } },
         pickDestroyEntered: async () => {
-          const cs = own().filter((c) => c.entered === s.turn && (!x.race || card(c.id).races.some((r) => r.includes(x.race)))).map((c) => ({ k: c.k, id: c.id, uid: x.by, zone: 'battle' }));
+          const cs = own().filter((c) => c.entered === s.turn && (!x.race || R.races(s, c).some((r) => r.includes(x.race)))).map((c) => ({ k: c.k, id: c.id, uid: x.by, zone: 'battle' }));
           if (!cs.length) return;
           const ks = cs.length === 1 ? [cs[0].k] : await askPick(`破壊する${x.race || 'クリーチャー'}を選んでください（このターンに出したもの）`, cs, 1, 1);
           for (const k of ks || []) { mv(k, 'grave', { as: 'destroy' }); await sleep(60); }
@@ -2441,7 +2441,7 @@
     }
     // 超剛勇幻風ジャガスター：自分のワイルド・ベジーズとレインボー・ファントムを、好きな数アンタップしてもよい
     if (/^自分のワイルド・ベジーズとレインボー・ファントムを、好きな数アンタップしてもよい/.test(body)) {
-      const cs = s.players[u].battle.filter((b) => b.tapped && card(b.id).races.some((r) => r === 'ワイルド・ベジーズ' || r === 'レインボー・ファントム')).map((b) => ({ k: b.k, id: b.id, uid: u, zone: 'battle', label: '自分' }));
+      const cs = s.players[u].battle.filter((b) => b.tapped && R.races(s, b).some((r) => r === 'ワイルド・ベジーズ' || r === 'レインボー・ファントム')).map((b) => ({ k: b.k, id: b.id, uid: u, zone: 'battle', label: '自分' }));
       return cs.length ? { desc: '自分のワイルド・ベジーズとレインボー・ファントムを、好きな数アンタップ', run: async () => { const ks = await askPick('アンタップするクリーチャーを選んでください（好きな数）', cs, 0, cs.length); for (const k of ks || []) { send({ t: 'tap', k, v: false }); await sleep(60); } } } : null;
     }
     return { desc: body.replace(/。$/, ''), manual: true };
@@ -3487,7 +3487,7 @@
     }],
     // 剛撃戦攻ドルゲーザ：アースイーター1体につき1枚、その後ジャイアント1体につき1枚引く
     [/^このクリーチャーが出た時、自分のアースイーター・クリーチャー1体につき、カードを1枚引いてもよい。その後、自分のジャイアント・クリーチャー1体につき、カードを1枚引いてもよい/, 'アースイーターの数まで引き、その後ジャイアントの数まで引く', async () => {
-      const race = (r) => countMine((c) => (card(c.id).races || []).some((x) => x.includes(r)));
+      const race = (r) => countMine((c) => R.races(bt.state, c).some((x) => x.includes(r)));
       const a = race('アースイーター');
       if (a) { const d = await drawEach(a, 'アースイーター'); if (d === null) return false; if (d) await sleep(120); }
       const g = race('ジャイアント');
@@ -3802,7 +3802,7 @@
       if (nm === null) return false;
       send({ t: 'declareReveal', name: nm }); }],
     [/^このクリーチャーをバトルゾーンに出した時、バトルゾーンにある自分の、ミステリー・トーテム以外の種族1種類につき1枚、カードを引いてもよい/, '自分のクリーチャーの種族（ミステリー・トーテム以外）1種類につき1枚引く（引かなくてもよい）', async () => {
-      const races = new Set(myCreatures().flatMap((c) => card(c.id).races).filter((r) => r !== 'ミステリー・トーテム'));
+      const races = new Set(myCreatures().flatMap((c) => R.races(bt.state, c)).filter((r) => r !== 'ミステリー・トーテム'));
       const n = races.size;
       if (!n) { toast('数える種族がありません'); return; }
       if ((await drawEach(n, `種族（${n}種類）`)) === null) return false; }],
@@ -3850,7 +3850,7 @@
       const ks = cs.length === 1 ? [cs[0].k] : await askPick(`パワーが一番小さい（${min}）クリーチャーから1体選んでください`, cs, 1, 1); if (!ks) return false;
       mv(ks[0], 'grave'); }],
     [/^自分の他のクリーチャーをバトルゾーンに出した時、そのターンの終わりまで、バトルゾーンにあるビーストフォークのパワーは\+2000され、「W・ブレイカー」を得る/, 'ビーストフォークすべてのパワー+2000・W・ブレイカー（このターン）', (src) => {
-      const st = bt.state, bf = st.order.flatMap((u) => st.players[u].battle).filter((c) => R.isCreature(card(c.id)) && card(c.id).races.includes('ビーストフォーク'));
+      const st = bt.state, bf = st.order.flatMap((u) => st.players[u].battle).filter((c) => R.isCreature(card(c.id)) && R.races(st, c).includes('ビーストフォーク'));
       if (bf.length) send({ t: 'buff', k: bf[0].k, more: bf.slice(1).map((c) => c.k), power: 2000, kws: ['W・ブレイカー'], ...srcOf(src) }); }],
     [/^自分のクリーチャーが攻撃された時、自分の手札を1枚捨ててもよい。そうした場合、そのターンの終わりまで、そのクリーチャーのパワーは\+3000される/, '手札を1枚捨てて、攻撃されたクリーチャーのパワー+3000（してもよい）', async (src, ctx) => {
       const me = bt.net.uid, t = ctx && ctx.target && DMBattle.find(bt.state, ctx.target);
@@ -4533,7 +4533,7 @@
         const cm = text.match(/バトルゾーンにある(相手の|自分の)?(サバイバー|クリーチャー)の数と同じ枚数のカードを引/);
         if (cm) {
           const count = () => { const st = bt.state, who = cm[1] === '相手の' ? [opp] : cm[1] === '自分の' ? [me] : st.order;
-            return who.reduce((n, u) => n + st.players[u].battle.filter((c) => R.isCreature(card(c.id)) && (cm[2] !== 'サバイバー' || card(c.id).races.some((r) => r.includes('サバイバー')))).length, 0); };
+            return who.reduce((n, u) => n + st.players[u].battle.filter((c) => R.isCreature(card(c.id)) && (cm[2] !== 'サバイバー' || R.races(st, c).some((r) => r.includes('サバイバー')))).length, 0); };
           const what = `${cm[1] || ''}${cm[2]}の数`;
           return { desc: `${what}と同じ枚数のカードを引く`, run: async () => {
             const n = count();

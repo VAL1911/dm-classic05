@@ -2370,3 +2370,19 @@ test('DM14-16 #2：「AC―」の横棒・ダイナマイト・ピーク（タ�
   br.gears = [{ k: 'g2', id: byName('ファイナル・ドラグアーマー').id, tapped: false, under: [], gears: [] }];
   assert.strictEqual(B.rules.breakers(s, br), 2);
 });
+
+test('DM14-16 #3：常在の能力で追加される種族（ドラグアーマー・アリッサ・シータ・トゥレイト）', () => {
+  let { s, get } = board(['青銅の鎧'], []);
+  const br = get('u', '青銅の鎧'), g = (n) => ({ k: 'g' + n.length, id: byName(n).id, tapped: false, under: [], gears: [] });
+  br.gears = [g('ファイナル・ドラグアーマー')];
+  assert.ok(B.rules.races(s, br).includes('アーマード・ドラゴン'));
+  ({ s, get } = board(['精撃の使徒アリッサ'], []));
+  const al = get('u', '精撃の使徒アリッサ');
+  assert.ok(!B.rules.races(s, al).includes('エンジェル・コマンド'), 'AC が無効なら追加しない');
+  al.gears = [g('エメラルド・クロー')];
+  assert.ok(B.rules.races(s, al).includes('エンジェル・コマンド'));
+  // シータ・トゥレイト＋青銅の鎧2体：シグマ・トゥレイトのクルー・ブレイカーは 1＋3
+  ({ s, get } = board(['シータ・トゥレイト', '青銅の鎧', '青銅の鎧', 'シグマ・トゥレイト'], ['アクア・ガード']));
+  assert.strictEqual(B.rules.breakers(s, get('u', 'シグマ・トゥレイト')), 4);
+  assert.ok(!B.rules.races(s, get('v', 'アクア・ガード')).includes('サバイバー'), '相手のクリーチャーには追加しない');
+});

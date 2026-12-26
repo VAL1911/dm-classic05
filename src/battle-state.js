@@ -253,12 +253,35 @@
     return out;
   };
   /** カードの情報。このターン種族を追加されていれば（レジェンド・アタッカー：アーマード・ドラゴン）、その種族も含める（バトルゾーンにある時だけ） */
-  const infoC = (s, c) => {
-    const i = c && s.infoOf(c.id), t = i && tmpOf(s, c);
-    if (!t || !t.races || !t.races.length) return i;
+  const THETA = /^自分のクリーチャーはすべて、種族にサバイバーを追加する/;
+  /**
+   * 常在の能力で追加される種族（バトルゾーンにある時）：クロスギアの「これをクロスしたクリーチャーは…種族に〜を追加」（ファイナル・ドラグアーマー）、
+   * 自分の「AC−このクリーチャーのパワーは+3000され、種族に〜を追加する」（精撃の使徒アリッサなど）、シータ・トゥレイト（自分のクリーチャーすべてにサバイバー）
+   */
+  function staticRaces(s, c, i) {
+    const out = [];
+    for (const g of c.gears || []) for (const t of (s.infoOf(g.id) || { text: [] }).text) { const m = t.match(/^これをクロスしたクリーチャーは.*?種族に([^、。「」]+?)を追加/); if (m) out.push(m[1]); }
+    const theta = s.order && s.order.some((u) => s.players[u] && s.players[u].battle.some((b) => has(s.infoOf(b.id), THETA)));
+    const hasOwn = i.text.some((t) => /種族に[^、。「」]+?を追加/.test(t) && !/^SV/.test(t));
+    if (!out.length && !theta && !hasOwn) return out;
     const f = find(s, c.k);
-    if (!f || f.zone !== 'battle') return i;
-    return { ...i, races: [...i.races, ...t.races.filter((r) => !i.races.includes(r))] };
+    if (!f || f.zone !== 'battle' || f.parent) return [];
+    if (hasOwn) for (const t of i.text) {
+      const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t;
+      if (pm && (pm[1] === 'SV' || !prefixActive(s, pm[1], f.p, c))) continue;
+      const m = body.match(/^このクリーチャーの[^。]*?種族に([^、。「」]+?)を追加/);
+      if (m) out.push(m[1]);
+    }
+    if (theta && rules.isCreature(i) && s.players[f.p].battle.some((b) => has(s.infoOf(b.id), THETA))) out.push('サバイバー');
+    return out;
+  }
+  const infoC = (s, c) => {
+    const i = c && s.infoOf(c.id);
+    if (!i) return i;
+    const t = tmpOf(s, c), add = [...staticRaces(s, c, i)];
+    if (t && t.races && t.races.length) { const f = find(s, c.k); if (f && f.zone === 'battle') add.push(...t.races); }
+    const extra = add.filter((r, j) => !i.races.includes(r) && add.indexOf(r) === j);
+    return extra.length ? { ...i, races: [...i.races, ...extra] } : i;
   };
   const tmpKw = (s, c, kwName) => { const t = tmpOf(s, c); return !!t && (t.kws || []).some((k) => k === kwName || k.startsWith(kwName + '+')); };
   /** 「ドラゴン」「火のクリーチャー」「水または闇のクリーチャー」「種族にドラゴンとあるクリーチャー」に vs が合うか */
