@@ -2351,3 +2351,22 @@ test('DM10-13 #9：メロッペの pickOwnShield（頼まれた人が自分の�
   assert.ok(B.apply(s, { id: 'a2', t: 'answerAsk', by: 'v', sid: x.id, picks: [sh[0], sh[2]] }));
   assert.deepStrictEqual(x.picks, [sh[0], sh[2]]); assert.ok(x.done);
 });
+
+test('DM14-16 #2：「AC―」の横棒・ダイナマイト・ピーク（タップされている時）・ファイナル・ドラグアーマー（もう1枚ブレイクし）', () => {
+  // ミント・ミラージュ：クロスギアがなければブロックされる
+  let { s, get } = board(['ミント・ミラージュ'], ['アクア・ガード']);
+  const mm = get('u', 'ミント・ミラージュ');
+  assert.ok(!B.rules.unblockable(s, mm, 'player'), 'クロスギアなしならブロックされる');
+  mm.gears = [{ k: 'g1', id: byName('エメラルド・クロー').id, tapped: false, under: [], gears: [] }];
+  assert.ok(B.rules.unblockable(s, mm, 'player'), 'AC が有効ならブロックされない');
+  // ダイナマイト・ピーク：マナ7枚・タップ中なら自分のクリーチャーに W・ブレイカー
+  ({ s, get } = board([['ダイナマイト・ピーク', { tapped: true }], '青銅の鎧'], [], { u: { mana: Array(7).fill('青銅の鎧') } }));
+  assert.strictEqual(B.rules.breakers(s, get('u', '青銅の鎧')), 2);
+  get('u', 'ダイナマイト・ピーク').tapped = false;
+  assert.strictEqual(B.rules.breakers(s, get('u', '青銅の鎧')), 1, 'タップされていなければ付かない');
+  // ファイナル・ドラグアーマー：ブレイクを1枚増やす
+  ({ s, get } = board(['青銅の鎧'], []));
+  const br = get('u', '青銅の鎧');
+  br.gears = [{ k: 'g2', id: byName('ファイナル・ドラグアーマー').id, tapped: false, under: [], gears: [] }];
+  assert.strictEqual(B.rules.breakers(s, br), 2);
+});

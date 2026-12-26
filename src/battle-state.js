@@ -84,7 +84,7 @@
   // ---------- 常在の能力（いつも効いている能力）の計算 ----------
   // 効果テキストの言い回しから読み取れるものだけ。「このターン」の効果（呪文など）は含まない（バトルの画面で数値を直す）
   const CIVS = ['光', '水', '闇', '火', '自然'];
-  const PFX = /^(WS|MM|SV|AC|TR)\s*[−\-ー]\s*/;
+  const PFX = /^(WS|MM|SV|AC|TR)\s*[−\-ー―－]\s*/;
   const ownerOf = (s, k) => { const f = find(s, k); return f ? f.p : null; };
   const battleCards = (s, uid) => (uid ? s.players[uid].battle : s.order.flatMap((u) => s.players[u].battle)).filter((c) => { const i = s.infoOf(c.id); return i && i.type !== 'クロスギア'; });
   const isSurvivor = (info) => !!info && info.races.includes('サバイバー');
@@ -117,7 +117,7 @@
     const shared = [];
     for (const o of battleCards(s, uid)) {
       if (o.k === c.k || !surv(s.infoOf(o.id))) continue;
-      for (const t of s.infoOf(o.id).text) if (/^SV\s*[−\-ー]/.test(t) && !own.some((x) => x.t === t) && !shared.some((x) => x.t === t)) shared.push({ t, src: o });
+      for (const t of s.infoOf(o.id).text) if (/^SV\s*[−\-ー―－]/.test(t) && !own.some((x) => x.t === t) && !shared.some((x) => x.t === t)) shared.push({ t, src: o });
     }
     return own.concat(shared);
   }
@@ -223,12 +223,14 @@
     return null;
   }
   /** 「自分のシールドが1枚もない時、〜」「このカードがどのクリーチャーにもクロスされていない時、〜」：常在の条件を外した本文。条件を満たさなければ null */
-  const STATIC_COND = /^(自分のマナゾーンのカードがすべてタップされている時|自分のシールドが1枚もない時|このカードがどのクリーチャーにもクロスされていない時|バトルゾーンに(?:自分|相手)の.+?が1体でもあれば|バトルゾーンに自分の他の.+?があれば)、/;
+  const STATIC_COND = /^(このクリーチャーがタップされている時|自分のマナゾーンのカードがすべてタップされている時|自分のシールドが1枚もない時|このカードがどのクリーチャーにもクロスされていない時|バトルゾーンに(?:自分|相手)の.+?が1体でもあれば|バトルゾーンに自分の他の.+?があれば)、/;
   function staticBody(s, body, uid, src) {
     const m = body.match(STATIC_COND);
     if (!m) return body;
     let cond = m[1];
     // 剣撃士ザック・ランバー：自分のマナゾーンのカードがすべてタップされている時（マナが0枚の時は満たさない）
+    // ダイナマイト・ピーク：このクリーチャーがタップされている時（「時、」を誘発と読まない）
+    if (cond === 'このクリーチャーがタップされている時') return src && src.tapped ? body.slice(m[0].length) : null;
     if (cond === '自分のマナゾーンのカードがすべてタップされている時') { const mana = s.players[uid].mana; return mana.length && mana.every((x) => x.tapped) ? body.slice(m[0].length) : null; }
     const om = cond.match(/^バトルゾーンに自分の他の(.+?)があれば$/);
     if (om) cond = `バトルゾーンに自分の${om[1]}が他に1体でもあれば`;
@@ -511,7 +513,7 @@
       for (const u of s.order) for (const src of s.players[u].battle) {
         if (src.k === c.k || out.some((x) => x.src.k === src.k)) continue;
         const si = s.infoOf(src.id);
-        if (si && si.type.includes('クリーチャー') && has(si, /^TT\s*[−\-ー]/)) out.push({ src });
+        if (si && si.type.includes('クリーチャー') && has(si, /^TT\s*[−\-ー―－]/)) out.push({ src });
       }
     }
     for (const g of c.gears) if (has(s.infoOf(g.id), /^これをクロスしたクリーチャーで攻撃するかわりに、?タップして次のTT能力を使ってもよい/)) out.push({ src: g });
@@ -902,7 +904,7 @@
     breakers(s, c) {
       const info = s.infoOf(c.id), uid = ownerOf(s, c.k);
       let n = has(info, kw('T・ブレイカー')) || staticKeyword(s, c, 'T・ブレイカー') ? 3 : has(info, kw('W・ブレイカー')) || staticKeyword(s, c, 'W・ブレイカー') ? 2 : 1;
-      n += gearInfos(s, c).filter((g) => has(g, /シールドを(?:さらに)?もう1(?:つ|枚)ブレイクする/)).length;
+      n += gearInfos(s, c).filter((g) => has(g, /シールドを(?:さらに)?もう1(?:つ|枚)ブレイク(?:する|し、)/)).length; // 「〜を得、シールドをもう1枚ブレイクし、」（ファイナル・ドラグアーマー）
       // クルー・ブレイカー：自分の他のXのクリーチャー1体につき、さらに1枚／超竜バハム：自分のドラゴノイド1体につき、さらに1枚
       for (const t of info ? info.text : []) {
         let m;
@@ -1032,7 +1034,7 @@
   const isMulti = (s, id) => { const i = s.infoOf(id); return !!i && i.civ.length > 1; };
 
   /** サイレントスキルを持つカードか */
-  const hasSilentSkill = (s, id) => { const i = s.infoOf(id); return !!i && i.text.some((t) => /^サイレントスキル/.test(t) || /^SS\s*[−\-ー]/.test(t)); };
+  const hasSilentSkill = (s, id) => { const i = s.infoOf(id); return !!i && i.text.some((t) => /^サイレントスキル/.test(t) || /^SS\s*[−\-ー―－]/.test(t)); };
   /**
    * ターン開始のアンタップ。タップされているサイレントスキル持ちのクリーチャーはアンタップせず、
    * SS能力を使うかどうかの選択（ssPending）に回す
@@ -1333,7 +1335,7 @@
     if (!atk) return null;
     const info = s.infoOf(atk.card.id);
     if (has(info, /^このクリーチャーがブロックされるとき、相手のシールドが1枚でもあれば、そのうちの1枚をブレイクする/)) return info.name;
-    if (pd.target === 'player' && info && info.text.some((t) => /^TR\s*[−\-ー]\s*このクリーチャーが相手プレイヤーを攻撃してブロックされたとき、相手のシールドが1枚でもあれば/.test(t)) && prefixActive(s, 'TR', pd.by, atk.card)) return info.name;
+    if (pd.target === 'player' && info && info.text.some((t) => /^TR\s*[−\-ー―－]\s*このクリーチャーが相手プレイヤーを攻撃してブロックされたとき、相手のシールドが1枚でもあれば/.test(t)) && prefixActive(s, 'TR', pd.by, atk.card)) return info.name;
     const fx = (s.playerFx || []).find((x) => x.uid === pd.by && x.until >= s.turn && x.kind === 'blockedBreak' && (!x.civ || info.civ.includes(x.civ)) && (!x.n || pd.target === 'player') && (!x.ks || x.ks.includes(pd.k))); // ks：唱えた時にいたクリーチャーだけ（獣達の挽歌）
     return fx ? (fx.src ? s.nameOf(fx.src) : 'このターンの効果') : null;
   }
@@ -1546,7 +1548,7 @@
     // 式神イノセント：MM−どんな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい
     // 無垢の宝剣：好きな種族の進化クリーチャーを、このクリーチャーの上に置いてもよい（前置きなし）
     for (const line of ti.text) {
-      const m = line.match(/^(?:(MM)\s*[−\-ー]\s*)?(?:どんな|好きな)種族の進化クリーチャーを、このクリーチャーの上に置いてもよい/);
+      const m = line.match(/^(?:(MM)\s*[−\-ー―－]\s*)?(?:どんな|好きな)種族の進化クリーチャーを、このクリーチャーの上に置いてもよい/);
       if (m && (!m[1] || prefixActive(s, 'MM', uid))) return true;
     }
     if (want.includes('サバイバー') && (isSurvivor(ti) || battleCards(s, uid).some((o) => has(s.infoOf(o.id), /^自分のクリーチャーはすべて、種族にサバイバーを追加する/)))) return true;
