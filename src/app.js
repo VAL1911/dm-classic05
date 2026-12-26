@@ -3313,7 +3313,9 @@
       const s = bt.state, all = allCreatures();
       if (!all.length) return;
       const min = Math.min(...all.map((c) => R.power(s, c)));
-      const ks = await pickCreatures(`破壊する、パワーの一番小さい（${min}）クリーチャーを選んでください`, (c) => R.power(s, c) === min, 1, 1); if (!ks) return false;
+      // 「選ぶ」効果ではないので、選べないクリーチャー（光器ペトローバなど）も一番小さければ破壊する（DM Wiki「選ぶ」の《戦力外通告》の裁定からの類推）。同じパワーが複数なら、使った側がどれかを決める
+      const me = bt.net.uid, cs = s.order.flatMap((u) => s.players[u].battle.filter((c) => R.isCreature(card(c.id)) && R.power(s, c) === min).map((c) => ({ k: c.k, id: c.id, uid: u, zone: 'battle', label: u === me ? '自分' : '相手' })));
+      const ks = cs.length === 1 ? [cs[0].k] : await askPick(`破壊する、パワーの一番小さい（${min}）クリーチャーを決めてください`, cs, 1, 1); if (!ks) return false;
       for (const k of ks) mv(k, 'grave', { as: 'destroy' }); }],
     // ドラゴン・シャウト：6000以下の数字を選び、そのパワーのクリーチャーをすべて破壊
     [/^6000以下の数字をひとつ選ぶ。その数字と同じパワーを持つクリーチャーをすべて破壊する/, '6000以下の数字を選び、同じパワーのクリーチャーをすべて破壊', async () => {

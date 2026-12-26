@@ -449,7 +449,8 @@ test('DM10-13 #8：対象・条件の読み違い（天動の化身・ハリケ�
   reset(); st.players.u.battle = [mk('ボルシャック・ドラゴン', 'b1')]; st.players.v.battle = [mk('青銅の鎧', 'b2'), mk('アクア・ガード', 'b3')];
   A.set('askPick', async (t, cs) => { picks.push(cs.map((c) => c.k)); return [cs[0].k]; });
   await sp('殴神兵ブロンクス', /一番小さい/);
-  assert.deepStrictEqual(picks[0].sort(), ['cb2'].concat(A.byName('アクア・ガード').power === '1000' ? ['cb3'] : []).sort());
+  if (A.byName('アクア・ガード').power === '1000') assert.deepStrictEqual(picks[0].sort(), ['cb2', 'cb3']);
+  else assert.deepStrictEqual(moves.map((m) => m[0]), ['cb2'], '一番小さいのが1体なら自動');
   // ドラゴン・シャウト：選んだ数字と同じパワーだけ
   reset(); st.players.u.battle = [mk('ボルシャック・ドラゴン', 'b1')]; st.players.v.battle = [mk('青銅の鎧', 'b2')];
   let opts; A.set('askOption', async (m, o) => { opts = o.map((x) => x[1]); return 1000; });
@@ -716,4 +717,22 @@ test('DM14-16 #8：光器ドミニカのアンタップがターンの終わり�
   assert.ok(items.some((x) => /アンタップ/.test(x.desc) && x.cardId === A.byName('光器ドミニカ').id));
   st.attackersThisTurn = {};
   assert.ok(!A.get('endItems')().some((x) => x.cardId === A.byName('光器ドミニカ').id), '相手が攻撃していなければ出ない');
+});
+
+test('見直し #4：殴神兵ブロンクスは選べないクリーチャーも、一番小さければ破壊できる', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.battle = [mk('ボルシャック・ドラゴン', 'b1')];
+  st.players.v.battle = [mk('光器ペトローバ', 'pt'), mk('ボルシャック・ドラゴン', 'b2')];
+  const pw = A.get('R').power(st, st.players.v.battle[0]);
+  const moves = []; let cands = null;
+  A.set('mv', (k, to) => moves.push([k, to])); A.set('sleep', async () => {});
+  A.set('askPick', async (t, cs) => { cands = cs.map((c) => c.k); return [cs[0].k]; });
+  await A.get('specialPlan')(A.byName('殴神兵ブロンクス').text.find((t) => /一番小さい/.test(t)), { k: 'cbx' }).run();
+  assert.ok(pw < 6000);
+  assert.deepStrictEqual(moves, [['cpt', 'grave']], '選べないペトローバでも、一番小さいので破壊');
+  // 同じパワーが複数なら、選べないものも含めて使った側が決める
+  st.players.u.battle.push(mk('光器ペトローバ', 'p2')); moves.length = 0;
+  await A.get('specialPlan')(A.byName('殴神兵ブロンクス').text.find((t) => /一番小さい/.test(t)), { k: 'cbx' }).run();
+  assert.deepStrictEqual(cands.sort(), ['cp2', 'cpt']);
 });
