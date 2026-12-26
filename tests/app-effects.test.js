@@ -624,3 +624,24 @@ test('DM14-16 #4：「破壊された時」の MM・AC は破壊される直前�
   enq(id, 'destroyed', 'u', 'cml');
   assert.strictEqual(A.bt.effQueue.length, 1, '離れる直前に MM なら誘発する');
 });
+
+test('DM14-16 #5：ドルンカ（火または自然）・アドミラル・クイーン・アクシデント・アイ・アンギラー', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i, o = {}) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [], ...o });
+  const sent = [], moves = [];
+  A.set('send', (a) => sent.push(a)); A.set('mv', (k, to) => moves.push([k, to])); A.set('sleep', async () => {});
+  // アドミラル・クイーン：相手を選んだら、相手に頼む
+  A.set('askOption', async (m, o) => o[1][1]);
+  await A.get('specialPlan')(A.byName('アドミラル・クイーン').text.find((t) => /プレイヤー/.test(t)), { k: 'caq' }).run();
+  assert.deepStrictEqual([sent.at(-1).t, sent.at(-1).kind, sent.at(-1).n, sent.at(-1).to], ['ask', 'manaToHand', 2, 'v']);
+  // アクシデント・アイ：クロスギアをクロスしているクリーチャーを破壊
+  st.players.u.battle = [mk('青銅の鎧', 'b1', { gears: [mk('エメラルド・クロー', 'g1')] }), mk('青銅の鎧', 'b2')];
+  st.players.v.battle = [mk('アクア・ガード', 'b3', { gears: [mk('エメラルド・クロー', 'g2')] })];
+  await A.get('specialPlan')(A.byName('アクシデント・アイ').text[0], { k: 'cae' }).run();
+  assert.deepStrictEqual(moves.map((m) => m[0]), ['cb1', 'cb3']);
+  // アンギラー：ウェーブストライカーを持つクリーチャーだけ
+  st.players.u.grave = [mk('青銅の鎧', 'gr1'), mk('電脳奇面アンギラー', 'gr2')];
+  let cands; A.set('askPick', async (t, cs) => { cands = cs.map((c) => c.k); return []; });
+  await A.get('specialPlan')(A.byName('電脳奇面アンギラー').text.find((t) => /墓地/.test(t)), { k: 'can' }).run();
+  assert.deepStrictEqual(cands, ['cgr2']);
+});

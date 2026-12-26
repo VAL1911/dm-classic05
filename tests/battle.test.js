@@ -2397,3 +2397,21 @@ test('DM14-16 #4：バトルゾーンを離れた出来事に、離れる直前�
   const ev = s.events.m1.find((e) => e.t === 'leave');
   assert.deepStrictEqual(ev.act.sort(), ['AC', 'MM']);
 });
+
+test('DM14-16 #5：奮闘の銅鑼の「水または闇」・ダグラドルグランはブレイクしたシールドをマナへ', () => {
+  let { s, get } = board(['奮闘の銅鑼'], ['アクア・ガード', '青銅の鎧']);
+  const dr = get('u', '奮闘の銅鑼'), base = B.rules.power(s, dr);
+  assert.strictEqual(B.rules.power(s, dr, false, get('v', 'アクア・ガード')) - base, 3000, '水のクリーチャーとバトルする時');
+  assert.strictEqual(B.rules.power(s, dr, false, get('v', '青銅の鎧')) - base, 0);
+  // ダグラドルグラン（AC）：ブレイクしたシールドは手札ではなく持ち主のマナへ
+  ({ s, get } = board(['緑神龍ダグラドルグラン'], []));
+  Object.assign(s, { log: [], asks: [], offers: [], events: {}, seed: 1, game: 1 });
+  for (const u of ['u', 'v']) s.players[u].deck.push({ k: 'd' + u, id: byName('青銅の鎧').id, tapped: false, under: [], gears: [] });
+  const dg = get('u', '緑神龍ダグラドルグラン');
+  dg.gears = [{ k: 'g1', id: byName('エメラルド・クロー').id, tapped: false, under: [], gears: [] }];
+  const sh = s.players.v.shield.slice(0, 2).map((x) => x.k), hand0 = s.players.v.hand.length;
+  s.pending = { k: dg.k, by: 'u', def: 'v', target: 'player', stage: 'resolve' };
+  B.apply(s, { id: 'r1', t: 'resolve', by: 'u', breaks: sh });
+  assert.deepStrictEqual(s.players.v.mana.map((x) => x.k).sort(), [...sh].sort());
+  assert.strictEqual(s.players.v.hand.length, hand0);
+});

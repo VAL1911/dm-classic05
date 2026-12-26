@@ -290,6 +290,7 @@
     if (!vi) return false;
     return spec.split('または').some((x) => {
       let m;
+      if (/^(?:光|水|闇|火|自然)$/.test(x)) return vi.civ.includes(x); // 「水または闇のクリーチャー」の「水」は文明（奮闘の銅鑼）
       if ((m = x.match(/^((?:光|水|闇|火|自然))のクリーチャー$/))) return vi.civ.includes(m[1]);
       if ((m = x.match(/^種族に(.+?)とあるクリーチャー$/))) return vi.races.some((r) => r.includes(m[1]));
       const r = x.replace(/クリーチャー$/, '');
@@ -1413,15 +1414,18 @@
     // 「シールドをブレイクする時、相手はそのシールドを手札に加えるかわりに墓地に置く」（ボルメテウス・ホワイト・ドラゴンなど）
     const atk = find(s, pd.k);
     const toGrave = !!atk && has(s.infoOf(atk.card.id), /^このクリーチャーがシールドをブレイクする時、相手はそのシールドを手札に加えるかわりに(?:自身の)?墓地に置く/);
+    // 緑神龍ダグラドルグラン（AC）：「相手はそのシールドを手札ではなく持ち主のマナゾーンに置く」（多色はタップ）
+    const toMana = !toGrave && !!atk && s.infoOf(atk.card.id).text.some((t) => { const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t; return /^このクリーチャーがシールドをブレイクする時、相手はそのシールドを手札ではなく持ち主のマナゾーンに置く/.test(body) && (!pm || prefixActive(s, pm[1], pd.by, atk.card)); });
     const broken = [];
     for (const k of ks) {
       const i = dp.shield.findIndex((x) => x.k === k);
       if (i < 0) continue;
-      const x = dp.shield.splice(i, 1)[0];
-      (toGrave ? dp.grave : dp.hand).push(fresh(x)); broken.push(x.k);
+      const x = dp.shield.splice(i, 1)[0], y = fresh(x);
+      if (toMana) { y.tapped = isMulti(s, y.id); dp.mana.push(y); } else (toGrave ? dp.grave : dp.hand).push(y);
+      broken.push(x.k);
     }
-    if (toGrave && broken.length) {
-      s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク（「${s.nameOf(atk.card.id)}」の効果で手札ではなく墓地へ：${broken.map((k) => '「' + s.nameOf(dp.grave.find((x) => x.k === k).id) + '」').join('')}）`, attack: true });
+    if ((toGrave || toMana) && broken.length) {
+      s.log.push({ by: pd.by, text: `${ap.name} が ${dp.name} のシールドを${broken.length}枚ブレイク（「${s.nameOf(atk.card.id)}」の効果で手札ではなく${toMana ? 'マナゾーン' : '墓地'}へ：${broken.map((k) => '「' + s.nameOf((toMana ? dp.mana : dp.grave).find((x) => x.k === k).id) + '」').join('')}）`, attack: true });
       recordEvent(s, aid, { t: 'break', by: pd.by, k: pd.k, n: broken.length });
       noteBreak(s, pd, broken.length);
       s.pending = pd.resume || null;
