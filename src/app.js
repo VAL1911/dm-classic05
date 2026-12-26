@@ -2157,6 +2157,8 @@
     // 「かわりに〜してもよい」の答えを待っている破壊は、「破壊された時」をまだ誘発させない（使わなかったら誘発）
     const offered = (k) => (s.offers || []).some((o) => o.k === k);
     const stayed = (k) => { const f = DMBattle.find(s, k); return !!f && f.zone === 'battle'; }; // ミハイルなどで墓地に置かれなかった
+    // 離れる直前に条件を満たしていた WS・MM・AC・TR（盤面の出来事 leave の act）。「破壊された時」の MM・AC はこれで判定する（英霊貴族ムーンライト・デクロワゾー・ブローチ）
+    for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'leave') (bt.leftAct ||= {})[ev.k] = ev.act || [];
     for (const k of destroyed) if (!offered(k) && !stayed(k)) { addHint(idOf(k), 'destroyed', ownerOf(k), k); raceHints('raceDestroyed', k, ownerOf(k)); }
     for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'gearDestroyed') addHint(ev.id, 'destroyed', ev.uid, ev.k); // クロスしていたクリーチャーが破壊された時（デモニック・プロテクター）
     if (a.t === 'declineReplace') { const k = String(a.offer).split(':').pop(); addHint(idOf(k), 'destroyed', ownerOf(k), k); raceHints('raceDestroyed', k, ownerOf(k)); }
@@ -4737,7 +4739,9 @@
       if (!['WS', 'MM', 'AC', 'TR'].includes(l.prefix)) return true;
       // 呪文のメタモーフ：唱えた人のマナゾーンに7枚以上
       if (c.type === '呪文') return l.prefix === 'MM' && !!owner && bt.state.players[owner].mana.length >= 7;
-      return !!(srcCard && srcCard.zone === 'battle' && R.prefixActive(bt.state, l.prefix, srcCard.card));
+      if (srcCard && srcCard.zone === 'battle') return R.prefixActive(bt.state, l.prefix, srcCard.card);
+      // バトルゾーンを離れた後（破壊された時など）：離れる直前の状態で判定する
+      return !!(srcK && bt.leftAct && (bt.leftAct[srcK] || []).includes(l.prefix));
     };
     const notes = [];
     // サバイバー：ほかのサバイバーの SV 能力も、このクリーチャーの能力として持つ（ダーク・ティアラγ・ツインヘッド・タートルβなど）

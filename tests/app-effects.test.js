@@ -611,3 +611,16 @@ test('DM14-16 #3：ゼータ・トゥレイトはシータ・トゥレイトで�
   await plan.run();
   assert.strictEqual(sent.find((a) => a.t === 'draw').n, 4);
 });
+
+test('DM14-16 #4：「破壊された時」の MM・AC は破壊される直前の状態で判定する（英霊貴族ムーンライト）', () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  st.players.u.grave = [mk('英霊貴族ムーンライト', 'ml')];
+  const id = A.byName('英霊貴族ムーンライト').id, enq = A.get('enqueueEffects');
+  A.bt.leftAct = {}; A.bt.effQueue = [];
+  enq(id, 'destroyed', 'u', 'cml');
+  assert.strictEqual(A.bt.effQueue.length, 0, 'MM でなかった');
+  A.bt.leftAct = { cml: ['MM'] };
+  enq(id, 'destroyed', 'u', 'cml');
+  assert.strictEqual(A.bt.effQueue.length, 1, '離れる直前に MM なら誘発する');
+});

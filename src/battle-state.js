@@ -1325,6 +1325,11 @@
     if (t) recordEvent(s, aid, { t: 'after', uid, id: c.id, k: c.k, text: t, gks: c.gears.map((g) => g.k) });
   }
   /** クリーチャーが破壊されて墓地に置かれた時（崩壊と灼熱の牙：相手はマナとシールドを1枚ずつ選んで墓地に置く） */
+  /** バトルゾーンを離れた出来事。act：離れる直前に条件を満たしていた WS・MM・AC・TR（英霊貴族ムーンライト・デクロワゾー・ブローチの「破壊された時」は、破壊される直前の状態で判定する） */
+  function leaveEv(s, c, uid) {
+    const act = ['WS', 'MM', 'AC', 'TR'].filter((x) => prefixActive(s, x, uid, c));
+    return { t: 'leave', k: c.k, id: c.id, uid, ...(act.length ? { act } : {}) };
+  }
   function onDestroyed(s, c, uid, seedId) {
     // 2回唱えたら2組（j で選択の id を分ける。同じ id だと2組目に答えられずターンを終えられなかった）
     for (const [j, x] of (s.playerFx || []).filter((y) => y.kind === 'collapse' && y.uid === uid && s.turn <= y.until).entries()) {
@@ -1340,7 +1345,7 @@
     if (destroy) onDestroyed(s, c, d.p, seedId);
     if (r && r.after) recordEvent(s, seedId, { t: 'after', uid: d.p, id: c.id, k: c.k, text: r.after });
     if (destroy) gearAfter(s, c, d.p, seedId);
-    recordEvent(s, seedId, { t: 'leave', k: c.k, id: c.id, uid: d.p });
+    recordEvent(s, seedId, leaveEv(s, c, d.p));
     d.list.splice(d.idx, 1);
     const moving = [fresh(c), ...(soulSplit(s, c) ? [] : c.under.map(fresh))];
     if (soulSplit(s, c)) splitUnder(s, owner, c);
@@ -1605,7 +1610,7 @@
     for (const lu of p.battle.slice()) {
       if (lu.k === enteringK || !has(s.infoOf(lu.id), /^自分の他のクリーチャーをバトルゾーンに出す時、このクリーチャーを自分の手札に戻す/)) continue;
       p.battle.splice(p.battle.indexOf(lu), 1); for (const g of lu.gears) p.battle.push(fresh(g));
-      p.hand.push(fresh(lu), ...lu.under.map(fresh)); recordEvent(s, aid, { t: 'leave', k: lu.k, id: lu.id, uid });
+      p.hand.push(fresh(lu), ...lu.under.map(fresh)); recordEvent(s, aid, leaveEv(s, lu, uid));
       s.log.push({ by: uid, text: `「${s.nameOf(lu.id)}」は自分の他のクリーチャーがバトルゾーンに出たので手札に戻った` });
       recordEvent(s, aid, { t: 'boardFx', id: lu.id, k: null, uid, zone: 'hand', text: '自分の他のクリーチャーがバトルゾーンに出たので手札に戻った' });
     }
@@ -2650,7 +2655,7 @@
         f.list.splice(f.idx, 1, keep);
         const top = fresh(c); if (to === 'mana') top.tapped = isMulti(s, top.id);
         owner[to].push(top);
-        recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p });
+        recordEvent(s, a.id, leaveEv(s, c, f.p));
         log(`${p.name} が${whose(f.p)}「${cn}」の一番上のカードを${ZONE_NAME[to]}へ（「${name(nx.id)}」が残る）`); return true;
       }
       case 'shieldToHand': {
@@ -2786,7 +2791,7 @@
           f.list.splice(f.idx, 1); const x = fresh(c); x.tapped = true; s.players[f.p].mana.push(x);
           log(`${p.name} が${cn}を墓地のかわりにマナゾーンへ（生命と霊力の変換）`); return true;
         }
-        if (f.zone === 'battle' && !f.parent && to !== 'battle') recordEvent(s, a.id, { t: 'leave', k: c.k, id: c.id, uid: f.p }); // バトルゾーンを離れた
+        if (f.zone === 'battle' && !f.parent && to !== 'battle') recordEvent(s, a.id, leaveEv(s, c, f.p)); // バトルゾーンを離れた
         if (a.as === 'destroy' && to === 'grave' && f.zone === 'battle' && !f.parent) { offerReplace(s, c, f.p, a.id); gearAfter(s, c, f.p, a.id); onDestroyed(s, c, f.p, a.id); }
         // 神器の守護者リーン・セウス（セイバー：クロスギア）：自分のクロスギアがバトルゾーンから墓地に置かれる時、かわりにこのクリーチャーを破壊してもよい
         if (to === 'grave' && f.zone === 'battle' && (s.infoOf(c.id) || {}).type === 'クロスギア') {

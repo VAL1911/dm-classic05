@@ -2386,3 +2386,14 @@ test('DM14-16 #3：常在の能力で追加される種族（ドラグアーマ�
   assert.strictEqual(B.rules.breakers(s, get('u', 'シグマ・トゥレイト')), 4);
   assert.ok(!B.rules.races(s, get('v', 'アクア・ガード')).includes('サバイバー'), '相手のクリーチャーには追加しない');
 });
+
+test('DM14-16 #4：バトルゾーンを離れた出来事に、離れる直前の WS・MM・AC・TR を記録する', () => {
+  const { s, get } = board(['デクロワゾー・ブローチ'], [], { u: { mana: Array(7).fill('青銅の鎧') } });
+  Object.assign(s, { log: [], asks: [], offers: [], events: {}, seed: 1, game: 1 });
+  for (const u of ['u', 'v']) s.players[u].deck.push({ k: 'd' + u, id: byName('青銅の鎧').id, tapped: false, under: [], gears: [] });
+  const c = get('u', 'デクロワゾー・ブローチ');
+  c.gears = [{ k: 'g1', id: byName('エメラルド・クロー').id, tapped: false, under: [], gears: [] }];
+  B.apply(s, { id: 'm1', t: 'move', by: 'v', k: c.k, to: 'grave', as: 'destroy' });
+  const ev = s.events.m1.find((e) => e.t === 'leave');
+  assert.deepStrictEqual(ev.act.sort(), ['AC', 'MM']);
+});
