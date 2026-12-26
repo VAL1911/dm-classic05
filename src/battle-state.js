@@ -1332,6 +1332,18 @@
     const act = ['WS', 'MM', 'AC', 'TR'].filter((x) => prefixActive(s, x, uid, c));
     return { t: 'leave', k: c.k, id: c.id, uid, ...(act.length ? { act } : {}) };
   }
+  /**
+   * 円舞の使徒ラストル：相手のターン中、自分の手札を捨てる時、かわりにこのクリーチャーを破壊すれば捨てなくてよい。
+   * 相手が直接捨てさせる操作（randomDiscard・discardAll・手札を墓地へ）を止め、持ち主に聞く（ask の rastle）。答えが「捨てる」なら止めた操作を行う
+   */
+  function rastleHold(s, a, target) {
+    if (a.rastleOK || a.by === target || s.active === target || !s.players[target]) return false;
+    if (!s.players[target].battle.some((b) => has(s.infoOf(b.id), /^相手のターン中、自分の手札を捨てる時、その手札のかわりにこのクリーチャーを破壊すれば1枚も捨てなくてよい/))) return false;
+    const act = {}; for (const [k, v] of Object.entries(a)) if (!['id', 'by', 'at'].includes(k) && v !== undefined) act[k] = v;
+    (s.asks ||= []).push({ id: `${a.id}:rastle`, by: a.by, to: target, kind: 'rastle', n: 1, f: {}, act, text: '手札を捨てるかわりに円舞の使徒ラストルを破壊するか', done: false });
+    s.log.push({ by: a.by, text: `${s.players[target].name} が「円舞の使徒ラストル」で手札を捨てないか選んでいます` });
+    return true;
+  }
   function onDestroyed(s, c, uid, seedId) {
     // 2回唱えたら2組（j で選択の id を分ける。同じ id だと2組目に答えられずターンを終えられなかった）
     for (const [j, x] of (s.playerFx || []).filter((y) => y.kind === 'collapse' && y.uid === uid && s.turn <= y.until).entries()) {
@@ -1759,6 +1771,11 @@
     const d = find(s, pd0.k);
     if (!d || d.zone !== 'battle' || d.parent) return;
     const info = s.infoOf(d.card.id);
+    // メタルカオス・ドラゴン（AC）：このターンはじめて攻撃した時だけ、攻撃の後にアンタップする
+    if (d.card.tapped && ((s.atkCount || {})[pd0.k] || {}).n === 1 && ((s.atkCount || {})[pd0.k] || {}).t === s.turn && info.text.some((t) => { const pm = t.match(PFX), body = pm ? t.slice(pm[0].length) : t; return /^このクリーチャーがこのターンはじめて攻撃する時、攻撃の後、このクリーチャーをアンタップする/.test(body) && (!pm || prefixActive(s, pm[1], d.p, d.card)); })) {
+      d.card.tapped = false;
+      s.log.push({ by: d.p, text: `${s.players[d.p].name}の「${s.nameOf(d.card.id)}」は、このターンはじめての攻撃の後にアンタップ`, attack: true });
+    }
     // フレンジー・ドラム：「このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する」（攻撃先を問わない）
     if (!(pd0.target === 'player' && has(info, /^このクリーチャーが相手プレイヤーを攻撃する時、攻撃の後、破壊する/)) && !has(info, /^このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する/)) return;
     const nm = s.nameOf(d.card.id), owner = s.players[d.p];
@@ -1920,6 +1937,12 @@
         const x = (s.asks || []).find((y) => y.id === a.sid);
         if (!x || x.done || x.to !== a.by) return false;
         // deckTopOrder：持ち主が、進化クリーチャー（と進化元）を山札の上に置く順番を選んだ（コーライル。総合ルール 401.4）。order[0] が一番上
+        // rastle：円舞の使徒ラストル。相手が直接捨てさせる操作を止めていた。yes：ラストルを破壊した（持ち主が先に破壊する）ので捨てない／no：止めていた操作を行う
+        if (x.kind === 'rastle') {
+          x.done = true;
+          if (a.yes) { log(`${p.name}：「円舞の使徒ラストル」を破壊したので、手札を捨てない`); return true; }
+          return applyAction(s, { ...x.act, id: a.id, by: x.by, rastleOK: true }) || true;
+        }
         if (x.kind === 'deckTopOrder') {
           x.done = true;
           const d = x.f && x.f.srcK && find(s, x.f.srcK);
@@ -2455,6 +2478,7 @@
       case 'randomDiscard': {
         const tp = s.players[a.target];
         if (!tp) return false;
+        if (tp.hand.length && rastleHold(s, a, a.target)) return true;
         const n = Math.max(1, Math.min(10, a.n | 0 || 1));
         const r = mulberry32((s.seed ^ strHash(a.id)) >>> 0), got = [];
         for (let i = 0; i < n && tp.hand.length; i++) got.push(tp.hand.splice(Math.floor(r() * tp.hand.length), 1)[0]);
@@ -2465,6 +2489,7 @@
       case 'discardAll': {
         const tp = s.players[a.target] || p;
         if (!tp.hand.length) return false;
+        if (s.players[a.target] && rastleHold(s, a, a.target)) return true;
         const got = tp.hand.splice(0);
         const tu = s.players[a.target] ? a.target : a.by;
         for (const c of got) handToGrave(s, tu, c, a.id); recordEvent(s, a.id, { t: 'discard', uid: tu, n: got.length });
@@ -2618,6 +2643,7 @@
         }
         if (t) (s.attackedThisTurn ||= []).push(t.card.k);
         (s.attackersThisTurn ||= {})[a.by] = ((s.attackersThisTurn || {})[a.by] || 0) + 1;
+        { const ac = (s.atkCount ||= {}), o = ac[c.k]; ac[c.k] = { t: s.turn, n: o && o.t === s.turn ? o.n + 1 : 1 }; } // クリーチャーごとの、このターンの攻撃の回数（メタルカオス・ドラゴン）
         const oppUid = s.order.find((u) => u !== a.by);
         const breaks = !t && Array.isArray(a.breaks) ? a.breaks.slice(0, 10) : null;
         s.pending = { by: a.by, def: oppUid, k: c.k, target: a.target, stage: 'attackFx', blocker: null, broken: [], breaks };
@@ -2777,6 +2803,7 @@
         // チャージャー：唱えた呪文は墓地のかわりにマナゾーンへ
         const charger = a.as === 'cast' && a.to === 'grave' && has(s.infoOf(c.id), /^チャージャー/);
         const to = charger ? 'mana' : repl ? (repl.stay ? 'battle' : repl.to) : a.to; // stay：ミハイルでバトルゾーンにとどまる
+        if (f.zone === 'hand' && !f.parent && to === 'grave' && a.as !== 'cast' && rastleHold(s, a, f.p)) return true;
         if (f.zone === 'hand' && !f.parent && to === 'grave' && a.as !== 'cast') {
           // 手札を捨てた（相手のターン中に捨てられるとバトルゾーンに出るクリーチャー・生命と霊力の変換の置き換えもここで）
           f.list.splice(f.idx, 1);

@@ -2423,3 +2423,40 @@ test('DM14-16 #6：超魂ブレイズはクロスギアをクロスされたタ�
   br.gears = [{ k: 'g1', id: byName('エメラルド・クロー').id, tapped: false, under: [], gears: [] }];
   assert.strictEqual(B.rules.canAttackUntapped(s, bz, br), true);
 });
+
+test('DM14-16 #8：メタルカオス・ドラゴンははじめての攻撃の後だけアンタップ・ラストルは直接捨てさせる操作でも聞く', () => {
+  // メタルカオス（AC）：攻撃の後（バトルの後）にアンタップ。2回目の攻撃ではしない
+  const r = room(DECK.map((n) => (n === '汽車男' ? 'メタルカオス・ドラゴン' : n === 'アクア・ソルジャー' ? 'エメラルド・クロー' : n)));
+  let s = r.R();
+  const mc = r.get(s, r.P, 'メタルカオス・ドラゴン'), ec = r.get(s, r.P, 'エメラルド・クロー');
+  s = r.add(r.P, 'move', { k: mc.k, to: 'battle' }); s = r.add(r.P, 'move', { k: ec.k, to: 'battle' });
+  s = r.add(r.P, 'cross', { k: ec.k, onto: mc.k });
+  assert.strictEqual(B.find(s, mc.k).card.gears.length, 1, 'クロスした');
+  s = r.add(r.P, 'end'); s = r.add(r.O, 'end');
+  const atk = () => {
+    s = r.add(r.P, 'attack', { k: mc.k, target: 'player', breaks: [s.players[r.O].shield[0].k] });
+    for (let i = 0; i < 6 && s.pending; i++) {
+      const pd = s.pending;
+      if (pd.stage === 'block') s = r.add(r.O, 'noblock', {});
+      else if (pd.stage === 'attackFx') s = r.add(r.P, 'attackGo', {});
+      else if (pd.stage === 'resolve') s = r.add(r.P, 'resolve', { breaks: [s.players[r.O].shield[0].k] });
+      else if (pd.stage === 'trigger') s = r.add(r.O, 'trigger', { k: pd.broken[0], use: false });
+    }
+  };
+  const fc = () => B.find(s, mc.k).card;
+  atk();
+  assert.strictEqual(fc().tapped, false, 'はじめての攻撃の後にアンタップ');
+  atk();
+  assert.strictEqual(fc().tapped, true, '2回目はアンタップしない');
+  // ラストル：相手のターンに、相手が直接捨てさせる（randomDiscard）と、持ち主に聞く
+  const r2 = room(DECK.map((n) => (n === '汽車男' ? '円舞の使徒ラストル' : n)));
+  let s2 = r2.R();
+  const ra = r2.get(s2, r2.O, '円舞の使徒ラストル');
+  s2 = r2.add(r2.O, 'move', { k: ra.k, to: 'battle' });
+  const h0 = s2.players[r2.O].hand.length;
+  s2 = r2.add(r2.P, 'randomDiscard', { target: r2.O, n: 1 });
+  const x = s2.asks.find((y) => y.kind === 'rastle');
+  assert.ok(x, '持ち主に聞く'); assert.strictEqual(s2.players[r2.O].hand.length, h0, 'まだ捨てない');
+  s2 = r2.add(r2.O, 'answerAsk', { sid: x.id, yes: false });
+  assert.strictEqual(s2.players[r2.O].hand.length, h0 - 1, '「捨てる」なら捨てる');
+});

@@ -696,3 +696,14 @@ test('DM14-16 #7：メスタポは専用の処理の山札を見る効果も止�
   await A.get('revealPlan')(A.byName('紅神龍バルガゲイザー').text.find((t) => /表向き/.test(t))).run();
   assert.deepStrictEqual(moves, [['cj1', 'deck', { pos: 'top' }]]);
 });
+
+test('DM14-16 #8：光器ドミニカのアンタップがターンの終わりの一覧に入る', () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i, o = {}) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [], ...o });
+  st.players.u.battle = [mk('光器ドミニカ', 'dm', { tapped: true })];
+  st.active = 'v'; st.attackersThisTurn = { v: 1 };
+  const items = A.get('endItems')();
+  assert.ok(items.some((x) => /アンタップ/.test(x.desc) && x.cardId === A.byName('光器ドミニカ').id));
+  st.attackersThisTurn = {};
+  assert.ok(!A.get('endItems')().some((x) => x.cardId === A.byName('光器ドミニカ').id), '相手が攻撃していなければ出ない');
+});

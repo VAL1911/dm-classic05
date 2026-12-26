@@ -2207,6 +2207,8 @@
     if (a.t === 'draw') eventHints({ kind: 'draw', uid: a.by, n: a.n || 1, src: a.src });
     for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'drew') eventHints({ kind: 'draw', uid: ev.uid, n: ev.n }); // 各プレイヤーが引く効果（drawEach）で引いた分も
     if (a.t === 'move' && a.as === 'generate') eventHints({ kind: 'generate', uid: a.by });
+    // S・トリガーX でクロスギアを使った（ジェネレートした）時も（巡霊者シリアス）。効果でバトルゾーンに「出す」のはジェネレートではない
+    if (a.t === 'trigger' && a.use && a.k && (card(idOf(a.k)) || {}).type === 'クロスギア' && (DMBattle.find(bt.state, a.k) || {}).zone === 'battle') eventHints({ kind: 'generate', uid: a.by });
     for (const ev of (s.events && s.events[a.id]) || []) if (ev.t === 'discard') eventHints({ kind: 'discard', uid: ev.uid, n: ev.n });
     // マリブ・ダンサー：このクリーチャーがブロックする時
     if (a.t === 'block' && a.k && ownerOf(a.k) === bt.net.uid && card(idOf(a.k)).text.some((t) => /^このクリーチャーがブロックする時、カードを1枚引いてもよい/.test(t))) {
@@ -2371,7 +2373,8 @@
       const x = card(c.id);
       // サバイバーは、ほかのサバイバーの SV 能力（戦空の伝道士バルスβの「自分のターンの終わりに、これをアンタップする」など）も持つ
       for (const l of [...DMEffects.classifyCard(x).lines, ...(c === host ? svSharedLines(x, c.k, u) : [])]) {
-        if (l.kind !== 'ability' || l.timing !== 'turnEnd' || l.prefix === 'TT' || l.prefix === 'SS') continue;
+        // 「〜した時、そのターンの終わりに〜」（光器ドミニカ）は誘発の分類が「攻撃した時」などなので、文で拾う
+        if (l.kind !== 'ability' || (l.timing !== 'turnEnd' && !/^(?:(?:SV|WS|MM|AC|TR)\s*[−\-ー―－])?相手のクリーチャーが攻撃した時、そのターンの終わりに/.test(l.text)) || l.prefix === 'TT' || l.prefix === 'SS') continue;
         const pre = ['WS', 'MM', 'AC', 'TR'].includes(l.prefix) ? l.prefix : null;
         const text = l.text.replace(/^(?:SV|WS|MM|AC|TR)\s*[−\-ー―－]/, ''), k = c.k;
         const refresh = () => {
@@ -3025,6 +3028,13 @@
         done.add(x.id); send({ t: 'answerAsk', sid: x.id, yes }); return;
       }
       // メロッペ：頼んだ人の効果で、自分のシールドを自分で選ぶ
+      // 円舞の使徒ラストル：相手が直接捨てさせようとした（盤面が止めている）。かわりにラストルを破壊するか
+      if (x.kind === 'rastle') {
+        const ra = s.players[me].battle.find((b) => card(b.id).text.some((t) => /^相手のターン中、自分の手札を捨てる時、その手札のかわりにこのクリーチャーを破壊すれば1枚も捨てなくてよい/.test(t)));
+        const yes = !!ra && (await askChoice(`${who}：手札を捨てさせられます。かわりに「${card(ra.id).name}」を破壊して、1枚も捨てないようにしますか？`, [['no', '手札を捨てる'], ['yes', `「${card(ra.id).name}」を破壊する`, true]])) === 'yes';
+        if (yes) { mv(ra.k, 'grave', { as: 'destroy' }); await sleep(60); }
+        done.add(x.id); send({ t: 'answerAsk', sid: x.id, yes }); return;
+      }
       if (x.kind === 'pickOwnShield') {
         const sh = s.players[me].shield.map((y, i) => ({ k: y.k, id: y.id, uid: me, zone: 'shield', label: `自分のシールド ${i + 1}枚目` }));
         if (!sh.length) { done.add(x.id); send({ t: 'answerAsk', sid: x.id, none: true }); return; }
@@ -3183,7 +3193,7 @@
   /** バトルの処理（battle-state の battleKills）で自動処理される行。誘発の効果として処理しない（黒神龍ジャグラヴィーン） */
   // ブロックした時のアンタップ（風撃の求道者ラ・バイル・開眼者クーカイ・竜巻草）は battle-state の resolve、ボーン・スライムの「攻撃の後、破壊する」は afterAttack、
   // 大昆虫ギガマンティスの「かわりにマナゾーンに置く」は destroyReplace で処理する
-  const BATTLE_RULE = /^このクリーチャーがブロックした時、バトルの後でこのクリーチャーを破壊する|^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする|^このクリーチャーをブロックのためにタップしたときは、バトルのあとでアンタップする|^このクリーチャーが相手プレイヤーを攻撃する時、攻撃の後、破壊する|^このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する|^このクリーチャーがバトルゾーンにある間に、自分の他の自然のクリーチャーがバトルゾーンから墓地に置かれるとき、その自然のクリーチャーを自分のマナゾーンに置く|^このクリーチャーが攻撃された時、バトルの後、攻撃クリーチャーを持ち主の手札に戻す|^これをクロスしたクリーチャーと同じ種族のクリーチャーが攻撃する時、カードを1枚引いてもよい|^(?:AC\s*[−\-ー―－]\s*)?このクリーチャーがシールドをブレイクする時、相手はそのシールドを手札ではなく持ち主のマナゾーンに置く/; // バイバイ・アメーバ・緑神龍ダグラドルグラン（盤面がブレイクの時に処理）：盤面がバトルの後に攻撃クリーチャーだけを戻す
+  const BATTLE_RULE = /^このクリーチャーがブロックした時、バトルの後でこのクリーチャーを破壊する|^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする|^このクリーチャーをブロックのためにタップしたときは、バトルのあとでアンタップする|^このクリーチャーが相手プレイヤーを攻撃する時、攻撃の後、破壊する|^このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する|^このクリーチャーがバトルゾーンにある間に、自分の他の自然のクリーチャーがバトルゾーンから墓地に置かれるとき、その自然のクリーチャーを自分のマナゾーンに置く|^このクリーチャーが攻撃された時、バトルの後、攻撃クリーチャーを持ち主の手札に戻す|^これをクロスしたクリーチャーと同じ種族のクリーチャーが攻撃する時、カードを1枚引いてもよい|^相手のクリーチャーが攻撃した時、そのターンの終わりにこのクリーチャーをアンタップ|^(?:AC\s*[−\-ー―－]\s*)?このクリーチャーがこのターンはじめて攻撃する時、攻撃の後、このクリーチャーをアンタップする|^(?:AC\s*[−\-ー―－]\s*)?このクリーチャーがシールドをブレイクする時、相手はそのシールドを手札ではなく持ち主のマナゾーンに置く/; // バイバイ・アメーバ・緑神龍ダグラドルグラン（盤面がブレイクの時に処理）：盤面がバトルの後に攻撃クリーチャーだけを戻す
   // ---------- 行ごとの処理（決まった言い回しの呪文など） ----------
   /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面。「〜てもよい」の部分は処理の中で聞く（行全体の「使いますか？」は出さない） */
   const SPECIALS = [
