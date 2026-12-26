@@ -2472,3 +2472,32 @@ test('DM14-16 #9：パワード・スタリオン2枚で4倍（修正を足し�
   br.tmp = { turn: s.turn, power: 1000, atk: 0, kws: [], notes: [] };
   assert.strictEqual(B.rules.power(s, br), (base + 1000) * 4, '+1000 を足してから4倍');
 });
+
+test('見直し #1・#3：ブロッカーがいても「攻撃された時」を待つ・攻撃ごとに目印 aid が違う', () => {
+  const r = room(DECK.map((n) => (n === '汽車男' ? '予言者ポラリス' : n)));
+  let s = r.R();
+  const bz = r.get(s, r.P, '青銅の鎧');
+  s = r.add(r.P, 'move', { k: bz.k, to: 'battle' }); s = r.add(r.P, 'end');
+  const po = r.get(s, r.O, '予言者ポラリス'), ag = r.get(s, r.O, 'アクア・ガード'), tg = r.get(s, r.O, 'ボルシャック・ドラゴン');
+  for (const c of [po, ag, tg]) s = r.add(r.O, 'move', { k: c.k, to: 'battle' });
+  s = r.add(r.O, 'tap', { k: tg.k, v: true }); s = r.add(r.O, 'end');
+  const attack = () => {
+    s = r.add(r.P, 'attack', { k: bz.k, target: tg.k });
+    if (s.pending.stage === 'attackFx') s = r.add(r.P, 'attackGo', {});
+  };
+  attack();
+  assert.strictEqual(s.pending.stage, 'block', 'ブロッカーがいる');
+  assert.strictEqual(s.pending.defHold, true, 'ブロッカーがいても待つ');
+  const aid1 = s.pending.aid;
+  s = r.add(r.O, 'block', { k: null });
+  assert.strictEqual(s.pending.stage, 'resolve');
+  s = r.add(r.P, 'resolve', { destroy: [] });
+  assert.ok(s.pending, '「ブロックしない」でも、守る側の処理の前には確定できない');
+  s = r.add(r.O, 'defDone', {});
+  s = r.add(r.P, 'resolve', { destroy: [] });
+  assert.strictEqual(s.pending, null);
+  // 同じクリーチャーで2回目の攻撃（間でアンタップ）：目印が違う
+  s = r.add(r.P, 'tap', { k: bz.k, v: false });
+  attack();
+  assert.ok(s.pending.defHold); assert.notStrictEqual(s.pending.aid, aid1, '攻撃の操作ごとに目印が違う');
+});

@@ -1735,7 +1735,7 @@
   function maybeDefDone() {
     const s = bt.state, pd = s && s.pending;
     if (!pd || !pd.defHold || pd.def !== bt.net.uid || bt.effBusy || (bt.effQueue || []).length || $('#modal').classList.contains('on')) return;
-    const key = `${s.turn}:${pd.k}:def`;
+    const key = pd.aid ? `def:${pd.aid}` : `${s.game || ''}:${s.turn}:${pd.k}:def`; // 攻撃の操作ごと（同じクリーチャーの2回目の攻撃・再戦でも通知する）
     if (bt.defDoneSent === key) return;
     bt.defDoneSent = key; send({ t: 'defDone' });
   }

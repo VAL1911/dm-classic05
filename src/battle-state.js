@@ -1524,6 +1524,8 @@
     if (pd.target !== 'player' && (!t || t.zone !== 'battle')) { pd.stage = 'resolve'; return; }
     const ub = rules.unblockable(s, atk.card, t ? t.card : 'player');
     let canBlock = dp.battle.filter((b) => canBlock_(s, atk.card, b, t ? t.card : 'player'));
+    // 守る側の「攻撃された時」の処理が終わるまでバトルを確定しない（defDone で外す）。ブロックできるクリーチャーがいても（ブロックした・しない・指定ブロックにかかわらず）待つ
+    if (t && defAttackedFx(s, pd, t.card)) pd.defHold = true;
     // 大勇者「猛虎の怒り」・マインド・キャプチャー：選んだブロッカーは可能であればブロックし、他のクリーチャーにはブロックされない
     if (pd.lure) {
       const lb = canBlock.find((b) => b.k === pd.lure);
@@ -1531,8 +1533,6 @@
       canBlock = [];
     }
     pd.stage = canBlock.length ? 'block' : 'resolve';
-    // ブロックできるクリーチャーがいない時も、守る側の「攻撃された時」の処理が終わるまでバトルを確定しない（defDone で外す）
-    if (!canBlock.length && t && defAttackedFx(s, pd, t.card)) pd.defHold = true;
     if (!canBlock.length) akashicCheck(s, pd, aid);
     if (!canBlock.length) {
       s.log.push({ by: pd.by, text: ub === true ? '（このクリーチャーはブロックされない）' : `（${dp.name} はブロックできるクリーチャーがいません）` });
@@ -2646,7 +2646,7 @@
         { const ac = (s.atkCount ||= {}), o = ac[c.k]; ac[c.k] = { t: s.turn, n: o && o.t === s.turn ? o.n + 1 : 1 }; } // クリーチャーごとの、このターンの攻撃の回数（メタルカオス・ドラゴン）
         const oppUid = s.order.find((u) => u !== a.by);
         const breaks = !t && Array.isArray(a.breaks) ? a.breaks.slice(0, 10) : null;
-        s.pending = { by: a.by, def: oppUid, k: c.k, target: a.target, stage: 'attackFx', blocker: null, broken: [], breaks };
+        s.pending = { by: a.by, def: oppUid, k: c.k, target: a.target, stage: 'attackFx', blocker: null, broken: [], breaks, aid: a.id }; // aid：攻撃の操作ごとの目印（defDone の通知に使う）
         log(t ? `${p.name} の${cn}が ${owner(t.p)} の「${name(t.card.id)}」を攻撃`
           : `${p.name} の${cn}が ${opp.name} を攻撃` + (breaks && breaks.length ? `（シールド${breaks.length}枚を狙う）` : !opp.shield.length ? '（シールドなし）' : ''), { attack: true });
         // 攻撃する時の効果がある：攻撃側が処理し終える（attackGo）まで、ブロックの前で待つ
