@@ -1340,7 +1340,10 @@
     if (a.rastleOK || a.by === target || s.active === target || !s.players[target]) return false;
     if (!s.players[target].battle.some((b) => has(s.infoOf(b.id), /^相手のターン中、自分の手札を捨てる時、その手札のかわりにこのクリーチャーを破壊すれば1枚も捨てなくてよい/))) return false;
     const act = {}; for (const [k, v] of Object.entries(a)) if (!['id', 'by', 'at'].includes(k) && v !== undefined) act[k] = v;
-    (s.asks ||= []).push({ id: `${a.id}:rastle`, by: a.by, to: target, kind: 'rastle', n: 1, f: {}, act, text: '手札を捨てるかわりに円舞の使徒ラストルを破壊するか', done: false });
+    // 1枚ずつ捨てさせる操作が続く時（discard を複数回）は、まだ答えていない同じ確認にまとめる（確認は1回。破壊すれば全部捨てない）
+    const open = (s.asks || []).find((y) => y.kind === 'rastle' && !y.done && y.by === a.by && y.to === target);
+    if (open) { (open.acts ||= open.act ? [open.act] : []).push(act); return true; }
+    (s.asks ||= []).push({ id: `${a.id}:rastle`, by: a.by, to: target, kind: 'rastle', n: 1, f: {}, acts: [act], text: '手札を捨てるかわりに円舞の使徒ラストルを破壊するか', done: false });
     s.log.push({ by: a.by, text: `${s.players[target].name} が「円舞の使徒ラストル」で手札を捨てないか選んでいます` });
     return true;
   }
@@ -1941,7 +1944,8 @@
         if (x.kind === 'rastle') {
           x.done = true;
           if (a.yes) { log(`${p.name}：「円舞の使徒ラストル」を破壊したので、手札を捨てない`); return true; }
-          return applyAction(s, { ...x.act, id: a.id, by: x.by, rastleOK: true }) || true;
+          (x.acts || (x.act ? [x.act] : [])).forEach((act, i) => applyAction(s, { ...act, id: i ? `${a.id}:${i}` : a.id, by: x.by, rastleOK: true }));
+          return true;
         }
         if (x.kind === 'deckTopOrder') {
           x.done = true;
@@ -2470,6 +2474,7 @@
         const mp = a.maxPower | 0;
         // パワーは印刷の数（「6000+」のような + つきも数で比べる）
         const got = tp.hand.filter((c) => { const i = s.infoOf(c.id); return i && i.type.includes('クリーチャー') && (parseInt(i.power, 10) || 0) <= mp; });
+        if (got.length && rastleHold(s, a, a.target)) return true; // 捨てるカードがなければ聞かない
         tp.hand = tp.hand.filter((c) => !got.includes(c));
         for (const c of got) handToGrave(s, a.target, c, a.id);
         if (got.length) recordEvent(s, a.id, { t: 'discard', uid: a.target, n: got.length });
@@ -2587,6 +2592,7 @@
       }
       case 'discard': {
         if (f.zone !== 'hand' && f.zone !== 'deck') return false;
+        if (f.zone === 'hand' && rastleHold(s, a, f.p)) return true; // 相手の手札を見て捨てさせる（解体人形ジェニーなど）・手動の「捨てさせる」
         f.list.splice(f.idx, 1);
         if (f.zone === 'hand') { handToGrave(s, f.p, c, a.id); recordEvent(s, a.id, { t: 'discard', uid: f.p, n: 1 }); }
         else if (anyGraveToMana(s, f.p, c.k)) { const x = fresh(c); x.tapped = true; s.players[f.p].mana.push(x); } else s.players[f.p].grave.push(fresh(c));

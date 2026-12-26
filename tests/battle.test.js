@@ -2501,3 +2501,40 @@ test('見直し #1・#3：ブロッカーがいても「攻撃された時」を
   attack();
   assert.ok(s.pending.defHold); assert.notStrictEqual(s.pending.aid, aid1, '攻撃の操作ごとに目印が違う');
 });
+
+test('見直し #2：ラストルは discard（1枚ずつ続けても確認は1回）と discardWhere でも聞く', () => {
+  const mk = () => {
+    const r = room(DECK.map((n) => (n === '汽車男' ? '円舞の使徒ラストル' : n)));
+    let s = r.R();
+    const ra = r.get(s, r.O, '円舞の使徒ラストル');
+    s = r.add(r.O, 'move', { k: ra.k, to: 'battle' });
+    return { r, s, ra };
+  };
+  // discard を2回：確認は1回。破壊したら2枚とも捨てない
+  let { r, s, ra } = mk();
+  const h = s.players[r.O].hand.map((x) => x.k), h0 = h.length;
+  s = r.add(r.P, 'discard', { k: h[0] }); s = r.add(r.P, 'discard', { k: h[1] });
+  let xs = s.asks.filter((y) => y.kind === 'rastle');
+  assert.strictEqual(xs.length, 1, '確認は1回'); assert.strictEqual(s.players[r.O].hand.length, h0);
+  s = r.add(r.O, 'move', { k: ra.k, to: 'grave', as: 'destroy' });
+  s = r.add(r.O, 'answerAsk', { sid: xs[0].id, yes: true });
+  assert.strictEqual(s.players[r.O].hand.length, h0, '破壊したので1枚も捨てない');
+  // 「捨てる」なら2枚とも捨てる
+  ({ r, s } = mk());
+  const g = s.players[r.O].hand.map((x) => x.k);
+  s = r.add(r.P, 'discard', { k: g[0] }); s = r.add(r.P, 'discard', { k: g[1] });
+  xs = s.asks.filter((y) => y.kind === 'rastle');
+  s = r.add(r.O, 'answerAsk', { sid: xs[0].id, yes: false });
+  assert.ok(!s.players[r.O].hand.some((x) => x.k === g[0] || x.k === g[1]), '2枚とも捨てる');
+  // 自分で捨てる・山札から墓地へは今まで通り
+  ({ r, s } = mk());
+  const own = s.players[r.O].hand[0].k;
+  s = r.add(r.O, 'discard', { k: own });
+  assert.ok(!s.asks.some((y) => y.kind === 'rastle')); assert.ok(s.players[r.O].grave.some((x) => x.k === own));
+  // discardWhere：条件に合うカードがなければ聞かない
+  ({ r, s } = mk());
+  s = r.add(r.P, 'discardWhere', { target: r.O, maxPower: 0 });
+  assert.ok(!s.asks.some((y) => y.kind === 'rastle'), '捨てるカードがない');
+  s = r.add(r.P, 'discardWhere', { target: r.O, maxPower: 99999 });
+  assert.strictEqual(s.asks.filter((y) => y.kind === 'rastle').length, s.players[r.O].hand.some((c) => byId[c.id].type.includes('クリーチャー')) ? 1 : 0);
+});
