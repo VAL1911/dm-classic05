@@ -2415,3 +2415,11 @@ test('DM14-16 #5：奮闘の銅鑼の「水または闇」・ダグラドルグ�
   assert.deepStrictEqual(s.players.v.mana.map((x) => x.k).sort(), [...sh].sort());
   assert.strictEqual(s.players.v.hand.length, hand0);
 });
+
+test('DM14-16 #6：超魂ブレイズはクロスギアをクロスされたタップされていないクリーチャーだけ攻撃できる', () => {
+  const { s, get } = board(['超魂ブレイズ'], ['青銅の鎧', 'アクア・ガード']);
+  const bz = get('u', '超魂ブレイズ'), br = get('v', '青銅の鎧');
+  assert.strictEqual(B.rules.canAttackUntapped(s, bz, br), false);
+  br.gears = [{ k: 'g1', id: byName('エメラルド・クロー').id, tapped: false, under: [], gears: [] }];
+  assert.strictEqual(B.rules.canAttackUntapped(s, bz, br), true);
+});

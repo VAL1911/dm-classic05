@@ -645,3 +645,26 @@ test('DM14-16 #5：ドルンカ（火または自然）・アドミラル・ク�
   await A.get('specialPlan')(A.byName('電脳奇面アンギラー').text.find((t) => /墓地/.test(t)), { k: 'can' }).run();
   assert.deepStrictEqual(cands, ['cgr2']);
 });
+
+test('DM14-16 #6：ドリル・ボウガン（墓地に置いた後のパワー）・ワープ・ライフル・ウラヌス', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i, o = {}) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [], ...o });
+  const moves = [];
+  A.set('sleep', async () => {}); A.set('send', () => {});
+  // ドリル・ボウガン：エメラルド・クロー（+?）を外した後のパワーで判定
+  st.players.v.battle = [mk('青銅の鎧', 'b1', { gears: [mk('エメラルド・クロー', 'g1')] })];
+  A.set('mv', (k, to) => { moves.push([k, to]); if (k === 'cg1') st.players.v.battle[0].gears = []; });
+  A.set('askPick', async (t, cs) => [cs[0].k]);
+  await A.get('specialPlan')(A.byName('ドリル・ボウガン').text[0], { k: 'cdb' }).run();
+  assert.deepStrictEqual(moves, [['cg1', 'grave'], ['cb1', 'grave']], '外した後は1000なので破壊');
+  // ワープ・ライフル：クロスしていたクリーチャーも手札へ
+  moves.length = 0;
+  st.players.v.battle = [mk('青銅の鎧', 'b2', { gears: [mk('エメラルド・クロー', 'g2')] })];
+  A.set('mv', (k, to) => moves.push([k, to]));
+  await A.get('specialPlan')(A.byName('ワープ・ライフル').text[0], { k: 'cwr' }).run();
+  assert.deepStrictEqual(moves, [['cg2', 'hand'], ['cb2', 'hand']]);
+  // 聖騎士ウラヌス：相手のウラヌスのクロスギアは候補に出ない
+  st.players.v.battle = [mk('聖騎士ウラヌス', 'ur', { gears: [mk('エメラルド・クロー', 'g3')] }), mk('青銅の鎧', 'b3', { gears: [mk('エメラルド・クロー', 'g4')] })];
+  const cs = A.get('candidates')(globalThis.DMParse.parseTarget(A.byName('ワープ・ライフル').text[0]), ['battle'], 'cwr');
+  assert.deepStrictEqual(cs.map((c) => c.k), ['cg4']);
+});

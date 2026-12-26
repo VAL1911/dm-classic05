@@ -450,6 +450,7 @@
         const cond = body.match(/^(.+?)、このクリーチャーの/);
         if (cond && TEMPORARY.test(cond[1])) continue;
         if (cond && condOK(s, cond[1], uid, attacker) === false) continue;
+        if (/クロスギアをクロスされたタップされていない/.test(body) && !(target.gears || []).length) continue; // 超魂ブレイズ：クロスギアをクロスされたものだけ
         return true;
       }
       if ((m = body.match(/(?:タップされていない|タップされてない)((?:光|水|闇|火|自然)(?:と(?:光|水|闇|火|自然))*)のクリーチャーを攻撃できる/))) {

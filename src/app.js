@@ -2122,6 +2122,8 @@
       const af = DMBattle.find(s, a.k);
       for (const g of (af && af.card.gears) || []) addHint(g.id, 'attack', a.by, g.k);
       if (a.by === bt.net.uid) for (const fx of R.playerFxOf(s, a.by, 'attackDraw')) queueSpecial(fx.src || idOf(a.k), null, INSPECT_TEXT, {}); // インスペクト・シード
+      // コマンド・デバイス：自分のコマンド・デバイスをクロスしたクリーチャーと同じ種族のクリーチャーが攻撃する時（どちらのプレイヤーの攻撃でも）
+      if (af) { const ar = R.races(s, af.card); for (const h of s.players[bt.net.uid].battle) for (const g of h.gears || []) if (card(g.id).text.some((t) => CMD_DEVICE_LINE.test(t)) && R.races(s, h).some((r) => ar.includes(r))) queueSpecial(g.id, g.k, CMD_DEVICE_TEXT, {}); }
       // 攻撃する時の効果を待っている：案内（手動の行）が出たら「ブロックへ進む」を押してもらう。自動処理だけなら終わりしだい進む
       if (a.hold && a.by === bt.net.uid) bt.attackFx = { k: a.k, manual: (bt.hints || []).map((x) => x.id).join() !== hintsBefore };
       // 攻撃されたクリーチャーの「攻撃された時」
@@ -2283,6 +2285,8 @@
   /** 「可能であればブロックさせる」相手のブロッカーを選ぶ能力（大勇者「猛虎の怒り」） */
   const LURE_LINE = /^このクリーチャーが攻撃するとき、相手の「ブロッカー」を持つクリーチャーを1体選んでもよい/;
   const MIRACLE_TEXT = 'ミラクル・サーチャーの効果：自分のクリーチャーがシールドをブレイクしたので、カードを2枚引いてもよい';
+  const CMD_DEVICE_LINE = /^これをクロスしたクリーチャーと同じ種族のクリーチャーが攻撃する時、カードを1枚引いてもよい/;
+  const CMD_DEVICE_TEXT = 'コマンド・デバイスの効果：クロスしたクリーチャーと同じ種族のクリーチャーが攻撃するので、カードを1枚引いてもよい';
   const INSPECT_TEXT = 'インスペクト・シードの効果：自分のクリーチャーが攻撃するので、カードを1枚引いてもよい';
   const MC_TEXT = 'マインド・キャプチャーの効果：相手のアンタップされている「ブロッカー」を持つクリーチャーを1体選んでもよい（そのクリーチャーだけがブロックできる）';
   /** マインド・キャプチャーの効果がこのターン自分にかかっているか */
@@ -2796,7 +2800,8 @@
       if (tg.owner === 'opp' && u === me) continue;
       if (tg.owner === 'self' && u !== me) continue;
       // クロスギアが対象：バトルゾーンのクロスギア（クロスされているものも）
-      const list = (z) => (z === 'battle' && tg.gear ? s.players[u].battle.flatMap((b) => (card(b.id).type === 'クロスギア' ? [b] : b.gears)) : s.players[u][z]);
+      // 聖騎士ウラヌス：相手のウラヌスにクロスしてあるクロスギアは選べない（「すべて」は選ぶ効果ではない）
+      const list = (z) => (z === 'battle' && tg.gear ? s.players[u].battle.flatMap((b) => (card(b.id).type === 'クロスギア' ? [b] : (u !== me && !tg.all && card(b.id).text.some((t) => URANUS.test(t))) ? [] : b.gears)) : s.players[u][z]);
       for (const z of zones) for (const c of list(z)) {
         const x = card(c.id);
         if (z === 'battle' && !tg.gear && x.type === 'クロスギア') continue;
@@ -3177,7 +3182,7 @@
   /** バトルの処理（battle-state の battleKills）で自動処理される行。誘発の効果として処理しない（黒神龍ジャグラヴィーン） */
   // ブロックした時のアンタップ（風撃の求道者ラ・バイル・開眼者クーカイ・竜巻草）は battle-state の resolve、ボーン・スライムの「攻撃の後、破壊する」は afterAttack、
   // 大昆虫ギガマンティスの「かわりにマナゾーンに置く」は destroyReplace で処理する
-  const BATTLE_RULE = /^このクリーチャーがブロックした時、バトルの後でこのクリーチャーを破壊する|^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする|^このクリーチャーをブロックのためにタップしたときは、バトルのあとでアンタップする|^このクリーチャーが相手プレイヤーを攻撃する時、攻撃の後、破壊する|^このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する|^このクリーチャーがバトルゾーンにある間に、自分の他の自然のクリーチャーがバトルゾーンから墓地に置かれるとき、その自然のクリーチャーを自分のマナゾーンに置く|^このクリーチャーが攻撃された時、バトルの後、攻撃クリーチャーを持ち主の手札に戻す|^(?:AC\s*[−\-ー―－]\s*)?このクリーチャーがシールドをブレイクする時、相手はそのシールドを手札ではなく持ち主のマナゾーンに置く/; // バイバイ・アメーバ・緑神龍ダグラドルグラン（盤面がブレイクの時に処理）：盤面がバトルの後に攻撃クリーチャーだけを戻す
+  const BATTLE_RULE = /^このクリーチャーがブロックした時、バトルの後でこのクリーチャーを破壊する|^このクリーチャーがブロックした(?:時|とき)、バトルの後(?:で|、)(?:このクリーチャーを)?アンタップする|^このクリーチャーをブロックのためにタップしたときは、バトルのあとでアンタップする|^このクリーチャーが相手プレイヤーを攻撃する時、攻撃の後、破壊する|^このクリーチャーが攻撃する時、攻撃の後、このクリーチャーを破壊する|^このクリーチャーがバトルゾーンにある間に、自分の他の自然のクリーチャーがバトルゾーンから墓地に置かれるとき、その自然のクリーチャーを自分のマナゾーンに置く|^このクリーチャーが攻撃された時、バトルの後、攻撃クリーチャーを持ち主の手札に戻す|^これをクロスしたクリーチャーと同じ種族のクリーチャーが攻撃する時、カードを1枚引いてもよい|^(?:AC\s*[−\-ー―－]\s*)?このクリーチャーがシールドをブレイクする時、相手はそのシールドを手札ではなく持ち主のマナゾーンに置く/; // バイバイ・アメーバ・緑神龍ダグラドルグラン（盤面がブレイクの時に処理）：盤面がバトルの後に攻撃クリーチャーだけを戻す
   // ---------- 行ごとの処理（決まった言い回しの呪文など） ----------
   /** [言い回し, 説明, 処理(src)]。処理は send するだけ。対象を選ぶものは選択画面。「〜てもよい」の部分は処理の中で聞く（行全体の「使いますか？」は出さない） */
   const SPECIALS = [
@@ -3197,6 +3202,17 @@
       await toBottomInOrder(shown.filter((c) => !isEvo(c)).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'reveal' })));
     }],
     // ---- DM-14〜16・EX の見直しで直した行 ----
+    // ワープ・ライフル：クロスギアを1枚手札へ。クロスしていたクリーチャーも手札へ
+    [/^バトルゾーンにあるクロスギアを1枚選び、持ち主の手札に戻す。そのクロスギアをクロスしていたクリーチャーも持ち主の手札に戻す/, 'クロスギアを1枚と、クロスしていたクリーチャーを持ち主の手札へ', async (src, ctx, text) => {
+      const cs = candidates(DMParse.parseTarget(text), ['battle'], src.k);
+      if (!cs.length) { toast('選べるクロスギアがありません'); return; }
+      const ks = cs.length === 1 ? [cs[0].k] : await askPick('持ち主の手札に戻すクロスギアを選んでください', cs, 1, 1); if (!ks || !ks.length) return false;
+      const f = DMBattle.find(bt.state, ks[0]), host = f && f.parent && f.parent.k;
+      mv(ks[0], 'hand'); await sleep(120);
+      if (host && (DMBattle.find(bt.state, host) || {}).zone === 'battle') mv(host, 'hand'); }],
+    // コマンド・デバイス：クロスしたクリーチャーと同じ種族のクリーチャー（どちらのプレイヤーのものも）が攻撃する時、クロスギアの持ち主が1枚引いてもよい
+    [new RegExp('^' + CMD_DEVICE_TEXT + '$'), '同じ種族のクリーチャーが攻撃するので、1枚引いてもよい（コマンド・デバイス）', async () => {
+      if (await askConfirm('コマンド・デバイス：クロスしたクリーチャーと同じ種族のクリーチャーが攻撃します。カードを1枚引きますか？', '1枚引く', '引かない')) send({ t: 'draw', n: 1 }); }],
     // アドミラル・クイーン：プレイヤーを一人選ぶ。選ばれた人が自分のマナから2枚選んで手札へ
     [/^(?:TT\s*[−\-ー―－]\s*)?プレイヤーを一人選ぶ。そのプレイヤーは、自分自身のマナゾーンから好きなカードを2枚選び、手札に戻す/, 'プレイヤーを一人選び、その人が自分のマナから2枚を手札に戻す', async (src) => {
       const me = bt.net.uid, opp = oppOf();
@@ -3753,8 +3769,10 @@
       if (!cs.length) { toast('相手のクロスギアがありません'); return; }
       const ks = cs.length === 1 ? [cs[0].k] : await askPick('墓地に置く相手のクロスギアを選んでください', cs, 1, 1); if (!ks) return false;
       const f = DMBattle.find(bt.state, ks[0]), host = f.parent && f.parent.k ? DMBattle.find(bt.state, f.parent.k) : null;
-      const kill = host && R.power(bt.state, host.card) <= 2000; mv(ks[0], 'grave');
-      if (kill) { await sleep(80); mv(host.card.k, 'grave', { as: 'destroy' }); } }],
+      mv(ks[0], 'grave'); await sleep(150);
+      // クロスギアを墓地に置いた「後の」パワーで判定する（dmwiki《ドリル・ボウガン》）
+      const h2 = host && DMBattle.find(bt.state, host.card.k);
+      if (h2 && h2.zone === 'battle' && R.power(bt.state, h2.card) <= 2000) { mv(h2.card.k, 'grave', { as: 'destroy' }); } }],
     [/^自分の山札の上から1枚目を自分の墓地に置く。そのカードがクリーチャーであれば、パワーがそのクリーチャーより小さい相手のクリーチャーを1体破壊する。そのカードがクロスギアであれば、それをバトルゾーンに出してもよい/, '山札の上から1枚を墓地へ。クリーチャーならそれより小さいパワーの相手を1体破壊、クロスギアなら出してもよい', async () => {
       const me = bt.net.uid, top = bt.state.players[me].deck[0];
       if (!top) { toast('山札がありません'); return; }
