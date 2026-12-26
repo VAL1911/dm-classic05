@@ -4312,12 +4312,20 @@
     const sp = specialOf(text);
     if (!sp) return null;
     // 巡霊者メスタポ（誰も山札を見ることはできない）：山札を見る専用の処理も止める（山札を見る部分は何もしない。シャッフルはする）
-    const lock = DECK_LOOK.test(text) && R.playLock(bt.state, { type: '', civ: [], text: [] }, bt.net.uid, 'look');
-    if (lock) return { desc: `${lock}（山札を見る効果は何もしない）`, auto: true, run: async () => { toast(lock); if (/山札をシャッフルする/.test(text)) send({ t: 'shuffle' }); return true; } };
+    const lock = DECK_LOOK.test(text) && lookLock();
+    if (lock) return { desc: `${lock}（山札を見る効果は何もしない。シャッフルはする）`, auto: true, run: async () => { toast(lock); await lockedShuffle(text, src); return true; } };
     return { desc: typeof sp[1] === 'function' ? sp[1](ctx || {}, text) : sp[1], auto: true, run: async () => (await sp[2](src, ctx || {}, text)) !== false };
   }
-  /** 自分の山札を見る文（巡霊者メスタポで止める）。表向きにする・シールドを見るは含まない */
-  const DECK_LOOK = /山札を見る|山札の上から[0-9]+枚(?:まで)?(?:を)?見|山札の上から[0-9]+枚目を見/;
+  /** 山札を見る文（巡霊者メスタポで止める）。山札を表向きにするのも「見る」に入る。シールドを見るは含まない */
+  const DECK_LOOK = /山札を見る|山札の上から[0-9]+枚(?:まで)?(?:を)?見|山札の上から[0-9]+枚目を見|山札の上から[0-9]+枚(?:目)?を(?:すべてのプレイヤーに見せ|表向き)/;
+  /** 巡霊者メスタポ：山札を見られないなら、その理由 */
+  const lookLock = () => R.playLock(bt.state, { type: '', civ: [], text: [] }, bt.net.uid, 'look');
+  /** メスタポで山札を見る部分が止まった時も、「シャッフルする」は行う（シャッフルは見る効果ではない）。だれがシャッフルするかは文のとおり */
+  async function lockedShuffle(text, src) {
+    if (/相手は自分自身の山札をシャッフル/.test(text)) { send({ t: 'ask', to: oppOf(), kind: 'shuffle', n: 1, f: {}, text: '山札をシャッフルする', ...(src ? srcOf(src) : {}) }); return; } // ヘル・スラッシュ
+    if (/そのカードの持ち主は山札をシャッフル/.test(text)) return; // 選んだカードがないので、シャッフルする人もいない
+    if (/山札をシャッフルする/.test(text)) send({ t: 'shuffle' });
+  }
   const oppOf = () => bt.state.order.find((u) => u !== bt.net.uid);
   /** シールドをすべて見る（自分だけに見える。元の場所に戻す） */
   async function showShields(uid) {
@@ -4468,6 +4476,7 @@
       auto: true,
       run: async () => {
         const me = bt.net.uid, before = bt.state.players[me].reveal.length;
+        { const lock = lookLock(); if (lock) { toast(`${lock}（山札を表向きにする効果は何もしない）`); return true; } } // 巡霊者メスタポ：表向きにするのも「見る」
         if (!bt.state.players[me].deck.length) { toast('山札がありません'); return true; }
         send({ t: 'revealTop', n: rv.n });
         await waitFor(() => bt.state.players[me].reveal.length > before);
@@ -4475,10 +4484,10 @@
         const res = [];
         for (const c of got) {
           const yes = kindMatch(rv.spec, card(c.id)), to = yes ? rv.yes : rv.no;
-          // バトルゾーンに出すのは、進化クリーチャーなら進化元を選んで重ねる。進化元がなければ出せず、山札の上に戻す（紅神龍バルガゲイザー）
+          // バトルゾーンに出すのは、進化クリーチャーなら進化元を選んで重ねる。進化元がなければ出せず、「そうでなければ」の行き先（墓地）へ（紅神龍バルガゲイザー）
           if (to === 'battle') {
             if (await putBattle(c.k)) res.push(`「${card(c.id).name}」→バトルゾーン`);
-            else { mv(c.k, 'deck', { pos: 'top' }); res.push(`「${card(c.id).name}」→出せないので山札の上`); }
+            else { mv(c.k, rv.no); res.push(`「${card(c.id).name}」→出せないので${ZN[rv.no]}`); } // 「そうでなければ、墓地に置く」
             await new Promise((r) => setTimeout(r, 60)); continue;
           }
           mv(c.k, to); res.push(`「${card(c.id).name}」→${ZN[to]}`);
@@ -4666,8 +4675,10 @@
           const topOnly = /好きな順(?:番|序)で(?:元に|山札に)戻す/.test(text);
           return { desc: `山札の上から${N}枚を見る${topOnly ? '（好きな順番で元に戻す）' : ''}`, run: async () => { send({ t: 'look', n: N }); bt.modal = { kind: 'deckTop', topOnly, ks: s.players[me].deck.slice(0, N).map((c) => c.k) }; render(); return true; } };
         }
-      case 'revealTop': return { desc: `山札の上から${N}枚を表向きにする`, run: async () => { send({ t: 'revealTop', n: N }); return true; } };
+      case 'revealTop': if (lookLock()) return { desc: lookLock(), run: async () => { toast(`${lookLock()}（山札を表向きにする効果は何もしない）`); return true; } }; // 巡霊者メスタポ
+        return { desc: `山札の上から${N}枚を表向きにする`, run: async () => { send({ t: 'revealTop', n: N }); return true; } };
       case 'oppDeck': {
+        if (lookLock()) return { desc: lookLock(), run: async () => { toast(`${lookLock()}（山札を見る効果は何もしない）`); return true; } }; // 巡霊者メスタポ
         // 「相手の山札の上から1枚目を見る。その後、それを元に戻す」（タイム・スカウト）：上からN枚だけを見る（並べ替え・シャッフルはしない）
         const tm = text.match(/相手の山札の上から([0-9]+)枚(?:目)?を見/);
         if (tm) { const n = +tm[1]; return { desc: `相手の山札の上から${n}枚を見る`, run: async () => { send({ t: 'look', target: opp, n }); bt.modal = { kind: 'oppDeck', uid: opp, n }; render(); return true; } }; }

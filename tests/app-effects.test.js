@@ -688,13 +688,23 @@ test('DM14-16 #7：メスタポは専用の処理の山札を見る効果も止�
   await A.get('specialPlan')(A.byName('戦技の化身').text.find((t) => /山札を見る/.test(t)), { k: 'csg' }).run();
   assert.deepStrictEqual(cands, ['cd1', 'cd3']); assert.deepStrictEqual(moves, [['cd3', 'hand', undefined]]); assert.strictEqual(sent.at(-1).t, 'shuffle');
   assert.ok(A.get('PARTIAL_MAY').test(A.byName('戦技の化身').text.find((t) => /山札を見る/.test(t))));
-  // バルガゲイザー：めくれた進化ドラゴンは、進化元がなければ山札の上に戻す
+  // バルガゲイザー：めくれた進化ドラゴンは、進化元がなければ「そうでなければ」の墓地へ
   moves.length = 0; st.players.u.reveal = []; st.players.u.battle = [];
   st.players.u.deck = [mk('超竜ジャバハ', 'j1')];
   A.set('send', (a) => { sent.push(a); if (a.t === 'revealTop') st.players.u.reveal.push(st.players.u.deck.shift()); });
   A.set('waitFor', async (f) => f());
-  await A.get('revealPlan')(A.byName('紅神龍バルガゲイザー').text.find((t) => /表向き/.test(t))).run();
-  assert.deepStrictEqual(moves, [['cj1', 'deck', { pos: 'top' }]]);
+  const bg = A.byName('紅神龍バルガゲイザー').text.find((t) => /表向き/.test(t));
+  await A.get('revealPlan')(bg).run();
+  assert.deepStrictEqual(moves, [['cj1', 'grave', undefined]]);
+  // メスタポ：表向きにする効果も止める
+  moves.length = 0; st.players.v.battle = [mk('巡霊者メスタポ', 'ms2')]; st.players.u.deck = [mk('ボルシャック・ドラゴン', 'j2')]; const n0 = sent.length;
+  await A.get('revealPlan')(bg).run();
+  assert.ok(!sent.slice(n0).some((a) => a.t === 'revealTop'), '表向きにしない'); assert.deepStrictEqual(moves, []);
+  // ヘル・スラッシュ：見る部分は止まり、相手のシャッフルは行う（相手に頼む）
+  const hs = A.get('specialPlan')(A.byName('ヘル・スラッシュ').text[0], { k: 'chs' });
+  await hs.run();
+  assert.deepStrictEqual([sent.at(-1).t, sent.at(-1).kind, sent.at(-1).to], ['ask', 'shuffle', 'v']);
+  st.players.v.battle = [];
 });
 
 test('DM14-16 #8：光器ドミニカのアンタップがターンの終わりの一覧に入る', () => {
