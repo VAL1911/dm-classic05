@@ -668,3 +668,31 @@ test('DM14-16 #6：ドリル・ボウガン（墓地に置いた後のパワー�
   const cs = A.get('candidates')(globalThis.DMParse.parseTarget(A.byName('ワープ・ライフル').text[0]), ['battle'], 'cwr');
   assert.deepStrictEqual(cs.map((c) => c.k), ['cg4']);
 });
+
+test('DM14-16 #7：メスタポは専用の処理の山札を見る効果も止める・バルガゲイザーの進化ドラゴン・戦技の化身', async () => {
+  const A = load();
+  const st = A.bt.state, mk = (n, i) => ({ k: 'c' + i, id: A.byName(n).id, tapped: false, gears: [], under: [] });
+  const sent = [], moves = [];
+  A.set('send', (a) => sent.push(a)); A.set('mv', (k, to, x) => moves.push([k, to, x])); A.set('sleep', async () => {}); A.set('toast', () => {});
+  // メスタポ：サブマリン・プロジェクト（上から4枚を見る）は何もしない
+  st.players.v.battle = [mk('巡霊者メスタポ', 'ms')]; st.players.u.deck = [mk('青銅の鎧', 'd1'), mk('青銅の鎧', 'd2'), mk('青銅の鎧', 'd3'), mk('青銅の鎧', 'd4')];
+  A.set('askPick', async () => { throw new Error('見られない'); });
+  const plan = A.get('specialPlan')(A.byName('サブマリン・プロジェクト').text.find((t) => /上から4枚/.test(t)), { k: 'csp' });
+  assert.match(plan.desc, /山札を見る効果は何もしない/);
+  await plan.run();
+  assert.deepStrictEqual(moves, []);
+  st.players.v.battle = [];
+  // 戦技の化身：クリーチャーかクロスギアだけ。見せて手札へ、その後シャッフル
+  st.players.u.deck = [mk('青銅の鎧', 'd1'), mk('ホーリー・スパーク', 'd2'), mk('エメラルド・クロー', 'd3')];
+  let cands; A.set('askPick', async (t, cs) => { cands = cs.map((c) => c.k); return [cs[1].k]; });
+  await A.get('specialPlan')(A.byName('戦技の化身').text.find((t) => /山札を見る/.test(t)), { k: 'csg' }).run();
+  assert.deepStrictEqual(cands, ['cd1', 'cd3']); assert.deepStrictEqual(moves, [['cd3', 'hand', undefined]]); assert.strictEqual(sent.at(-1).t, 'shuffle');
+  assert.ok(A.get('PARTIAL_MAY').test(A.byName('戦技の化身').text.find((t) => /山札を見る/.test(t))));
+  // バルガゲイザー：めくれた進化ドラゴンは、進化元がなければ山札の上に戻す
+  moves.length = 0; st.players.u.reveal = []; st.players.u.battle = [];
+  st.players.u.deck = [mk('超竜ジャバハ', 'j1')];
+  A.set('send', (a) => { sent.push(a); if (a.t === 'revealTop') st.players.u.reveal.push(st.players.u.deck.shift()); });
+  A.set('waitFor', async (f) => f());
+  await A.get('revealPlan')(A.byName('紅神龍バルガゲイザー').text.find((t) => /表向き/.test(t))).run();
+  assert.deepStrictEqual(moves, [['cj1', 'deck', { pos: 'top' }]]);
+});

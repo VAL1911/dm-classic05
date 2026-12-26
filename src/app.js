@@ -2268,6 +2268,7 @@
   }
   /** 自分の山札の条件に合うクリーチャーを1体、バトルゾーンへ（出さなくてもよい）。出したカードのキー */
   async function deckToBattle(pred, label) {
+    { const lock = R.playLock(bt.state, { type: '', civ: [], text: [] }, bt.net.uid, 'look'); if (lock) { toast(lock); return null; } } // 巡霊者メスタポ
     const me = bt.net.uid, cs = bt.state.players[me].deck.filter((x) => R.isCreature(card(x.id)) && pred(x) && canPutBattle(x.id)).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
     send({ t: 'chat', text: '山札を見た' });
     if (!cs.length) { toast(`山札に${label}がありません`); return null; }
@@ -3202,6 +3203,15 @@
       await toBottomInOrder(shown.filter((c) => !isEvo(c)).map((c) => ({ k: c.k, id: c.id, uid: me, zone: 'reveal' })));
     }],
     // ---- DM-14〜16・EX の見直しで直した行 ----
+    // 戦技の化身（AC）：山札からクリーチャー1体かクロスギア1枚を0か1枚選び、相手に見せて手札へ。その後シャッフル
+    [/^(?:AC\s*[−\-ー―－]\s*)?このクリーチャーが攻撃する時、自分の山札を見る。その中からクリーチャー1体またはクロスギア1枚を選び、相手に見せてから自分の手札に加えてもよい/, '山札からクリーチャーかクロスギアを1枚見せて手札へ。その後シャッフル', async () => {
+      const me = bt.net.uid;
+      send({ t: 'look' });
+      const cs = bt.state.players[me].deck.filter((x) => { const i = card(x.id); return R.isCreature(i) || i.type === 'クロスギア'; }).map((x) => ({ k: x.k, id: x.id, uid: me, zone: 'deck', label: '山札', open: true }));
+      const ks = cs.length ? await askPick('相手に見せて手札に加えるクリーチャーかクロスギアを選んでください（加えなくてもよい）', cs, 0, 1) : [];
+      if (!ks) return false;
+      if (ks.length) { send({ t: 'chat', text: `山札から見せて手札に加える：「${card(DMBattle.find(bt.state, ks[0]).card.id).name}」` }); mv(ks[0], 'hand'); await sleep(60); }
+      send({ t: 'shuffle' }); }],
     // ワープ・ライフル：クロスギアを1枚手札へ。クロスしていたクリーチャーも手札へ
     [/^バトルゾーンにあるクロスギアを1枚選び、持ち主の手札に戻す。そのクロスギアをクロスしていたクリーチャーも持ち主の手札に戻す/, 'クロスギアを1枚と、クロスしていたクリーチャーを持ち主の手札へ', async (src, ctx, text) => {
       const cs = candidates(DMParse.parseTarget(text), ['battle'], src.k);
@@ -4291,8 +4301,13 @@
   function specialPlan(text, src, ctx) {
     const sp = specialOf(text);
     if (!sp) return null;
+    // 巡霊者メスタポ（誰も山札を見ることはできない）：山札を見る専用の処理も止める（山札を見る部分は何もしない。シャッフルはする）
+    const lock = DECK_LOOK.test(text) && R.playLock(bt.state, { type: '', civ: [], text: [] }, bt.net.uid, 'look');
+    if (lock) return { desc: `${lock}（山札を見る効果は何もしない）`, auto: true, run: async () => { toast(lock); if (/山札をシャッフルする/.test(text)) send({ t: 'shuffle' }); return true; } };
     return { desc: typeof sp[1] === 'function' ? sp[1](ctx || {}, text) : sp[1], auto: true, run: async () => (await sp[2](src, ctx || {}, text)) !== false };
   }
+  /** 自分の山札を見る文（巡霊者メスタポで止める）。表向きにする・シールドを見るは含まない */
+  const DECK_LOOK = /山札を見る|山札の上から[0-9]+枚(?:まで)?(?:を)?見|山札の上から[0-9]+枚目を見/;
   const oppOf = () => bt.state.order.find((u) => u !== bt.net.uid);
   /** シールドをすべて見る（自分だけに見える。元の場所に戻す） */
   async function showShields(uid) {
@@ -4450,6 +4465,12 @@
         const res = [];
         for (const c of got) {
           const yes = kindMatch(rv.spec, card(c.id)), to = yes ? rv.yes : rv.no;
+          // バトルゾーンに出すのは、進化クリーチャーなら進化元を選んで重ねる。進化元がなければ出せず、山札の上に戻す（紅神龍バルガゲイザー）
+          if (to === 'battle') {
+            if (await putBattle(c.k)) res.push(`「${card(c.id).name}」→バトルゾーン`);
+            else { mv(c.k, 'deck', { pos: 'top' }); res.push(`「${card(c.id).name}」→出せないので山札の上`); }
+            await new Promise((r) => setTimeout(r, 60)); continue;
+          }
           mv(c.k, to); res.push(`「${card(c.id).name}」→${ZN[to]}`);
           await new Promise((r) => setTimeout(r, 60));
         }
@@ -4859,7 +4880,7 @@
   /** 「〜てもよい」が山札から探す部分（選ぶ枚数）だけにかかる行：行全体には「使う／使わない」を聞かず、山札は必ず見てシャッフルする */
   const optionalInsideSearch = (l) => (l.effects[0] || {}).type === 'search' && !!(searchSpec(l.text) || {}).may;
   /** 「〜てもよい」が行の後半だけにかかる行（前半は強制）：行全体には「使う／使わない」を聞かない（雷撃と火炎の城塞） */
-  const PARTIAL_MAY = /^相手のパワー3000以下のクリーチャーを1体破壊する。その後、相手のクリーチャーを1体選び、タップしてもよい|^(?:SS\s*[−\-ー―－]\s*)?このターン、自分のクリーチャーが攻撃する時、カードを1枚引いてもよい|^このクリーチャーをバトルゾーンに出した時、自分の山札を見る。その中から、種族にドラゴンとあるクリーチャーから進化するクリーチャーを1体選び/; // インスペクト・シード：引くかは攻撃の時に聞く。スピリチュアルスター：山札は必ず見て、選ぶ時に0枚にできる
+  const PARTIAL_MAY = /^相手のパワー3000以下のクリーチャーを1体破壊する。その後、相手のクリーチャーを1体選び、タップしてもよい|^(?:SS\s*[−\-ー―－]\s*)?このターン、自分のクリーチャーが攻撃する時、カードを1枚引いてもよい|^このクリーチャーをバトルゾーンに出した時、自分の山札を見る。その中から、種族にドラゴンとあるクリーチャーから進化するクリーチャーを1体選び|^(?:AC\s*[−\-ー―－]\s*)?このクリーチャーが攻撃する時、自分の山札を見る。その中からクリーチャー1体またはクロスギア1枚を選び/; // インスペクト・シード：引くかは攻撃の時に聞く。スピリチュアルスター：山札は必ず見て、選ぶ時に0枚にできる
   async function runStep(item, skip) {
     if (bt.effBusy) return;
     bt.effBusy = true;
